@@ -599,6 +599,28 @@ pub(super) fn rest() {
     }
 }
 
+/// The log says when the pictures go over to plain DLSS and back, with the
+/// reason: players see that as Ray Reconstruction going off and on. The first
+/// [`SWITCHES`] of a run.
+fn switched(now: u64, on: bool, why: &str) {
+    const SWITCHES: u32 = 60;
+    static LAST: Mutex<(bool, u64)> = Mutex::new((false, 0));
+    static TIMES: AtomicU32 = AtomicU32::new(0);
+    let mut last = held(&LAST);
+    if last.0 == on {
+        return;
+    }
+    let after = now.saturating_sub(last.1);
+    *last = (on, now);
+    if TIMES.fetch_add(1, Relaxed) < SWITCHES {
+        if on {
+            tracing::info!(picture = now, after, "ray reconstruction: on");
+        } else {
+            tracing::warn!(picture = now, after, "ray reconstruction: off, plain DLSS makes the picture: {why}");
+        }
+    }
+}
+
 /// Each reason once, and what else was bound with the first.
 fn without(why: &str) {
     static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -650,6 +672,7 @@ pub(super) unsafe fn enlarge(list: &ID3D12GraphicsCommandList, choice: Option<u3
     let made = match done {
         Ok(()) => {
             kit.failed = 0;
+            switched(now, true, "");
             enginehook_telemetry::count!(PICTURES);
             if MADE.fetch_add(1, Relaxed) == 0 {
                 tracing::info!("ray reconstruction: makes the pictures now");
@@ -658,6 +681,10 @@ pub(super) unsafe fn enlarge(list: &ID3D12GraphicsCommandList, choice: Option<u3
         }
         Err(fault) => {
             kit.follows = false;
+            let why = match &fault {
+                Fault::Missing(why) | Fault::Library(why) => why,
+            };
+            switched(now, false, why);
             match fault {
                 Fault::Missing(why) => without(&why),
                 Fault::Library(why) => {

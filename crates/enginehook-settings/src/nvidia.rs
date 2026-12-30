@@ -63,10 +63,13 @@ pub enum RayReconstruction {
     /// DLSS 4's.
     E,
     D,
+    /// By the size the game draws at: E from Quality up, F below.
+    Auto,
 }
 
 impl RayReconstruction {
-    pub const ALL: [RayReconstruction; 4] = [RayReconstruction::Off, RayReconstruction::F, RayReconstruction::E, RayReconstruction::D];
+    pub const ALL: [RayReconstruction; 5] =
+        [RayReconstruction::Off, RayReconstruction::F, RayReconstruction::E, RayReconstruction::D, RayReconstruction::Auto];
 
     pub const fn key(self) -> &'static str {
         match self {
@@ -74,6 +77,7 @@ impl RayReconstruction {
             RayReconstruction::F => "f",
             RayReconstruction::E => "e",
             RayReconstruction::D => "d",
+            RayReconstruction::Auto => "auto",
         }
     }
 
@@ -83,16 +87,18 @@ impl RayReconstruction {
             RayReconstruction::F => "F (DLSS 4.5)",
             RayReconstruction::E => "E (DLSS 4)",
             RayReconstruction::D => "D (DLSS 4)",
+            RayReconstruction::Auto => t::F10_AUTO.get(),
         }
     }
 
-    /// `None`: off; else NVIDIA's number of the model.
+    /// `None`: off; else NVIDIA's number of the model, 0 for the one by size.
     pub const fn model(self) -> Option<u32> {
         match self {
             RayReconstruction::Off => None,
             RayReconstruction::F => Some(6),
             RayReconstruction::E => Some(5),
             RayReconstruction::D => Some(4),
+            RayReconstruction::Auto => Some(0),
         }
     }
 }

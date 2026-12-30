@@ -10,7 +10,7 @@
 
 /// The flavour's name, as the start line and the stop report print it.
 pub const FLAVOUR: &str = if NVIDIA {
-    "nvidia (experimental, not tested)"
+    "nvidia, Engine Hook Enhanced update 3.1"
 } else if INTEL {
     "intel (experimental, not tested)"
 } else if AGS {
@@ -21,7 +21,7 @@ pub const FLAVOUR: &str = if NVIDIA {
 
 /// The flavour as the panel's corner names it, after the version.
 pub(crate) const PANEL_VERSION: &str = if NVIDIA {
-    concat!(env!("CARGO_PKG_VERSION"), "  NVIDIA")
+    concat!(env!("CARGO_PKG_VERSION"), "  Enhanced 3.1")
 } else if INTEL {
     concat!(env!("CARGO_PKG_VERSION"), "  Intel")
 } else if AGS {

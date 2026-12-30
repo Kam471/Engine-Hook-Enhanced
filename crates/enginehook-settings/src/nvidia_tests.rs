@@ -53,7 +53,7 @@ fn frame_generation_and_reflex_change_at_once_and_the_model_with_the_picture() {
 #[test]
 fn the_models_have_nvidias_numbers() {
     assert_eq!(DlssModel::ALL.map(DlssModel::number), [0, 10, 11, 12, 13]);
-    assert_eq!(RayReconstruction::ALL.map(RayReconstruction::model), [None, Some(6), Some(5), Some(4)]);
+    assert_eq!(RayReconstruction::ALL.map(RayReconstruction::model), [None, Some(6), Some(5), Some(4), Some(0)]);
     assert_eq!(Field::RayReconstruction.applies(), Applies::Now);
 }
 
