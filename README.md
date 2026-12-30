@@ -1,7 +1,7 @@
 # Engine Hook Enhanced
 
 A fork of EngineHook 3.2. **Downloads** (AVX2, Zen 3, Zen 4, Zen 5) are on the
-[`downloads` branch](https://github.com/codyrainy1/Engine-Hook-Enhanced/tree/downloads).
+[`v3.2-enhanced-1` release page](https://github.com/codyrainy1/Engine-Hook-Enhanced/releases/tag/v3.2-enhanced-1).
 What is added is in [FORKER-CHECKLIST.md](FORKER-CHECKLIST.md). The original README follows.
 
 ---
