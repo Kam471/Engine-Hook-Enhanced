@@ -26,6 +26,35 @@ static OPTIONS: OnceLock<abi::SlDlssdSetOptions> = OnceLock::new();
 static MADE: AtomicU64 = AtomicU64::new(0);
 static MISSED: AtomicU64 = AtomicU64::new(0);
 
+/// Refusals in a row, and when the last one was, in milliseconds of [`now`].
+static REFUSED: AtomicU32 = AtomicU32::new(0);
+static REFUSED_AT: AtomicU64 = AtomicU64::new(0);
+/// So many in a row, and it is left alone for this launch.
+const MOST_REFUSALS: u32 = 8;
+
+/// How long after the last of so many refusals in a row it is tried again. One
+/// picture can be refused in a load or while memory is short; that alone must
+/// not cost the whole session.
+fn rest(refused: u32) -> Option<u64> {
+    match refused {
+        0 => Some(0),
+        1 => Some(2_000),
+        2 => Some(5_000),
+        3 => Some(15_000),
+        n if n < MOST_REFUSALS => Some(60_000),
+        _ => None,
+    }
+}
+
+fn now() -> u64 {
+    static START: OnceLock<std::time::Instant> = OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
+}
+
+fn due(refused: u32, at: u64, now: u64) -> bool {
+    rest(refused).is_some_and(|rest| now.saturating_sub(at) >= rest)
+}
+
 /// The model asked for, `sl::DLSSDPreset`'s number of it.
 static PRESET: AtomicU32 = AtomicU32::new(abi::DLSSD_PRESET_F);
 
@@ -61,7 +90,7 @@ pub fn rr_status() -> &'static str {
 
 /// The renderer can skip collecting the guides if the plugin cannot use them.
 pub fn rr_ready() -> bool {
-    OPTIONS.get().is_some() && STATUS.load(Relaxed) != FAILED
+    OPTIONS.get().is_some() && (STATUS.load(Relaxed) != FAILED || due(REFUSED.load(Relaxed), REFUSED_AT.load(Relaxed), now()))
 }
 
 pub(super) fn requested_plugin() -> bool {
@@ -127,6 +156,15 @@ pub(super) fn viewport(id: u32) -> abi::ViewportHandle {
 fn only_the_presets_nvidia_still_has_are_asked_for() {
     assert_eq!([4, 5, 6].map(known), [4, 5, 6]);
     assert_eq!([0, 3, 7, 13].map(known), [abi::DLSSD_PRESET_F; 4]);
+}
+
+#[cfg(test)]
+#[test]
+fn one_refused_picture_does_not_cost_the_session() {
+    assert!(!due(1, 10_000, 11_999) && due(1, 10_000, 12_000));
+    assert!(!due(3, 0, 14_999) && due(3, 0, 15_000));
+    assert!(due(MOST_REFUSALS - 1, 0, 60_000));
+    assert!(!due(MOST_REFUSALS, 0, u64::MAX), "refused every time: left alone");
 }
 
 #[cfg(test)]
@@ -279,11 +317,19 @@ impl Frame<'_> {
             })
         })();
         if let Err(why) = result {
+            let refused = REFUSED.fetch_add(1, Relaxed) + 1;
+            REFUSED_AT.store(now(), Relaxed);
             STATUS.store(FAILED, Relaxed);
-            tracing::warn!(%why, "ray reconstruction: evaluation failed, using DLSS SR for the rest of this launch");
+            match rest(refused) {
+                Some(ms) => tracing::warn!(%why, refused, evaluated = MADE.load(Relaxed), "ray reconstruction: a picture was refused, DLSS SR until it is tried again in {} s", ms / 1000),
+                None => tracing::warn!(%why, refused, "ray reconstruction: refused again and again, DLSS SR for the rest of this launch"),
+            }
             return false;
         }
         STATUS.store(ACTIVE, Relaxed);
+        if REFUSED.swap(0, Relaxed) > 0 {
+            tracing::info!("ray reconstruction: active again");
+        }
         let count = MADE.fetch_add(1, Relaxed) + 1;
         if count == 1 || count == 120 || count.is_multiple_of(120) {
             tracing::info!(preset = %letter(), evaluated = count, missed = MISSED.load(Relaxed), distances = distance.is_some(), render = ?request.render, output = ?request.size, "ray reconstruction: evaluated");
