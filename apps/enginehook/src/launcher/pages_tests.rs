@@ -159,7 +159,7 @@ fn scenes_at(frame: Frame) -> Vec<(String, Scene)> {
         app.notice = Some(Notice::new(false, super::super::words::upscaler_guide_open().into()));
         out.push((format!("guide on upscalers {state:?}"), build(&app, &view(Page::Settings, 0))));
         app.asks = true;
-        for profile in [None, Some(Profile::SeriesS)] {
+        for profile in [None, Some(Profile::SeriesS), Some(Profile::Ps5Pro)] {
             let settings = app.settings.as_mut().unwrap();
             match profile {
                 Some(profile) => drop(settings.set_profile(profile)),
@@ -521,8 +521,8 @@ fn picture_the_layouts() {
         ("play-no-folder-keys", 96, ready(false, State::NotChosen), View { hot: hot(Id::Pick(Folder::Game), keys), ..view_at(opens, Page::Play, 0) }),
         ("play-failed", 96, failed, View { hot: hot(Id::Dismiss, sony), ..view_at(opens, Page::Play, 0) }),
         ("play-untested-rows", 96, asks(None), view_at(opens, Page::Play, 0)),
-        ("play-untested-preset", 96, asks(Some(Profile::SeriesS)), View { hot: hot(Id::Dismiss, xbox), ..view_at(opens, Page::Play, 0) }),
-        ("small-screen-untested", low.0, asks(Some(Profile::SeriesS)), View { hot: hot(Id::Dismiss, xbox), ..view_at(low.1, Page::Play, 0) }),
+        ("play-untested-preset", 96, asks(Some(Profile::Ps5Pro)), View { hot: hot(Id::Dismiss, xbox), ..view_at(opens, Page::Play, 0) }),
+        ("small-screen-untested", low.0, asks(Some(Profile::Ps5Pro)), View { hot: hot(Id::Dismiss, xbox), ..view_at(low.1, Page::Play, 0) }),
         ("settings-display-pad", 96, ready(true, found()), View { hot: hot(Id::Row(1), xbox), ..view_at(opens, Page::Settings, 0) }),
         ("settings-graphics-list-playstation", 96, ready(true, found()), View { hot: hot(Id::Row(0), sony), open: Some(Open { row: 0, at: 1 }), ..view_at(opens, Page::Settings, 1) }),
         ("settings-display-upscalers", 96, ready(true, found()), View { hot: hot(Id::Row(3), keys), open: Some(Open { row: 3, at: 3 }), ..view_at(opens, Page::Settings, 0) }),

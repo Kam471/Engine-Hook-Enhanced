@@ -326,7 +326,7 @@ impl Item {
         let settings = app.settings_or_default();
         match self {
             // Its name can be older than the rows, and "Custom" is none of them.
-            Item::Setting(Field::Profile) => settings.profile().and_then(|now| Profile::OFFERED.iter().position(|p| *p == now)),
+            Item::Setting(Field::Profile) => settings.profile().and_then(|now| Profile::ALL.iter().position(|p| *p == now)),
             Item::Setting(field) => offered(settings, field, app.monitor).iter().position(|s| s == settings),
             Item::Threads => threads(processors(), settings.conversion_threads).iter().position(|n| *n == settings.conversion_threads),
             Item::Fix(fix) => Some(usize::from(settings.fixes.on(fix))),
@@ -384,7 +384,7 @@ impl Item {
     pub fn default_choice(self, app: &App) -> Option<usize> {
         let (now, default) = (app.settings_or_default(), &app.defaults);
         match self {
-            Item::Setting(Field::Profile) => Profile::OFFERED.iter().position(|p| *p == RUNNING),
+            Item::Setting(Field::Profile) => Profile::ALL.iter().position(|p| *p == RUNNING),
             // The first of the list.
             Item::Setting(field) if default.undecided.has(field) => Some(0),
             Item::Setting(field) => {

@@ -10,7 +10,7 @@
 
 /// The flavour's name, as the start line and the stop report print it.
 pub const FLAVOUR: &str = if NVIDIA {
-    "nvidia, Engine Hook Enhanced update 3.2, with DLSS 5 sliders, Xbox pads on XInput, no PS5 Pro preset"
+    "nvidia, Engine Hook Enhanced update 3.2, with DLSS 5 sliders, Xbox pads on XInput, PS5 Pro lamps by map"
 } else if INTEL {
     "intel (experimental, not tested)"
 } else if AGS {

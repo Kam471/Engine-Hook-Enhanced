@@ -40,13 +40,13 @@ fn a_preset_counts_by_what_it_changes_and_is_named() {
         settings.untested()
     };
     assert_eq!(of(RUNNING), None);
-    for profile in Profile::OFFERED.into_iter().filter(|profile| *profile != RUNNING) {
+    for profile in Profile::ALL.into_iter().filter(|profile| *profile != RUNNING) {
         let differs = profile.choices().into_iter().any(|(index, choice)| {
             choice.and_then(|choice| KNOBS[index].kind.bits(choice)).is_some_and(|bits| Some(bits) != shipped(index))
         });
         assert_eq!(of(profile).map(|untested| untested.preset), differs.then_some(Some(profile)), "{profile:?}");
     }
-    assert!(of(Profile::SeriesS).is_some_and(|untested| untested.told().starts_with("preset=series-s rows=")));
+    assert!(of(Profile::Ps5Pro).is_some_and(|untested| untested.told().starts_with("preset=ps5-pro rows=")));
 }
 
 #[test]

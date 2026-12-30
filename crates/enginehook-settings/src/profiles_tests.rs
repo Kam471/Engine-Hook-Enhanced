@@ -51,7 +51,7 @@ fn the_four_consoles_are_complete() {
 
 #[test]
 fn every_console_sets_every_row_it_can_and_nothing_else() {
-    for profile in Profile::OFFERED {
+    for profile in Profile::ALL {
         let before = Settings { fps_cap: FpsCap::whole(120), internal: InternalResolution::P2160, ..Settings::default() };
         let mut settings = before.clone();
         let left = settings.set_profile(profile);
@@ -66,7 +66,7 @@ fn every_console_sets_every_row_it_can_and_nothing_else() {
             }
             assert!(!(left.contains(&i) && matches!(knob.state, State::Elsewhere(..))), "{}: ours, not a failure", knob.key);
         }
-        assert!(left.contains(&index("volumetrics")), "named, and nothing reads it");
+        assert!(profile == Profile::Ps5ProFeroz || left.contains(&index("volumetrics")), "named, and nothing reads it");
         let rest = Settings { title: before.title, console_profile: None, ..settings.clone() };
         assert_eq!(rest, before, "resolution, frame cap and the rest stay");
         // What reaches the title is what the rows hold, by the same two ways.
@@ -94,14 +94,14 @@ fn two_consoles_with_the_same_values_keep_their_names() {
 fn a_change_by_hand_is_custom_and_the_titles_own_is_series_x() {
     let mut settings = Settings::default();
     assert_eq!(settings.profile(), Some(RUNNING), "nothing chosen is what the title ships here");
-    settings.set_profile(Profile::Ps5);
+    settings.set_profile(Profile::Ps5Pro);
     let hair = index("hair");
     settings.title[hair] = Some(0);
     assert_eq!(settings.profile(), None);
     settings.title[hair] = Some(2);
-    assert_eq!(settings.profile(), Some(Profile::Ps5), "back as it was");
-    settings.title[index("rt_far_lights")] = Some(1);
-    assert_eq!(settings.profile(), None, "a row this console does not name");
+    assert_eq!(settings.profile(), Some(Profile::Ps5Pro), "back as it was");
+    settings.title[index("rt_far_lights")] = None;
+    assert_eq!(settings.profile(), None, "a row this console names and the title's own does not");
     settings.set_profile(Profile::SeriesS);
     assert_eq!(settings.title[index("rt_far_lights")], None, "a row the console does not name goes back");
     settings.fps_cap = FpsCap::Uncapped;
@@ -134,44 +134,58 @@ fn every_start_member_the_title_saves_has_a_value_to_go_back_to() {
 
 #[test]
 fn the_file_keeps_the_name_and_refuses_another() {
-    let read = file::parse("console_profile = ps5").expect("a console");
-    assert_eq!(read.console_profile, Some(Profile::Ps5));
+    let read = file::parse("console_profile = ps5-pro").expect("a console");
+    assert_eq!(read.console_profile, Some(Profile::Ps5Pro));
     assert_eq!(file::parse("console_profile = none"), Ok(Settings::default()));
     assert!(matches!(file::parse("console_profile = ps4"), Err(FileError::BadValue { line: 1, .. })));
 }
 
-/// The PS5 Pro's two are gone from the menus. Who had one starts with what the
-/// title ships here, by whichever version it was written.
+/// Every value of it is one the title can be asked for, and it is another
+/// picture than the title's own table for that console.
 #[test]
-fn a_ps5_pro_of_an_older_file_becomes_series_x() {
-    assert!(Profile::OFFERED.contains(&RUNNING) && Profile::OFFERED.iter().all(|p| !p.key().starts_with("ps5-pro")));
+fn ferozs_ps5_pro_is_a_choice_of_its_own() {
+    assert_eq!(Profile::Ps5ProFeroz.left_out(), Vec::<usize>::new());
+    let mut settings = Settings::default();
+    settings.set_profile(Profile::Ps5ProFeroz);
+    assert_eq!(settings.profile(), Some(Profile::Ps5ProFeroz));
+    let chosen = |key: &str| KNOBS[index(key)].kind.bits(settings.title[index(key)].unwrap());
+    assert_eq!((chosen("global_illumination"), chosen("sun_cascades"), chosen("motion_blur")), (Some(3), Some(2), Some(0)));
+    assert_eq!(settings.title[index("physics")], None, "not named: the title's own");
+    settings.set_profile(Profile::Ps5Pro);
+    assert_eq!(settings.profile(), Some(Profile::Ps5Pro));
+    assert_eq!(settings.title[index("motion_blur")], None);
+}
+
+/// Its rays of the sun do not read the leaves' texture: trees threw squares.
+#[test]
+fn the_ps5_pro_leaves_the_suns_shadows_to_the_map_in_older_files_too() {
+    let [sun, cascades] = ["rt_sun", "sun_cascades"].map(index);
+    let mut settings = Settings::default();
+    settings.set_profile(Profile::Ps5Pro);
+    assert_eq!((settings.title[sun], settings.title[cascades]), (None, Some(2)));
+    let new = settings.clone();
+    (settings.title[sun], settings.title[cascades]) = (Some(2), Some(0));
+    assert_eq!(file::parse(&file::render(&settings)), Ok(new), "as update 3 wrote it");
+    // Chosen by hand it stays.
+    (settings.title[sun], settings.title[cascades]) = (Some(2), Some(2));
+    assert_eq!(file::parse(&file::render(&settings)), Ok(settings.clone()));
+}
+
+/// The lamps' shadows the same way, also from a file with both pairs as written before.
+#[test]
+fn the_ps5_pro_leaves_the_lamps_shadows_to_the_map_in_older_files_too() {
     let [lamps, maps, sun, cascades] = ["rt_local", "local_light_maps", "rt_sun", "sun_cascades"].map(index);
-    let read = |settings: &Settings| file::parse(&file::render(settings)).expect("a file");
-    for old in [Profile::Ps5Pro, Profile::Ps5ProFeroz] {
-        let mut settings = Settings { fps_cap: FpsCap::whole(120), internal: InternalResolution::P2160, ..Settings::default() };
-        settings.set_profile(old);
-        let mut files = vec![settings.clone()];
-        if old == Profile::Ps5Pro {
-            for (lamp, day) in [(false, true), (true, false), (true, true)] {
-                let mut before = settings.clone();
-                if lamp {
-                    (before.title[lamps], before.title[maps]) = (Some(2), Some(0));
-                }
-                if day {
-                    (before.title[sun], before.title[cascades]) = (Some(2), Some(0));
-                }
-                files.push(before);
-            }
-        }
-        for before in files {
-            let now = read(&before);
-            assert_eq!((now.untested(), now.profile(), now.console_profile), (None, Some(RUNNING), Some(RUNNING)), "{old:?}");
-            assert_eq!((now.fps_cap, now.internal), (settings.fps_cap, settings.internal), "nothing else changes");
-            assert_eq!(read(&now), now);
-        }
-        // What was changed by hand since stays.
-        let decals = index("decals");
-        settings.title[decals] = Some(0);
-        assert_eq!(read(&settings).untested().map(|u| u.rows), Some(vec![decals]));
-    }
+    let mut settings = Settings::default();
+    settings.set_profile(Profile::Ps5Pro);
+    assert_eq!((settings.title[lamps], settings.title[maps]), (None, Some(2)));
+    let new = settings.clone();
+    (settings.title[lamps], settings.title[maps]) = (Some(2), Some(0));
+    assert_eq!(file::parse(&file::render(&settings)), Ok(new.clone()), "as update 3.2 wrote it");
+    (settings.title[sun], settings.title[cascades]) = (Some(2), Some(0));
+    assert_eq!(file::parse(&file::render(&settings)), Ok(new), "as update 3 wrote it");
+    // Chosen by hand it stays.
+    let mut own = Settings::default();
+    own.set_profile(Profile::Ps5Pro);
+    own.title[lamps] = Some(2);
+    assert_eq!(file::parse(&file::render(&own)), Ok(own.clone()));
 }

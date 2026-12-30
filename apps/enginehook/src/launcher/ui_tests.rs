@@ -570,7 +570,7 @@ fn play_asks_first_when_the_graphics_were_not_tested() {
     ui.app.change(|settings| [Field::Internal, Field::Upscaler, Field::Subtitles].into_iter().for_each(|field| settings.step(field, true)));
     assert_eq!(click(&mut ui, Id::Play), Do::Start(Kind::Play));
 
-    ui.app.change(|settings| drop(settings.set_profile(Profile::SeriesS)));
+    ui.app.change(|settings| drop(settings.set_profile(Profile::Ps5Pro)));
     let chosen = ui.app.settings.clone().unwrap();
     assert_eq!((click(&mut ui, Id::Play), ui.focus), (Do::Draw, Some(Id::Dismiss)));
     // Away with it, in three ways: nothing started and nothing changed.
