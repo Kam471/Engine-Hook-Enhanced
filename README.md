@@ -1,3 +1,11 @@
+# Engine Hook Enhanced
+
+A fork of EngineHook 3.2. **Downloads** (AVX2, Zen 3, Zen 4, Zen 5) are on the
+[`downloads` branch](https://github.com/codyrainy1/Engine-Hook-Enhanced/tree/downloads).
+What is added is in [FORKER-CHECKLIST.md](FORKER-CHECKLIST.md). The original README follows.
+
+---
+
 # EngineHook
 
 **EngineHook runs a RAGE engine game as a native PC title on Direct3D 12, not on
