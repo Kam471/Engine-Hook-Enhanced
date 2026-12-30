@@ -59,6 +59,7 @@ static SIX: AtomicU64 = AtomicU64::new(0);
 static DRAWS: AtomicU64 = AtomicU64::new(0);
 static MISSES: AtomicU64 = AtomicU64::new(0);
 static SUCCESSES: AtomicU64 = AtomicU64::new(0);
+static STOOD_IN: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
     static PENDING: Cell<Option<(usize, Pass)>> = const { Cell::new(None) };
@@ -258,9 +259,18 @@ struct Kit {
 // SAFETY: D3D12 COM objects are free-threaded. The mutex serializes recording.
 unsafe impl Send for Kit {}
 
+/// The pictures of the last whole frame, for one that lacks its own.
+struct Last {
+    number: u64,
+    render: [u32; 2],
+    missed: u32,
+    made: Decoded,
+}
+
 struct Frame {
     pass: Option<Pass>,
     prior_binding: Option<Pass>,
+    last: Option<Last>,
     mask: u8,
     drawn: bool,
     kit: Option<Kit>,
@@ -269,6 +279,7 @@ struct Frame {
 static FRAME: Mutex<Frame> = Mutex::new(Frame {
     pass: None,
     prior_binding: None,
+    last: None,
     mask: 0,
     drawn: false,
     kit: None,
@@ -616,7 +627,7 @@ pub(crate) fn capture(list: &ID3D12GraphicsCommandList7, barriers: &[D3D12_TEXTU
         // six-target bind plus matching draw are still mandatory in decode.
         let Some(pass) = frame.pass.filter(|pass| pass.frame == now).or_else(|| {
             let prior = frame.prior_binding?;
-            if now.checked_sub(prior.frame) != Some(1) {
+            if !follows(prior.frame, now) {
                 return None;
             }
             Some(Pass {
@@ -686,6 +697,21 @@ fn usable(p: Pass, number: u64, mask: u8, render: [u32; 2]) -> bool {
             .all(|(&used, size)| used > 0 && used <= size)
 }
 
+/// The title's frame numbers may skip. Which targets the materials were in is known for so
+/// many frames: it only starts a copy, and the bind and the draw of the frame itself decide.
+const REMEMBERED: u64 = 4;
+fn follows(prior: u64, now: u64) -> bool {
+    now.checked_sub(prior).is_some_and(|gap| (1..=REMEMBERED).contains(&gap))
+}
+
+/// So many frames in a row may take the pictures of the last whole one. Without that a single
+/// frame went to DLSS SR and Ray Reconstruction began again from nothing: a flash of noise.
+const STAND_INS: u32 = 2;
+fn stands_in(last: (u64, [u32; 2], u32), number: u64, render: [u32; 2], reset: bool) -> bool {
+    let (from, size, missed) = last;
+    !reset && size == render && missed < STAND_INS && follows(from, number)
+}
+
 pub(super) fn decode(
     list: &ID3D12GraphicsCommandList,
     number: u64,
@@ -695,8 +721,11 @@ pub(super) fn decode(
     SCENE.store(packed(request.render), Relaxed);
     let mut frame = held(&FRAME);
     let pass = take_drawn(&mut frame);
-    frame.prior_binding =
-        pass.filter(|p| p.frame == number && p.size == request.render && !request.reset);
+    // (Also at a cut of the camera: the targets are the same ones. Forgotten there, the frame
+    // behind each cut had no guides.)
+    if let Some(known) = pass.filter(|p| p.frame == number && p.size == request.render) {
+        frame.prior_binding = Some(known);
+    }
     let mask = std::mem::take(&mut frame.mask);
     let Some(pass) = pass.filter(|p| usable(*p, number, mask, request.render)) else {
         let missed = MISSES.fetch_add(1, Relaxed);
@@ -705,7 +734,13 @@ pub(super) fn decode(
                 six_targets = SIX.load(Relaxed), matching = MATCHES.load(Relaxed), stale = WRONG_FRAME.load(Relaxed), opaque_draws = DRAWS.load(Relaxed),
                 "RR guides: waiting for same-frame albedo, normal and specular captures");
         }
-        return None;
+        let last = frame.last.as_mut().filter(|l| view.known && stands_in((l.number, l.render, l.missed), number, request.render, request.reset))?;
+        last.missed += 1;
+        let times = STOOD_IN.fetch_add(1, Relaxed) + 1;
+        if times <= 5 || times.is_multiple_of(50) {
+            tracing::info!(number, mask, from = last.number, times, "RR guides: the last frame's stand in for this one's");
+        }
+        return Some(last.made.clone());
     };
     if !view.known {
         return None;
@@ -740,6 +775,7 @@ pub(super) fn decode(
         tracing::info!(number, source = ?pass.size, render = ?request.render, distances = distance.is_some(), flags = request.flags,
             "RR guides: decoded albedo, specular and packed normals/roughness from opaque pass");
     }
+    frame.last = Some(Last { number, render: request.render, missed: 0, made: out.clone() });
     Some(out)
 }
 
@@ -757,6 +793,7 @@ mod tests {
         let mut frame = Frame {
             pass: Some(pass),
             prior_binding: Some(Pass { frame: 122, ..pass }),
+            last: None,
             mask: 7,
             drawn: false,
             kit: None,
@@ -767,6 +804,23 @@ mod tests {
         assert!(take_drawn(&mut frame) == Some(pass));
         assert!(take_drawn(&mut frame).is_none());
     }
+    #[test]
+    fn the_targets_are_known_for_a_few_frames_and_never_before() {
+        assert!(follows(10, 11) && follows(10, 14));
+        assert!(!follows(10, 10) && !follows(10, 15) && !follows(11, 10));
+    }
+
+    #[test]
+    fn the_last_pictures_stand_in_for_a_frame_or_two_of_the_same_view() {
+        let size = [1706, 960];
+        assert!(stands_in((10, size, 0), 11, size, false));
+        assert!(stands_in((10, size, 1), 12, size, false));
+        assert!(!stands_in((10, size, 2), 13, size, false), "not for a third");
+        assert!(!stands_in((10, size, 0), 11, size, true), "not over a cut");
+        assert!(!stands_in((10, size, 0), 11, [1280, 720], false));
+        assert!(!stands_in((10, size, 0), 20, size, false));
+    }
+
     #[test]
     fn a_mirrors_pass_never_replaces_the_scenes() {
         let scene = packed([1706, 960]);

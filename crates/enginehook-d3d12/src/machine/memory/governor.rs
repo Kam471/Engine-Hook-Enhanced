@@ -19,9 +19,13 @@
 //! renderer's own caches; here the title's gauge and the allocator's empty
 //! blocks take their place, and the reserve is the gauge's own margin.
 //!
-//! `ENGINEHOOK_MEMORY_GOVERNOR=0` (or `LARP_MEMORY_GOVERNOR=0`) leaves the
-//! budget as Windows gives it. Nothing is done on a card without memory of its
-//! own, on several linked cards, or where Windows does not know the counters.
+//! It is off unless `ENGINEHOOK_MEMORY_GOVERNOR=1` (or `LARP_MEMORY_GOVERNOR=1`)
+//! asks for it; without it the budget is Windows' own, as in EngineHook 3.2.
+//! What Windows moved out often stays out while nothing reads it, and so long
+//! the limit stays up to 1 GiB lower: players with 10 and 12 GB cards reported
+//! textures that never came back after a death or a change of scene. Nothing is
+//! done on a card without memory of its own, on several linked cards, or where
+//! Windows does not know the counters.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
@@ -179,13 +183,13 @@ pub(crate) fn text(out: &mut String) {
     }
 }
 
-fn off(text: Option<&str>) -> bool {
-    text.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+fn on(text: Option<&str>) -> bool {
+    text.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
 }
 
 fn wanted() -> bool {
     let said = std::env::var("ENGINEHOOK_MEMORY_GOVERNOR").or_else(|_| std::env::var("LARP_MEMORY_GOVERNOR")).ok();
-    !off(said.as_deref())
+    on(said.as_deref())
 }
 
 /// The reader, on the heap reserve thread.
@@ -199,10 +203,10 @@ pub(crate) struct Governor {
 }
 
 impl Governor {
-    /// `None`: switched off, or a card it is not for.
+    /// `None`: not asked for, or a card it is not for.
     pub(crate) fn new(device: &ID3D12Device, card: Option<u64>) -> Option<Governor> {
         if !wanted() {
-            tracing::info!("memory governor: off (ENGINEHOOK_MEMORY_GOVERNOR=0)");
+            tracing::info!("memory governor: off, Windows' budget counts alone (ENGINEHOOK_MEMORY_GOVERNOR=1 turns it on)");
             return None;
         }
         let card = card.filter(|bytes| *bytes != 0)?;

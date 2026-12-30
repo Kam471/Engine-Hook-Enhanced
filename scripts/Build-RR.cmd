@@ -5,6 +5,8 @@ set CARGO="%USERPROFILE%\.cargo\bin\cargo.exe"
 %CARGO% test -p enginehook-d3d12 --lib --features nvidia streamline || goto bad
 %CARGO% test -p enginehook-adapter --lib --features nvidia haptics || goto bad
 %CARGO% test -p enginehook-adapter --lib --features nvidia beer_opaque || goto bad
+%CARGO% test -p enginehook-adapter --lib --features nvidia reconstruction || goto bad
+%CARGO% test -p enginehook-d3d12 --lib --features nvidia overlay::panel || goto bad
 %CARGO% test -p enginehook-settings --lib || goto bad
 %CARGO% test -p enginehook-d3d12 --lib --features nvidia neural || goto bad
 %CARGO% test -p enginehook-cache --lib shared || goto bad

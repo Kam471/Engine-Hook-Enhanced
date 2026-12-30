@@ -192,8 +192,12 @@ fn head(s: &mut Sheet<'_>, f: &Figures, version: &str) {
     } else {
         let _ = write!(text, "{}×{} to {}×{}", a.render.0, a.render.1, a.output.0, a.output.1);
     }
-    s.left(PAD, 98.0, BODY, &text, TEXT);
-    s.right(RIGHT, 98.0, BODY, &a.upscaler, TEXT);
+    let end = s.left(PAD, 98.0, BODY, &text, TEXT);
+    // Never over the sizes: smaller letters first, then without its last words.
+    let room = RIGHT - end - 8.0;
+    let face = if s.width(BODY, &a.upscaler) <= room { BODY } else { SMALL };
+    let upscaler = fitting(&a.upscaler, room, |text| s.width(face, text));
+    s.right(RIGHT, 98.0, face, upscaler, TEXT);
 }
 
 fn frame_time(s: &mut Sheet<'_>, f: &Figures) {

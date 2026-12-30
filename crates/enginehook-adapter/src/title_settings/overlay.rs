@@ -171,6 +171,16 @@ fn try_own(open: &enginehook_d3d12::device::DeviceOpen, monitor: Option<(u32, u3
     })
 }
 
+/// Ray Reconstruction in the few letters the panel has beside the picture's sizes.
+fn reconstruction(rr: &str, raw: &str) -> &'static str {
+    match (rr.starts_with("Active"), raw.contains("opaque") || raw.contains("filters")) {
+        (true, true) => " RR+raw",
+        (true, false) => " RR",
+        _ if rr.starts_with("Waiting") => " RR waits",
+        _ => " no RR",
+    }
+}
+
 /// The settings' side of the performance panel (its worker, once a second),
 /// for an output of this size on a monitor at this Windows scaling.
 fn about(output: (u32, u32), windows: f32) -> panel::figures::About {
@@ -185,7 +195,7 @@ fn about(output: (u32, u32), windows: f32) -> panel::figures::About {
             Upscaler::Rockstar => format!("Rockstar TAA {percent}%"),
             Upscaler::Temporal if enginehook_settings::model::own_upscaler() => format!("Your upscaler {percent}%"),
             Upscaler::Temporal => format!("FSR 4 {percent}%"),
-            Upscaler::Dlss if enginehook_d3d12::streamline::rr_status() != "Off" => format!("DLSS {percent}% RR {}{}", enginehook_d3d12::streamline::rr_status(), enginehook_d3d12::streamline::raw_status()),
+            Upscaler::Dlss if enginehook_d3d12::streamline::rr_status() != "Off" => format!("DLSS {percent}%{}", reconstruction(enginehook_d3d12::streamline::rr_status(), enginehook_d3d12::streamline::raw_status())),
             Upscaler::Dlss => format!("DLSS {percent}%"),
         } + &enginehook_d3d12::streamline::generation::shown_for_one().map_or_else(String::new, |n| format!(" + {n:.1}x")),
         vsync: settings.present == PresentMode::Vsync,
@@ -304,4 +314,13 @@ mod tests {
         assert!(lingers(100, 100 + linger - 1));
         assert!(!lingers(100, 100 + linger));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn reconstruction_is_told_in_a_few_letters() {
+    assert_eq!(reconstruction("Active (preset E)", " / Raw opaque"), " RR+raw");
+    assert_eq!(reconstruction("Active (preset E)", " / Raw waiting"), " RR");
+    assert_eq!(reconstruction("Waiting for guides", ""), " RR waits");
+    assert_eq!(reconstruction("Fallback to DLSS SR", ""), " no RR");
 }

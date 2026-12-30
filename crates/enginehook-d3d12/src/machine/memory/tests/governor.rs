@@ -64,7 +64,7 @@ fn a_ceiling_that_trembles_is_not_told_every_time() {
 }
 
 #[test]
-fn one_word_leaves_windows_alone() {
-    assert!(["0", " OFF ", "false", "no"].into_iter().all(|v| off(Some(v))));
-    assert!(![None, Some(""), Some("1"), Some("on")].into_iter().any(off));
+fn it_runs_only_when_asked_for() {
+    assert!(["1", " ON ", "true", "yes"].into_iter().all(|v| on(Some(v))));
+    assert!(![None, Some(""), Some("0"), Some("off")].into_iter().any(on));
 }
