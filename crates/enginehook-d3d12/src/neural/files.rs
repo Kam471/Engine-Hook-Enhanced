@@ -11,7 +11,13 @@ pub const PLACES: [&str; 2] = [crate::streamline::FOLDER, "dlss"];
 /// signed is left out.
 pub fn folders() -> Vec<PathBuf> {
     let Some(program) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(PathBuf::from)) else { return Vec::new() };
-    of(&program, crate::streamline::signed)
+    of(&program, |file| match crate::streamline::signature_of(file) {
+        Ok(()) => true,
+        Err(why) => {
+            tracing::warn!("neural rendering: {why}; NVIDIA's own file is needed, as its maker signed it");
+            false
+        }
+    })
 }
 
 fn of(program: &Path, signed: impl Fn(&Path) -> bool) -> Vec<PathBuf> {

@@ -125,3 +125,12 @@ fn a_full_card_is_a_warning_and_no_failed_picture() {
     let why = said("slEvaluateFeature", abi::RESULT_FEATURE_NOT_SUPPORTED).unwrap_err();
     assert!(why.starts_with("slEvaluateFeature: ") && why.ends_with("(32)"), "{why}");
 }
+
+#[test]
+fn a_changed_file_is_told_from_one_without_a_signature() {
+    assert!(signature::meaning(0x8009_6010).contains("changed") && signature::meaning(0x800B_0100).contains("no signature"));
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("some.dll");
+    std::fs::write(&file, b"no library").unwrap();
+    assert!(signature_of(&file).unwrap_err().starts_with("some.dll is not validly signed: "));
+}

@@ -747,6 +747,18 @@ mod signature {
         fn WinVerifyTrust(window: *mut c_void, action: *const Guid, data: *mut TrustData) -> i32;
     }
 
+    /// Windows' answers that a player can do something with (`winerror.h`).
+    pub(super) fn meaning(status: u32) -> &'static str {
+        match status {
+            0x8009_6010 => "it was changed after its maker signed it",
+            0x800B_0100 => "it has no signature",
+            0x800B_0101 => "its certificate had run out",
+            0x800B_0109 => "its signer is not one Windows trusts",
+            0x800B_0111 => "its signer is one Windows refuses",
+            _ => "Windows refuses it",
+        }
+    }
+
     pub(super) fn verify(path: &Path) -> Result<(), String> {
         const GENERIC_VERIFY_V2: Guid = Guid(0x00aac56b, 0xcd44, 0x11d0, [0x8c, 0xc2, 0x00, 0xc0, 0x4f, 0xc2, 0x95, 0xee]);
         let name = wide(path);
@@ -774,13 +786,20 @@ mod signature {
             WinVerifyTrust(std::ptr::null_mut(), &GENERIC_VERIFY_V2, &mut data);
             status
         };
-        if status == 0 { Ok(()) } else { Err(format!("{INTERPOSER} is not validly signed ({:#010x})", status as u32)) }
+        if status == 0 { return Ok(()) }
+        let file = path.file_name().unwrap_or_default().to_string_lossy();
+        Err(format!("{file} is not validly signed: {} ({:#010x})", meaning(status as u32), status as u32))
     }
 }
 
 /// Whether Windows finds the file validly signed and unchanged since.
 pub(crate) fn signed(path: &Path) -> bool {
     signature::verify(path).is_ok()
+}
+
+/// The same, with the reason of a no.
+pub(crate) fn signature_of(path: &Path) -> Result<(), String> {
+    signature::verify(path)
 }
 
 #[cfg(test)]
