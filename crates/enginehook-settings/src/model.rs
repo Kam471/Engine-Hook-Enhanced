@@ -512,7 +512,10 @@ pub fn fsr4_scale(percent: u8) -> f32 {
 /// times [`fsr4_scale`] in `f32`, truncated (`vmulss` + `vcvttss2si` in the
 /// title's render-size hook).
 pub fn fsr4_render(display: (u32, u32), percent: u8) -> (u32, u32) {
-    let scale = fsr4_scale(percent);
+    render_at_scale(display, fsr4_scale(percent))
+}
+
+fn render_at_scale(display: (u32, u32), scale: f32) -> (u32, u32) {
     ((scale * display.0 as f32) as u32, (scale * display.1 as f32) as u32)
 }
 
@@ -1179,13 +1182,23 @@ impl Settings {
         }
     }
 
+    /// The title multiplies both axes by one factor, then truncates.
+    /// At 4K, DLSS 77% normally gives 2953 x 1661. Keep both axes even
+    /// for half-resolution reflections (2952 x 1660 after truncation).
+    pub fn render_factor(&self) -> f32 {
+        match (self.upscaler, self.output_size(), self.render_percent()) {
+            (Upscaler::Dlss, (3840, 2160), 77) => 2952.0 / 3840.0,
+            (_, _, percent) => fsr4_scale(percent),
+        }
+    }
+
     /// The size the title renders at: the output under native, the output
     /// times the scale, truncated, under a scaling upscaler (FSR 4's
     /// render-size hook and the title's own technique's render size,
     /// `min(1, scale) x display` then `vcvttss2si`, compute it the same way).
     pub fn render_size(&self) -> (u32, u32) {
         match self.upscaler {
-            Upscaler::Temporal | Upscaler::Dlss | Upscaler::Rockstar => fsr4_render(self.output_size(), self.render_percent()),
+            Upscaler::Temporal | Upscaler::Dlss | Upscaler::Rockstar => render_at_scale(self.output_size(), self.render_factor()),
             Upscaler::Native => self.output_size(),
         }
     }

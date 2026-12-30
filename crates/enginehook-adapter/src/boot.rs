@@ -226,8 +226,13 @@ pub fn install(image_base: usize, observed: &ImageIdentity, cache: &std::path::P
         let tree_level = enginehook_settings::knobs::by_key("trees")
             .and_then(|i| settings.title.get(i).copied().flatten())
             .map(f64::from);
-        let _ = crate::tree_change::install(crate::tequila_compat::BUILD, image_base);
-        let _ = crate::tree_quality::install(crate::tequila_compat::BUILD, image_base, tree_level);
+        // An error is a change that could not be taken back whole: in the log by name.
+        if let Err(why) = crate::tree_change::install(crate::tequila_compat::BUILD, image_base) {
+            tracing::error!("{why}");
+        }
+        if let Err(why) = crate::tree_quality::install(crate::tequila_compat::BUILD, image_base, tree_level) {
+            tracing::error!("{why}");
+        }
         crate::tree_fade::install(image_base);
         crate::fade_in::install(image_base);
         crate::at_speed::install(image_base);

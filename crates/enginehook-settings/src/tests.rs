@@ -554,6 +554,32 @@ fn the_rockstar_upscaler_is_offered_off_by_default_at_the_titles_fixed_scale() {
 }
 
 #[test]
+fn dlss_77_even_render_size_only_at_4k() {
+    use crate::model::fsr4_render;
+    use crate::nvidia::RayReconstruction;
+    let mut settings = Settings { ray_reconstruction: RayReconstruction::E, ..Settings::default() };
+    for internal in InternalResolution::ALL {
+        settings.internal = internal;
+        for upscaler in Upscaler::ALL {
+            settings.upscaler = upscaler;
+            for scale in RENDER_SCALES {
+                settings.render_scale = scale;
+                let output = internal.size();
+                let expected = if (upscaler, output, scale) == (Upscaler::Dlss, (3840, 2160), 77) {
+                    assert_eq!(settings.render_percent(), 77);
+                    assert!(settings.scaling_summary().contains("2952x1660"));
+                    (2952, 1660)
+                } else {
+                    fsr4_render(output, settings.render_percent())
+                };
+                assert_eq!(settings.render_size(), expected, "{internal:?} {upscaler:?} {scale}");
+                assert_eq!(settings.ray_reconstruction, RayReconstruction::E);
+            }
+        }
+    }
+}
+
+#[test]
 fn fsr4_scales_are_amd_ratios_and_truncate_like_the_title() {
     use crate::model::{fsr4_render, fsr4_scale};
     assert_eq!(fsr4_scale(100), 1.0);

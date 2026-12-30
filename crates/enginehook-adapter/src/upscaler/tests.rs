@@ -18,6 +18,24 @@ fn table() -> SiteTable {
 }
 
 #[test]
+fn dlss_77_title_and_settings_agree_after_scale_changes() {
+    let mut settings = Settings {
+        internal: InternalResolution::P2160,
+        upscaler: Upscaler::Dlss,
+        ..Settings::default()
+    };
+    for (percent, expected) in [(77, (2952, 1660)), (67, (2560, 1440)), (100, (3840, 2160)), (77, (2952, 1660))] {
+        settings.render_scale = percent;
+        let choice = Choice::of_settings(&settings).expect("4K DLSS");
+        let factor = choice.fsr4.expect("DLSS scale").scale;
+        let (w, h) = choice.output;
+        assert_eq!((w, h), (3840, 2160));
+        assert_eq!(((w as f32 * factor) as u32, (h as f32 * factor) as u32), expected);
+        assert_eq!(settings.render_size(), expected);
+    }
+}
+
+#[test]
 fn the_rows_name_the_frame_call_the_request_and_the_size_callback() {
     let table = table();
     assert!(table.verify_sites().is_empty());

@@ -81,7 +81,7 @@ fn runs_here(settings: &Settings, choice: &Choice) -> Result<(), Refusal> {
     let Some(fsr4) = &choice.fsr4 else { return Ok(()) };
     let owner = crate::device::owner().ok_or(NO_DEVICE)?;
     let output = choice.output;
-    let render = enginehook_settings::model::fsr4_render(output, settings.render_percent());
+    let render = settings.render_size();
     crate::fsr4::check(fsr4, crate::fsr4::choice().as_ref(), owner.open().device(), render, output)
 }
 

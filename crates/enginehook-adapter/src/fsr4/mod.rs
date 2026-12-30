@@ -8,7 +8,7 @@
 //!   FidelityFX technique in place of its TAA and builds the complete upscale
 //!   request itself; else the title's own pick runs;
 //! - the technique's render size (vtable `+0x50`) uses the user's render scale
-//!   ([`enginehook_settings::model::fsr4_scale`]);
+//!   ([`enginehook_settings::model::Settings::render_factor`]);
 //! - the four FidelityFX import thunks reach [`hooks`], which decode the
 //!   title's description once, translate the device and the command list
 //!   (console objects -> native) and forward to the signed PC SDK DLLs
@@ -117,7 +117,7 @@ pub fn of_settings(settings: &enginehook_settings::model::Settings) -> Result<Op
     let exe = std::env::current_exe().ok();
     Ok(Some(Choice {
         percent,
-        scale: enginehook_settings::model::fsr4_scale(percent),
+        scale: settings.render_factor(),
         dll_dir: dll_dir(&settings.fsr4_dll_dir, exe.as_deref())?,
         model: model_of(settings.fsr4_model),
         dlss,
