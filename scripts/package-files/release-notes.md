@@ -1,0 +1,91 @@
+> **Update 3, 30 December.** Please download again if you have an older zip.
+> - **New Ray Reconstruction**, from the fork EngineHook-RR 1.0. It talks to NVIDIA's driver directly and is made for the size the game draws at. The old one went through a plugin that can refuse some render scales, which is a likely reason for RR that did not turn on.
+> - **RR model in one row:** F10 > Display > **Ray Reconstruction**: Off, **F (DLSS 4.5)**, E or D (DLSS 4). It changes while you play. Your old setting is kept.
+> - **Max Ray Tracing (Beer RR)** replaces "Beer raw reflections", which many saw blurry or boiling. From the next start, needs DLSS and RR, costs frames, off by default. It stays off when Windows gives the game less than 9.5 GB of video memory, so on 8 and 10 GB cards.
+> - **DualSense:** R2 speed limiter as on the PS5 (F10 > Game). Hold R2 at the notch and the car keeps to the road's speed.
+> - **Mods:** a plain `mods` folder beside `enginehook.exe` runs mods through ViceHook if you put `ViceHook.dll` there (not included). `--no-mods` starts without. truekeys works again (not included).
+> - **NVIDIA driver:** the launcher offers once to give the driver more room for the game's shaders. Windows asks you first; you can say no.
+> - From update 2: textures stuck at low detail on 10 and 12 GB cards (memory governor off), and clear messages when NVIDIA's files are missing.
+>
+> **Frame generation, RR or DLSS greyed out in F10?** NVIDIA's files are missing. Close the game and double-click **GET-FILES.cmd** beside `enginehook.exe`.
+>
+> The new Ray Reconstruction was tried by its author on one PC (RTX 5070 Ti). This combined build has not been confirmed in the game yet: **please test it and send `data\logs` if something is wrong** (look first, they can hold your Windows name). Known: some glossy floors and walls show bright patches in daylight.
+>
+> To update, unpack over the old folder and **keep `data`**. If you see `gdeflate-unavailable` or `storage-unavailable`, you have the very first zips.
+
+EngineHook 3.2 Enhanced, NVIDIA builds. **A test version**, tried in the game by a few players so far.
+
+This is a pre-release: everything below is built and unit/logic-tested, but most of it has not been confirmed in a running game session yet.
+
+## Downloads
+
+| Zip | Processor | SHA-256 |
+|---|---|---|
+| `Engine-Hook-Enhanced-AVX2.zip` | Any AMD Ryzen, Intel from 2013 or newer | `f783f6cfd7ca9a86eb5ac130b622ead1cafc1ea34dce3512ef3545bc136aa97f` |
+| `Engine-Hook-Enhanced-Zen3.zip` | AMD Zen 3 or newer | `4e695b7c23d04c46d7057bcafc258feff46587b27abb9ab3faac4c657049a7ed` |
+| `Engine-Hook-Enhanced-Zen4.zip` | AMD Zen 4 or newer (ROG Ally Z1 Extreme) | `bf94f3fb0b017976311841be59c53826b752d06f621034f57abb62c9a7014a1a` |
+| `Engine-Hook-Enhanced-Zen5.zip` | AMD Zen 5 | `7a3d55c78d6bfce5229ed83e268469f43e152fc912ba0c79fa8e4376e11ce836` |
+
+Not sure? Take AVX2. A build for a newer processor than yours closes without a message.
+
+Unpack the whole folder and keep the files together, not inside the game's folder. Run `GET-FILES.cmd` for DLSS and Ray Reconstruction (it downloads NVIDIA's files from NVIDIA's GitHub), then start `enginehook.exe`. NVIDIA's files and game files are not included. Credits are in NOTICE. The source is on the `main` branch.
+
+## Already have the game or an older EngineHook?
+
+You do not need to download or convert everything again.
+
+**You already used EngineHook 3.x** and want to keep its converted data:
+
+1. Close the game and EngineHook.
+2. Back up `data\saves` from your old EngineHook folder.
+3. Open the new zip, go into its `Engine-Hook-Enhanced-...` folder and copy everything in it.
+4. Paste it into your **old EngineHook folder**, the one with `enginehook.exe` and `data` in it, and replace the files.
+5. **Do not delete the `data` folder.** It holds the converted game data and your saves.
+6. Run `GET-FILES.cmd` if you want DLSS, then open `enginehook.exe` and press **Play**.
+
+The shaders may be prepared again once after the update; the converted game data stays. Coming from version 2.1, part of the game data is converted again.
+
+**You only have the unpacked game:** leave it where it is, unpack the zip somewhere else, open `enginehook.exe` and choose the folder with `game_scarlett_master.exe` in it. The first start still converts the game data: that can take 45 minutes or more and needs about 190 GB of free space on top of the game.
+
+## Added in this build
+
+### NVIDIA and rendering
+
+- **DLSS, frame generation, Reflex and VISE:** Streamline DLSS Super Resolution, DLSS frame generation (SM86 helper on RTX 20/30, RTX MFG / XeMFG on RTX 40), Reflex, VISE and the existing EngineHook ray tracing and wide-output support come from the attached enhanced package. No separate "Skodar's" component was in that package.
+- **Ray Reconstruction (RR):** F10 > Display > **Ray Reconstruction**: Off, F (DLSS 4.5), E or D (DLSS 4), at once. `ENGINEHOOK_RR=1` asks for F. Needs `nvngx_dlssd.dll`, which `GET-FILES.cmd` brings.
+- **Max Ray Tracing (Beer RR):** F10 > Display (next start, needs DLSS and RR; off by default). Ray Reconstruction gets every reflected ray unsmoothed. Costs frames.
+- **Neural Rendering (DLSS 5):** F10 > Display > **Neural Rendering** or Ctrl+F3 (takes effect immediately); off by default. Needs `nvngx_dlssnr.dll` with a valid signature in `EngineHook\streamline` or `EngineHook\dlss`; strength is in `EngineHook\neural.ini` (read when switched on). Merged and type-checked only; the driver NGX pairing has not been run yet.
+- **Finer hair** (from LarpSandwich Native): F10 > Display > **Finer hair**, on by default, only with DLSS, applies on the next launch. `ENGINEHOOK_HAIR=game` turns it off for one run. Strands can be one drawn pixel wide instead of two; hair near the camera gets no blur, distant hair half a pixel so no slanted lines show. Two shaders change; the rest of the shader store stays valid.
+- **PS5 Pro preset (Feroz):** F10 > Graphics > **Console profile** > **PS5 Pro (Feroz)**, beside Series S/X, PS5 and the title's own PS5 Pro. Applies 32 graphics values from the preset; some need the next start. Resolution, frame cap, DLSS, Ray Reconstruction and screen effects are not taken from it.
+- **HDR:** F10 > HDR now has HDR output and 13 live controls (tone mapper, peak, game and HUD brightness, target colours, exposure, highlights, shadows, contrast, saturation, blowout, black depth, roll-off). Off until chosen; a set `ENGINEHOOK_HDR_TONEMAP` wins over the rows. This is a **RenoDX.4-style PhotopicDRT presentation pass**, not Tequila's title-shader injection: scene grading, scotopic shift, the 3 local-exposure contrasts, bloom, lens flares, dynamic gradient, vignette, the Vanilla+/PsychoV/SDR mappers and LUT controls are not here.
+- **Adaptive 2x pacing:** `EH_ADAPTIVE_2X=1` with optional `EH_LEAD_US` and `EH_HOLD_US`. Only with native NVIDIA 2x frame generation, Reflex On, no FPS cap, and neither `streamline/helper/version.dll` nor `streamline/mfg/MFGUnlocker.dll` present. Logic tests pass.
+- **Wide output and custom resolution:** EngineHook's native wide-output support plus Tequila v1.0.0's **3840x1200 (32:10)** preset. For a custom size, set e.g. `wide_output = 2560x1600` in `enginehook-settings.ini`: any even size from 640x360 to 7680x2880, next start. Narrower than 16:9 the interface is stretched.
+
+### Memory, shadows and quality of life
+
+- **Automatic VRAM pressure reclaim:** when local video-memory use reaches 97% of the Windows budget (or exceeds it), the memory watcher on the reserve thread now asks the allocator to give back empty GPU-written pool blocks immediately — the same blocks the reset path releases — instead of waiting for an upscaler/frame reset. It retries at most every 5 s while pressure lasts. The overlay warning also ignores a sliver of less than 1% over budget, which previously showed as "7.0 of 7.0 GB". The streamed-texture detail setting remains available.
+- **VRAM governor:** off by default since update 2. `ENGINEHOOK_MEMORY_GOVERNOR=1` turns it on: it lowers the game's texture limit before Windows moves its memory to slow system RAM.
+- **Tequila shadow tuning:** **off by default** so the game's own shadows are left alone. `ENGINEHOOK_SHADOW_FIX=1` turns on the full preset: no half-resolution fallback, High CSM 3072x12288, lambda 0.78 with density guard, full cascade 0, 1024 local shadow atlas, 2.5x local bubble, no Tier 3->2 demotion, 2.5x local tier boost. `LARP_*` names are accepted as fallbacks. The title's own 3.2 night-lamp shadow repairs (`repair-lamp-shadows`, `repair-lamp-filter`) always run.
+- **Keyboard and mouse button pictures:** drawn key pictures for every label (Ctrl, Alt, Tab, Caps, etc.) and mouse pictures without a key under them. Tests pass; not seen in the game.
+- **Start from another folder:** optional `start-from.txt` beside the program names another EngineHook folder on the same drive. Does nothing without that file. Logic tests pass.
+
+### Controllers, haptics and audio
+
+- **DualSense trigger feel:** launcher Controls page or `ENGINEHOOK_PAD_TRIGGER_STRENGTH` (`strong` default, `medium`, `weak`, `off`) and `ENGINEHOOK_PAD_TRIGGER_BOOST` (`0`-`10`, `11`-`20`, or `max`/`full`; default off). Scales adaptive-trigger resistance, weapon and vibration strengths; active zones stay active at `medium`/`weak`, and `off` releases the triggers. Resistance/weapon can reach 8/8, while vibration rises at half rate. Tequila fallbacks: `LARP_DS_TRIGGER_STRENGTH`, `LARP_DS_TRIGGER_BOOST`.
+- **Controller rumble tuning:** `ENGINEHOOK_PAD_RUMBLE_GAIN` (0-2, default 1) for grip motors; `ENGINEHOOK_PAD_TRIGGER_RUMBLE_GAIN` (0-2, default 1) for Xbox impulse/trigger motors and DualSense trigger-motor output (fallback `LARP_TRIGGER_RUMBLE_GAIN`). Also on the launcher Controls page.
+- **DualSense haptics:** USB and Bluetooth haptics using the title's `PadHaptics` submix plus grip-motor hum, with a 1300 Hz Kaiser low-pass filter so high haptic tones do not fold back into buzz. On by default (`ENGINEHOOK_DS_HAPTICS=auto`; also `on`/`off`). `ENGINEHOOK_HAPTICS_GAIN_DB` is -24..24, default +8 dB (or -6 dB when PS5 feel is enabled, net +14 dB). `ENGINEHOOK_DS_BLUETOOTH=0` turns off the Bluetooth path; `ENGINEHOOK_HAPTICS_LOG=1` logs levels. USB uses a 4-channel WASAPI endpoint; Bluetooth uses HID reports (0x32).
+- **PS5 haptic feel:** `ENGINEHOOK_DS_PS5_FEEL` (`auto` default, `on`, `off`). When a DualSense is present (checked every 1.5 s), the title's PadHaptics gain, engine lookup keys and pad shake/tracks functions use the PS5-style feel through the title's own shake manager; otherwise stock functions run.
+- **DualSense pad speaker and police radio:** `ENGINEHOOK_DS_SPEAKER` is `off` by default; `1`/`on` sends all route-6/pad sounds (phone, menus, radio) to the pad speaker, `police` sends only the police radio and leaves the rest on the main output. `ENGINEHOOK_DS_POLICE_RADIO=0` keeps the radio on the main output. `ENGINEHOOK_DS_SPEAKER_GAIN_DB` is -24..24, default 0. USB uses channels 1/2; Bluetooth uses 0x35/Opus when the speaker is on (`ENGINEHOOK_DS_BT_SPEAKER=0` keeps Bluetooth speaker quiet).
+- **Xbox impulse triggers:** braking, slip, drift, shifts, engine damage, crashes and landings in the trigger motors of one Xbox One/Series pad. `ENGINEHOOK_IMPULSE_TRIGGERS=0` off; `ENGINEHOOK_IMPULSE_GAIN` 0-2. Only hooks the script update when six script functions carry their 1.0.2.1 hashes. Logic tests pass; not tested on a pad.
+- **XStore DLC licences:** set `ENGINEHOOK_OWNED` to comma-separated store IDs of add-ons you own (`LARP_OWNED` fallback). IDs are trimmed and case-insensitive. Only listed IDs get a valid durable licence — no wildcard or pattern matching. Each asked ID is logged once as granted or not. Works from the launcher or a system/user environment variable; restart after changing it.
+
+## Not included yet
+
+- **Path tracing:** not implemented. It needs its own renderer, scene/ray-tracing hooks and shaders adapted to EngineHook, with GPU testing on the target game build; that is a separate project.
+- **Tequila title-shader injection:** the full RenoDX title-shader system, 160-hash shader patching, LUT binding fixes and the complete 21-control/LUT set are not ported. HDR here is the presentation-stage grade above.
+- **DualSense haptics, speaker, radio, PS5 feel, Bluetooth and Xbox impulse triggers** need testing with the pads themselves.
+- **Shadow tuning** needs in-game visual testing, especially at night and across graphics-quality changes.
+
+## Verification
+
+Built and unit-tested: **759 tests passed, 5 failed, 23 skipped** (they need the graphics card or a pad). The five failures are the known launcher tests: they expect the window from before the HDR page or stumble over a short Windows folder name, and are not faults of the program. The test that sends rays through all Max Ray Tracing passes could not run on the build PC's software graphics card. None of update 3 has been confirmed in a running game yet; new hooks skip themselves when the game's bytes or an audio endpoint do not match.
