@@ -1,4 +1,8 @@
-> **Update 3.1, 30 December.** Please download again if you have an older zip. In the game, F9 on Full says **Enhanced 3.1** in its corner.
+> **Update 3.2, 30 December.** Please download again if you have an older zip. In the game, F9 on Full says **Enhanced 3.2** in its corner.
+> - **Fixed in 3.2: Ray Reconstruction that could not be switched off in F10** when the game was started with `Start-RR.cmd`. That file also switched an experiment with the frame pacing on. It now only starts the game: choose Ray Reconstruction in F10 > Display.
+> - **Fixed in 3.2: hitches on cards whose memory is full.** This fork gave empty memory back every five seconds and had to make it anew. Now only when the game stays over its limit, and at most every two minutes.
+> - **Fixed in 3.2: DualSense triggers that stayed stiff** after a weapon was put away or a car was left.
+> - **3.2 touches less:** without a DualSense at the start, nothing of the DualSense haptics runs.
 > - **Fixed in 3.1: `dlss-call-failed ... out of VRAM (39)`**, which stopped the game on 8 GB cards. That is only a warning of NVIDIA's; the game now goes on. If it stutters then, choose a lower DLSS mode or less texture detail, and leave Ray Reconstruction and frame generation off.
 > - **Fixed in 3.1: trees that throw square shadows** with the console profile **PS5 Pro**. It ray traced the sun's shadows, and the game's rays do not see the leaves' shape. If you set **RT sun quality** above Low yourself, the squares stay: put it back to Low.
 > - **New in 3.1:** Ray Reconstruction **Auto** (model E, and F below 67 % render scale, as in EngineHook-RR). The log now says when Ray Reconstruction goes off and on, and why.
@@ -24,10 +28,10 @@ This is a pre-release: everything below is built and unit/logic-tested, but most
 
 | Zip | Processor | SHA-256 |
 |---|---|---|
-| `Engine-Hook-Enhanced-AVX2.zip` | Any AMD Ryzen, Intel from 2013 or newer | `91d5d4dc5607069c8b8f5e7643b293be7cc089eccfe32f1c3db00a1c653eadff` |
-| `Engine-Hook-Enhanced-Zen3.zip` | AMD Zen 3 or newer | `e21f75e659243cfa711d53b2cba61aedc6f7f3e8da9477ea916787f44f4b916a` |
-| `Engine-Hook-Enhanced-Zen4.zip` | AMD Zen 4 or newer (ROG Ally Z1 Extreme) | `85f65916f26e9d9959e1601d2c0ec12b80db4b84fff56750a145e2bcd383b2e9` |
-| `Engine-Hook-Enhanced-Zen5.zip` | AMD Zen 5 | `5af2d77bd85ff2075afd9f4bbf05401c994dfdb32ffa2cb81949850efb28bb44` |
+| `Engine-Hook-Enhanced-AVX2.zip` | Any AMD Ryzen, Intel from 2013 or newer | `eb0dfe355781661f0307f9e38e5b490d0ff49ffd6927d57a3faf9028ccf511c6` |
+| `Engine-Hook-Enhanced-Zen3.zip` | AMD Zen 3 or newer | `1e52ceeb97ecdd97ea1dcf3b1e1491a0d2d9ad68a2c335f6a0d5d9fe25279685` |
+| `Engine-Hook-Enhanced-Zen4.zip` | AMD Zen 4 or newer (ROG Ally Z1 Extreme) | `ed514898aaaf839d320d2b80996b23c2eec1348fc3f597844d84296129833543` |
+| `Engine-Hook-Enhanced-Zen5.zip` | AMD Zen 5 | `c4a3e9a232e99201556a3bf7ea255b54a4f22a9ff91f32984617a2b0edcd26a5` |
 
 Not sure? Take AVX2. A build for a newer processor than yours closes without a message.
 
@@ -55,7 +59,7 @@ The shaders may be prepared again once after the update; the converted game data
 ### NVIDIA and rendering
 
 - **DLSS, frame generation, Reflex and VISE:** Streamline DLSS Super Resolution, DLSS frame generation (SM86 helper on RTX 20/30, RTX MFG / XeMFG on RTX 40), Reflex, VISE and the existing EngineHook ray tracing and wide-output support come from the attached enhanced package. No separate "Skodar's" component was in that package.
-- **Ray Reconstruction (RR):** F10 > Display > **Ray Reconstruction**: Off, F (DLSS 4.5), E or D (DLSS 4), or Auto, at once. `ENGINEHOOK_RR=1` asks for F. Needs `nvngx_dlssd.dll`, which `GET-FILES.cmd` brings.
+- **Ray Reconstruction (RR):** F10 > Display > **Ray Reconstruction**: Off, F (DLSS 4.5), E or D (DLSS 4), or Auto, at once. Needs `nvngx_dlssd.dll`, which `GET-FILES.cmd` brings.
 - **Max Ray Tracing (Beer RR):** F10 > Display (next start, needs DLSS and RR; off by default). Ray Reconstruction gets every reflected ray unsmoothed. Costs frames.
 - **Neural Rendering (DLSS 5):** F10 > Display > **Neural Rendering** or Ctrl+F3 (takes effect immediately); off by default. Needs `nvngx_dlssnr.dll` with a valid signature in `EngineHook\streamline` or `EngineHook\dlss`; strength is in `EngineHook\neural.ini` (read when switched on). Merged and type-checked only; the driver NGX pairing has not been run yet.
 - **Finer hair** (from LarpSandwich Native): F10 > Display > **Finer hair**, on by default, only with DLSS, applies on the next launch. `ENGINEHOOK_HAIR=game` turns it off for one run. Strands can be one drawn pixel wide instead of two; hair near the camera gets no blur, distant hair half a pixel so no slanted lines show. Two shaders change; the rest of the shader store stays valid.
