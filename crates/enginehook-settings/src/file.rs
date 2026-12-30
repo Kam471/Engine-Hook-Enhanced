@@ -351,19 +351,7 @@ pub fn parse_all(text: &str) -> Result<(Settings, Vec<Unknown>), FileError> {
     if !seen.contains(&"counter_size") {
         settings.counter_size = crate::hud::Size::of_scale(settings.overlay_scale);
     }
-    // The PS5 Pro's profile had the sun's shadows ray traced until update 3.1:
-    // trees threw squares. A file that has both rows as it set them gets the new ones.
-    if let (Some(Profile::Ps5Pro), Some(sun), Some(cascades)) = (settings.console_profile, knobs::by_key("rt_sun"), knobs::by_key(knobs::SUN_CASCADES))
-        && (settings.title[sun], settings.title[cascades]) == (Some(2), Some(0))
-    {
-        (settings.title[sun], settings.title[cascades]) = (None, Some(2));
-    }
-    // And the lamps' shadows the same way until 30 December (suspected of grey hair indoors).
-    if let (Some(Profile::Ps5Pro), Some(lamps), Some(maps)) = (settings.console_profile, knobs::by_key("rt_local"), knobs::by_key("local_light_maps"))
-        && (settings.title[lamps], settings.title[maps]) == (Some(2), Some(0))
-    {
-        (settings.title[lamps], settings.title[maps]) = (None, Some(2));
-    }
+    settings.retire_profile();
     // An older file can hold 5120x2880 without an upscaler.
     settings.keep_drawable();
     Ok((settings, unknown))

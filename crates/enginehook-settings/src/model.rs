@@ -838,7 +838,7 @@ impl Field {
             }
             // Many members at once: the latest of them, the others come before.
             Field::Preset => Self::latest(crate::knobs::preset_members()),
-            Field::Profile => Self::latest(Profile::ALL.into_iter().flat_map(Profile::choices).map(|(index, _)| index)),
+            Field::Profile => Self::latest(Profile::OFFERED.into_iter().flat_map(Profile::choices).map(|(index, _)| index)),
         }
     }
 }
@@ -978,9 +978,9 @@ impl Settings {
             }
             Field::Profile => {
                 let next = match self.profile() {
-                    Some(now) => step(&Profile::ALL, now, forward),
-                    None if forward => Profile::ALL[0],
-                    None => Profile::ALL[Profile::ALL.len() - 1],
+                    Some(now) => step(&Profile::OFFERED, now, forward),
+                    None if forward => Profile::OFFERED[0],
+                    None => Profile::OFFERED[Profile::OFFERED.len() - 1],
                 };
                 self.set_profile(next);
             }
@@ -1038,7 +1038,7 @@ impl Settings {
                 let levels = (0..=crate::knobs::MAX_LEVEL).map(Some);
                 std::iter::once(None).chain(levels).map(|v| with(&|s| s.set_preset(v))).collect()
             }
-            Field::Profile => Profile::ALL.iter().map(|&v| with(&|s| drop(s.set_profile(v)))).collect(),
+            Field::Profile => Profile::OFFERED.iter().map(|&v| with(&|s| drop(s.set_profile(v)))).collect(),
         }
     }
 

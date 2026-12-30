@@ -10,6 +10,11 @@ use crate::model::Settings;
 mod table;
 
 /// A console the title has a preset for.
+///
+/// The two of the PS5 Pro are no longer offered ([`Profile::OFFERED`]): players
+/// had grey hair, washed-out rooms, square leaf shadows and low frame rates with
+/// them. Their tables stay for what older settings files hold
+/// ([`Settings::retire_profile`]) and for whoever finds the cause.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Profile {
     SeriesS,
@@ -25,6 +30,9 @@ pub const RUNNING: Profile = Profile::SeriesX;
 
 impl Profile {
     pub const ALL: [Profile; 5] = [Profile::SeriesS, Profile::SeriesX, Profile::Ps5, Profile::Ps5Pro, Profile::Ps5ProFeroz];
+
+    /// What the menus offer.
+    pub const OFFERED: [Profile; 3] = [Profile::SeriesS, Profile::SeriesX, Profile::Ps5];
 
     pub const fn label(self) -> &'static str {
         match self {
@@ -157,7 +165,24 @@ impl Settings {
     /// match, else the first that does. `None`: none of them.
     pub fn profile(&self) -> Option<Profile> {
         let chosen = self.console_profile.into_iter();
-        chosen.chain([RUNNING]).chain(Profile::ALL).find(|profile| self.is_like(*profile))
+        chosen.chain([RUNNING]).chain(Profile::OFFERED).find(|profile| self.is_like(*profile))
+    }
+
+    /// A settings file with a preset that is no longer offered: each row that is
+    /// still as the preset set it goes to what [`RUNNING`] has; what the player
+    /// changed by hand since stays.
+    pub(crate) fn retire_profile(&mut self) {
+        let Some(old) = self.console_profile.filter(|profile| !Profile::OFFERED.contains(profile)) else { return };
+        // The title's own PS5 Pro had these until 30 December.
+        const BEFORE: [(&str, u8); 4] = [("rt_sun", 2), ("sun_cascades", 0), ("rt_local", 2), ("local_light_maps", 0)];
+        let was = |index: usize, choice: u8| old == Profile::Ps5Pro && BEFORE.contains(&(KNOBS[index].key, choice));
+        let now = RUNNING.choices();
+        for (index, set) in old.choices() {
+            if self.title[index].is_some_and(|choice| Some(choice) == set || was(index, choice)) {
+                self.title[index] = now.iter().find(|(row, _)| *row == index).and_then(|(_, to)| *to);
+            }
+        }
+        self.console_profile = Some(RUNNING);
     }
 
     /// A row left to the title counts as what the title ships for it.

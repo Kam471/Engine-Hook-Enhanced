@@ -147,11 +147,11 @@ fn a_console_is_taken_whole_and_a_change_by_hand_is_custom() {
     let before = settings.clone();
     let profile = |s: &Settings| crate::layout::value_text(s, Field::Profile);
     assert_eq!(profile(&settings), "Xbox Series X", "what the title is here");
-    assert_eq!(menu.press(Hit::Choice(0, 3), &mut settings), Effect::Changed(Field::Profile));
-    assert_eq!(settings.profile(), Some(Profile::Ps5Pro));
+    assert_eq!(menu.press(Hit::Choice(0, 0), &mut settings), Effect::Changed(Field::Profile));
+    assert_eq!(settings.profile(), Some(Profile::SeriesS));
     assert_eq!((settings.fps_cap, settings.internal, settings.upscaler), (before.fps_cap, before.internal, before.upscaler));
     assert_eq!(menu.key(Key::Left, &mut settings), Effect::Changed(Field::Profile));
-    assert_eq!(settings.profile(), Some(Profile::Ps5));
+    assert_eq!(settings.profile(), Some(Profile::Ps5), "round the end, and no PS5 Pro");
     let (index, _) = Profile::Ps5.choices()[0];
     settings.step(Field::Title(index), true);
     assert_eq!(profile(&settings), "Custom");
