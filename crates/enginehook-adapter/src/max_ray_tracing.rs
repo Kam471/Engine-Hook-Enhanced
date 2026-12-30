@@ -96,6 +96,29 @@ pub fn asked(settings: &Settings) {
     enginehook_d3d12::pipeline::ask_raw_rays(wanted(settings));
 }
 
+/// What the menu says where the card has too little memory for it.
+const NO_ROOM: &str = "Needs a card with more than 10 GB of video memory";
+
+/// The device is open: whether its memory is too little ([`ROOM`]). Then the
+/// title's own reflections stay, and so do its own programs for them: the others
+/// trace every ray, which nobody makes use of.
+pub fn no_room(device: &windows::Win32::Graphics::Direct3D12::ID3D12Device) -> Option<&'static str> {
+    let short = room(device).is_err();
+    if short {
+        enginehook_d3d12::pipeline::ask_raw_rays(false);
+    }
+    short.then_some(NO_ROOM)
+}
+
+fn room(device: &windows::Win32::Graphics::Direct3D12::ID3D12Device) -> Result<(), String> {
+    let budget = enginehook_d3d12::residency::Budget::for_device(device).and_then(|budget| budget.read_local());
+    let budget = budget.map_err(|error| format!("the card's memory cannot be read: {error:?}"))?.budget;
+    if budget < ROOM {
+        return Err(format!("{} MiB of video memory for the game, {} are needed", budget >> 20, ROOM >> 20));
+    }
+    Ok(())
+}
+
 /// Changes the title for it, if the settings ask and all it needs is there.
 pub fn change(open: &DeviceOpen, settings: &Settings) {
     if !settings.max_ray_tracing {
@@ -110,7 +133,11 @@ pub fn change(open: &DeviceOpen, settings: &Settings) {
             streamline::raw::arm();
             tracing::info!("max ray tracing: the game is changed for it: Ray Reconstruction gets every reflected ray as it came");
         }
-        Err(why) => tracing::warn!("max ray tracing: not in this run, the rest works as without it: {why}"),
+        Err(why) => {
+            // No shader was asked for yet: the title's own rays, as without it.
+            enginehook_d3d12::pipeline::ask_raw_rays(false);
+            tracing::warn!("max ray tracing: not in this run, the rest works as without it: {why}");
+        }
     }
 }
 
@@ -128,11 +155,7 @@ fn ready(open: &DeviceOpen, settings: &Settings) -> Result<usize, String> {
     if !known {
         return Err("not the build of the game it is made for".into());
     }
-    let budget = enginehook_d3d12::residency::Budget::for_device(open.device()).and_then(|budget| budget.read_local());
-    let budget = budget.map_err(|error| format!("the card's memory cannot be read: {error:?}"))?.budget;
-    if budget < ROOM {
-        return Err(format!("{} MiB of video memory for the game, {} are needed", budget >> 20, ROOM >> 20));
-    }
+    room(open.device())?;
     Ok(base)
 }
 

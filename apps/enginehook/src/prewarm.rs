@@ -135,6 +135,8 @@ fn run(exe: &Path, limit: Option<usize>, dry_run: bool, fresh_driver_cache: bool
     crate::progress::stop_if_asked();
     let open = enginehook_adapter::device::open_pipeline_device(Some(&cache), fresh_driver_cache);
     println!("prewarm        device on {} (vendor {:04x})", open.adapter().name, open.adapter().vendor);
+    // As the game's start: the shaders of Max Ray Tracing only where it can run.
+    let _ = enginehook_adapter::max_ray_tracing::no_room(open.device());
     pipeline::merge_extra_lists(&cache, shipped_list(&title.image_hash).as_ref()).map_err(|e| anyhow::anyhow!("prewarm: extra pipeline lists: {e}"))?;
 
     let window = OnceCell::new();

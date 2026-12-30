@@ -272,7 +272,7 @@ pub fn refused_now(settings: &crate::model::Settings, field: Field) -> Option<&'
         Field::Fsr4Model if settings.upscaler != Upscaler::Temporal => Some(t::F10_ONLY_WITH_FSR4.get()),
         Field::DlssModel | Field::FineHair => missing.dlss.or((settings.upscaler != Upscaler::Dlss).then(|| t::F10_ONLY_WITH_DLSS.get())),
         Field::MaxRayTracing if missing.dlss.or(missing.rays).is_none() && settings.upscaler == Upscaler::Dlss => {
-            (settings.rays().is_none()).then(|| t::F10_ONLY_WITH_RAY_RECONSTRUCTION.get())
+            missing.max_rays.or((settings.rays().is_none()).then(|| t::F10_ONLY_WITH_RAY_RECONSTRUCTION.get()))
         }
         Field::RayReconstruction | Field::MaxRayTracing => missing.dlss.or(missing.rays).or((settings.upscaler != Upscaler::Dlss).then(|| t::F10_ONLY_WITH_DLSS.get())),
         Field::FrameGeneration => missing.generation.or((!scales).then(|| t::F10_ONLY_WITH_SCALE.get())),

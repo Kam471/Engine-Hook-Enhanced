@@ -86,6 +86,7 @@ pub fn streamline_attach(open: &enginehook_d3d12::device::DeviceOpen) {
         generation: streamline::no_generation(),
         reflex: streamline::no_reflex(),
         neural: enginehook_d3d12::neural::missing(),
+        max_rays: crate::max_ray_tracing::no_room(open.device()),
     });
     crate::max_ray_tracing::change(open, &hub::settings());
 }
