@@ -20,6 +20,7 @@ use crate::first_start::Undecided;
 use crate::fixes::Fix;
 use crate::hdr::HdrKnob;
 use crate::neural::NeuralKnob;
+use crate::trigger_rumble::TriggerRumble;
 use crate::knobs::{self, KNOBS};
 use crate::profiles::Profile;
 use crate::model::{
@@ -224,6 +225,7 @@ pub fn parse_all(text: &str) -> Result<(Settings, Vec<Unknown>), FileError> {
                     _ => return Err(bad()),
                 }
             }
+            "trigger_rumble" => settings.trigger_rumble = choice(&TriggerRumble::ALL, TriggerRumble::key, value).ok_or_else(bad)?,
             "first_person" => {
                 settings.first_person = match value {
                     "on" => true,
@@ -418,6 +420,8 @@ pub fn render(settings: &Settings) -> String {
     out.push_str(&format!("first_person_fov = {}\n", settings.first_person_fov.key()));
     out.push_str("# DualSense in a car: R2 has a notch, held there the car keeps the road's speed limit, pulled through it goes faster (at once): on/off\n");
     out.push_str(&format!("speed_limiter = {}\n", if settings.speed_limiter { "on" } else { "off" }));
+    out.push_str("# How hard the trigger motors of an Xbox pad tell of the car: brakes, wheelspin, crashes (at once): off/low/medium/high\n");
+    out.push_str(&format!("trigger_rumble = {}\n", settings.trigger_rumble.key()));
     out.push_str("# Detail of all streamed textures, in percent of the game's own (at once): 100/90/80/70/60/50. Lower takes less VRAM\n");
     out.push_str(&format!("texture_detail = {}\n", settings.texture_detail.key()));
     out.push_str("# HDR: on/off (next launch). On: the game's own HDR10 picture, only while the main screen has HDR on in Windows\n");

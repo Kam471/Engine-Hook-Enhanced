@@ -11,6 +11,7 @@ pub use crate::cap::FpsCap;
 use crate::effects::Effect;
 use crate::hdr::HdrKnob;
 use crate::neural::NeuralKnob;
+use crate::trigger_rumble::TriggerRumble;
 pub use crate::first_person::FirstPersonFov;
 pub use crate::nvidia::{DlssModel, FrameGeneration, FrameMaker, RayReconstruction, Reflex};
 pub use crate::texture_detail::TextureDetail;
@@ -667,6 +668,8 @@ pub struct Settings {
     pub texture_detail: TextureDetail,
     /// The PS5's Adaptive Speed Limiter with its notch in R2, on a DualSense (at once).
     pub speed_limiter: bool,
+    /// The vehicle in the trigger motors of an Xbox pad (at once).
+    pub trigger_rumble: TriggerRumble,
     /// `copy_queue`: where the upload copy work runs (a comparison under
     /// vkd3d-proton). Not in the menu; written only when not `auto`.
     pub copy_queue: CopyRoute,
@@ -738,6 +741,7 @@ impl Default for Settings {
             first_person_fov: FirstPersonFov::Title,
             texture_detail: TextureDetail::Full,
             speed_limiter: true,
+            trigger_rumble: TriggerRumble::default(),
             copy_queue: CopyRoute::Auto,
             early_submit: false,
             recorders_priority: true,
@@ -799,6 +803,7 @@ pub enum Field {
     TextureDetail,
     /// The PS5's Adaptive Speed Limiter on or off.
     SpeedLimiter,
+    TriggerRumble,
     /// One screen effect kept or removed ([`Effect`]).
     Effect(Effect),
     /// The title's HDR10 picture on or off.
@@ -824,7 +829,7 @@ impl Field {
             Field::Title(index) => KNOBS.get(index).map_or(Applies::Now, |k| k.applies),
             // The limiter asks for the cap every frame, the present lane for the
             // present mode every present.
-            Field::FpsCap | Field::Present | Field::RayReconstruction | Field::FrameGeneration | Field::Reflex | Field::PerfOverlay | Field::OverlayCorner | Field::CounterSize | Field::OverlayScale | Field::InterfaceLanguage | Field::FirstPerson | Field::FirstPersonFov | Field::TextureDetail | Field::SpeedLimiter | Field::NeuralRendering | Field::Neural(_) | Field::Hdr(_) => {
+            Field::FpsCap | Field::Present | Field::RayReconstruction | Field::FrameGeneration | Field::Reflex | Field::PerfOverlay | Field::OverlayCorner | Field::CounterSize | Field::OverlayScale | Field::InterfaceLanguage | Field::FirstPerson | Field::FirstPersonFov | Field::TextureDetail | Field::SpeedLimiter | Field::TriggerRumble | Field::NeuralRendering | Field::Neural(_) | Field::Hdr(_) => {
                 Applies::Now
             }
             // Many members at once: the latest of them, the others come before.
@@ -944,6 +949,7 @@ impl Settings {
             Field::AntiLag => self.anti_lag = !self.anti_lag,
             Field::MaxRayTracing => self.max_ray_tracing = !self.max_ray_tracing,
             Field::SpeedLimiter => self.speed_limiter = !self.speed_limiter,
+            Field::TriggerRumble => self.trigger_rumble = step(&TriggerRumble::ALL, self.trigger_rumble, forward),
             Field::FirstPerson => self.first_person = !self.first_person,
             Field::FirstPersonFov => self.first_person_fov = step(&FirstPersonFov::ALL, self.first_person_fov, forward),
             Field::TextureDetail => self.texture_detail = step(&TextureDetail::ALL, self.texture_detail, forward),
@@ -1009,6 +1015,7 @@ impl Settings {
             Field::AntiLag => [false, true].iter().map(|&v| with(&|s| s.anti_lag = v)).collect(),
             Field::MaxRayTracing => [false, true].iter().map(|&v| with(&|s| s.max_ray_tracing = v)).collect(),
             Field::SpeedLimiter => [false, true].iter().map(|&v| with(&|s| s.speed_limiter = v)).collect(),
+            Field::TriggerRumble => TriggerRumble::ALL.iter().map(|&v| with(&|s| s.trigger_rumble = v)).collect(),
             Field::FirstPerson => [false, true].iter().map(|&v| with(&|s| s.first_person = v)).collect(),
             Field::FirstPersonFov => FirstPersonFov::ALL.iter().map(|&v| with(&|s| s.first_person_fov = v)).collect(),
             Field::TextureDetail => TextureDetail::ALL.iter().map(|&v| with(&|s| s.texture_detail = v)).collect(),
@@ -1112,6 +1119,7 @@ impl Settings {
             Field::AntiLag => self.anti_lag = default.anti_lag,
             Field::MaxRayTracing => self.max_ray_tracing = default.max_ray_tracing,
             Field::SpeedLimiter => self.speed_limiter = default.speed_limiter,
+            Field::TriggerRumble => self.trigger_rumble = default.trigger_rumble,
             Field::FirstPerson => self.first_person = default.first_person,
             Field::FirstPersonFov => self.first_person_fov = default.first_person_fov,
             Field::TextureDetail => self.texture_detail = default.texture_detail,

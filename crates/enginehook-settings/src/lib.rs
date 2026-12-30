@@ -19,6 +19,7 @@ pub mod fixes;
 pub mod group;
 pub mod hdr;
 pub mod neural;
+pub mod trigger_rumble;
 pub mod hub;
 pub mod hud;
 pub mod input;

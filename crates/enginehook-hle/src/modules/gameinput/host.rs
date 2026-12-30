@@ -455,6 +455,7 @@ impl Source for Host {
         if slot == 0 {
             // The vehicle in an Xbox pad's triggers rests with the game behind
             // another window, in its menus and behind its map.
+            enginehook_pads::impulse::set_strength(enginehook_settings::hub::trigger_rumble());
             enginehook_pads::impulse::set_quiet(self.quiet() || crate::mousehook::is_map_active());
             let pads = self.pads.read(controls() == Controls::DualSense);
             return self.pad_activity.first_pad(

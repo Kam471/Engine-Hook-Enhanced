@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use windows::Foundation::Collections::IVectorView;
 use windows::Gaming::Input::{Gamepad, GamepadVibration, RawGameController};
 use windows::core::RuntimeType;
+use windows_sys::Win32::UI::Input::XboxController::{XINPUT_VIBRATION, XInputSetState};
 
 use crate::PadState;
 use crate::motors::Motors;
@@ -125,6 +126,10 @@ fn find(all: &mut Matched, slot: usize, reads: &Seen, slots: usize) {
     let triggers = has_trigger_motors(pad);
     tracing::info!(slot, triggers, "a pad's four motors: the pad of this slot was found");
     if triggers {
+        // XInput wrote the grips until now: its last word must not stay.
+        let still = XINPUT_VIBRATION { wLeftMotorSpeed: 0, wRightMotorSpeed: 0 };
+        // SAFETY: a live structure; an empty slot answers an error.
+        unsafe { XInputSetState(slot as u32, &still) };
         all.pads[slot] = Some(pad.clone());
     } else {
         all.without[slot] = true;

@@ -74,7 +74,7 @@ pub(super) fn groups(unsupported: bool) -> Vec<Group> {
     let set = |fields: &[Field]| fields.iter().map(|&f| Item::Setting(f)).collect::<Vec<_>>();
     let mut display = set(&[Field::FpsCap, Present, Internal, Field::Upscaler, RenderScale, Fsr4Model, Field::DlssModel, Field::RayReconstruction, Field::MaxRayTracing, Field::FrameGeneration, Field::FrameMaker, Field::NeuralRendering, Field::Neural(NeuralKnob::Intensity), Field::Neural(NeuralKnob::Structure), Field::Neural(NeuralKnob::Tone), Field::Neural(NeuralKnob::Colour), Field::Neural(NeuralKnob::Scale), Field::FineHair, Field::Reflex, Field::AntiLag]);
     display.push(Item::Pad(&FULLSCREEN));
-    let mut game = set(&[Language, Subtitles, Field::FirstPerson, Field::FirstPersonFov, Field::SpeedLimiter, PerfOverlay, Field::OverlayCorner, Field::CounterSize, OverlayScale, Field::InterfaceLanguage]);
+    let mut game = set(&[Language, Subtitles, Field::FirstPerson, Field::FirstPersonFov, Field::SpeedLimiter, Field::TriggerRumble, PerfOverlay, Field::OverlayCorner, Field::CounterSize, OverlayScale, Field::InterfaceLanguage]);
     game.push(Item::SkipIntro);
     vec![
         group("Display", "The picture and how it reaches the screen", display),

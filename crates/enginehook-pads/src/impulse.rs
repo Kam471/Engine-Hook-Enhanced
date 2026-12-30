@@ -12,10 +12,11 @@
 //! title: the model, and its levels for the pads ([`crate::Pads`]). What the
 //! vehicle does is read by the adapter's `impulse`, after the title's scripts.
 //!
-//! `ENGINEHOOK_IMPULSE_TRIGGERS=0`: off. `ENGINEHOOK_IMPULSE_GAIN`: how strong, 0
-//! to 2 (1). `ENGINEHOOK_PAD_TRIGGER_MOTORS=0` leaves the motors alone altogether.
+//! How strong is the player's ([`set_strength`], a row of the F10 menu), times the
+//! launcher's trigger rumble strength. `ENGINEHOOK_IMPULSE_TRIGGERS=0`: off.
+//! `ENGINEHOOK_IMPULSE_GAIN`: 0 to 2 (1), on top. `ENGINEHOOK_PAD_TRIGGER_MOTORS=0` leaves the motors alone altogether.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::Instant;
 
@@ -25,13 +26,21 @@ const STALE_MS: u64 = 250;
 /// parts a frame.
 const APART_MS: u64 = 8;
 /// A pad is told of new levels at most this often.
-pub(crate) const EVERY_MS: u64 = 20;
+/// A pad on Bluetooth falls behind what comes faster.
+pub(crate) const EVERY_MS: u64 = 30;
 /// A level this close to the last is the same to a finger.
-const SAME: u16 = 1300;
+const SAME: u16 = 2600;
+/// Shorter in the air than this is a bump of the road, no landing.
+const AIR_MS: u64 = 200;
+/// The next upshift is felt no sooner: a speed that wavers about a gear's end
+/// is no row of shifts.
+const SHIFTS_APART_MS: u64 = 1000;
 
 /// There is one pad with trigger motors, its game is in front and not paused.
 static WANTED: AtomicBool = AtomicBool::new(false);
 static QUIET: AtomicBool = AtomicBool::new(false);
+/// The player's strength in percent.
+static STRENGTH: AtomicU8 = AtomicU8::new(35);
 /// How far its triggers are held, `f32` bits.
 static THROTTLE: AtomicU32 = AtomicU32::new(0);
 static BRAKE: AtomicU32 = AtomicU32::new(0);
@@ -59,7 +68,17 @@ fn gain_of(text: Option<&str>) -> f32 {
     text.and_then(|v| v.trim().parse::<f32>().ok()).filter(|g| g.is_finite()).map_or(1.0, |g| g.clamp(0.0, 2.0))
 }
 
+/// The player's strength in percent; 0: nothing is read and the motors rest.
+pub fn set_strength(percent: u8) {
+    STRENGTH.store(percent.min(100), Ordering::Relaxed);
+}
+
+/// All that makes the model stronger or weaker.
 fn gain() -> f32 {
+    f32::from(STRENGTH.load(Ordering::Relaxed)) / 100.0 * crate::settings::trigger_rumble_gain() * own_gain()
+}
+
+fn own_gain() -> f32 {
     static GAIN: LazyLock<f32> = LazyLock::new(|| gain_of(asked(["ENGINEHOOK_IMPULSE_GAIN", "LARP_IMPULSE_GAIN"]).as_deref()));
     *GAIN
 }
@@ -92,7 +111,7 @@ pub fn pedals() -> (f32, f32) {
 /// The time of a reading that [`told`] wants now, `None` for no reading: no pad
 /// would feel it, or this moment was read.
 pub fn due() -> Option<u64> {
-    if !WANTED.load(Ordering::Relaxed) || QUIET.load(Ordering::Relaxed) {
+    if !WANTED.load(Ordering::Relaxed) || QUIET.load(Ordering::Relaxed) || STRENGTH.load(Ordering::Relaxed) == 0 {
         return None;
     }
     let (now, last) = (now_ms(), READ.load(Ordering::Relaxed));
@@ -102,9 +121,26 @@ pub fn due() -> Option<u64> {
 /// The vehicle now, by a [`due`] reading ([`Sample::default`] on foot).
 pub fn told(sample: &Sample) {
     let (left, right) = MODEL.lock().unwrap_or_else(crate::kept).update(sample, &Config::with_gain(gain()));
+    strong_said(sample, left, right);
     LEFT.store(left.to_bits(), Ordering::Relaxed);
     RIGHT.store(right.to_bits(), Ordering::Relaxed);
     TOLD.store(sample.now_ms, Ordering::Relaxed);
+}
+
+/// A strong shake in the log with what it came from, at most one in two seconds
+/// and the first 40: a player who finds it too much can then be answered.
+fn strong_said(sample: &Sample, left: f32, right: f32) {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    static SAID: AtomicU8 = AtomicU8::new(0);
+    if left.max(right) < 0.15 || SAID.load(Ordering::Relaxed) >= 40 || sample.now_ms < LAST.load(Ordering::Relaxed) + 2000 {
+        return;
+    }
+    LAST.store(sample.now_ms, Ordering::Relaxed);
+    SAID.fetch_add(1, Ordering::Relaxed);
+    tracing::info!(
+        left, right, speed = sample.speed, throttle = sample.throttle, brake = sample.brake, airborne = sample.airborne,
+        engine = sample.engine_health, slip = ?sample.slip, "impulse triggers: a strong shake"
+    );
 }
 
 fn level(level: f32, told: u64, now: u64) -> u16 {
@@ -113,7 +149,7 @@ fn level(level: f32, told: u64, now: u64) -> u16 {
 
 /// The left and the right trigger's motor now.
 pub(crate) fn levels() -> [u16; 2] {
-    if QUIET.load(Ordering::Relaxed) || !enabled() {
+    if QUIET.load(Ordering::Relaxed) || STRENGTH.load(Ordering::Relaxed) == 0 || !enabled() {
         return [0; 2];
     }
     let (told, now) = (TOLD.load(Ordering::Relaxed), now_ms());
@@ -254,7 +290,11 @@ struct Engine {
     prev_vertical: f32,
     a_long: f32,
     was_air: bool,
+    /// Since when it is in the air.
+    air_ms: u64,
     prev_gear: u32,
+    /// No upshift is felt before.
+    shift_from: u64,
     abs_phase: f32,
     damage_phase: f32,
     /// The wheels' part of each trigger, eased in and out.
@@ -298,7 +338,9 @@ impl Engine {
         prev_vertical: 0.0,
         a_long: 0.0,
         was_air: false,
+        air_ms: 0,
         prev_gear: 0,
+        shift_from: 0,
         abs_phase: 0.0,
         damage_phase: 0.0,
         wheel_lt: 0.0,
@@ -327,6 +369,7 @@ impl Engine {
                 prev_forward: forward,
                 prev_vertical: vertical,
                 was_air: s.airborne,
+                air_ms: s.now_ms,
                 prev_gear: gear_for_speed(s.speed),
                 ..Self::default()
             };
@@ -347,7 +390,10 @@ impl Engine {
         if !s.airborne && drop > 5.0 {
             self.impact = Pulse::start(s.now_ms, 250, c.impact_gain * (drop / 20.0).clamp(0.3, 1.0));
         }
-        if self.was_air && !s.airborne {
+        if s.airborne && !self.was_air {
+            self.air_ms = s.now_ms;
+        }
+        if self.was_air && !s.airborne && s.now_ms.saturating_sub(self.air_ms) >= AIR_MS {
             self.landing = Pulse::start(
                 s.now_ms,
                 180,
@@ -355,7 +401,8 @@ impl Engine {
             );
         }
         let gear = gear_for_speed(speed);
-        if gear > self.prev_gear && s.throttle > 0.25 {
+        if gear > self.prev_gear && s.throttle > 0.25 && s.now_ms >= self.shift_from {
+            self.shift_from = s.now_ms + SHIFTS_APART_MS;
             self.shift = Pulse::start(s.now_ms, 120, c.shift_gain * s.throttle);
         }
         self.prev_gear = gear;
@@ -560,10 +607,21 @@ mod tests {
         assert!(peak(&shift).1 > 0.0 && peak(&shift).0 == 0.0);
         let damage: Vec<_> = (0..30).map(|i| Sample { engine_health: 0.1, ..car(i * 16, 10.0, 10.0, 0.0, 0.5, 0.0) }).collect();
         assert!(peak(&damage).1 > 0.0 && peak(&damage).0 == 0.0);
-        let mut landing: Vec<_> = (0..5).map(|i| car_in_air(i * 16, 20.0, -12.0)).collect();
-        landing.push(car(80, 20.0, 20.0, 0.0, 0.0, 0.0));
+        let mut landing: Vec<_> = (0..15).map(|i| car_in_air(i * 16, 20.0, -12.0)).collect();
+        landing.push(car(240, 20.0, 20.0, 0.0, 0.0, 0.0));
         let (l, r) = peak(&landing);
         assert!(l > 0.2 && r > 0.2);
+    }
+
+    #[test]
+    fn bumps_and_a_wavering_speed_do_not_keep_it_shaking() {
+        // A rough road: off the ground for one reading in four.
+        let rough: Vec<_> = (0..200).map(|i| if i % 4 == 0 { car_in_air(i * 16, 20.0, -4.0) } else { car(i * 16, 20.0, 20.0, 0.0, 0.0, 0.0) }).collect();
+        assert_eq!(peak(&rough), (0.0, 0.0));
+        // About a gear's end for a second: one shift.
+        let wavers: Vec<_> = (0..60).map(|i| { let v = 12.0 + if i % 2 == 0 { -0.1 } else { 0.1 }; car(i * 16, v, v, 0.0, 0.5, 0.0) }).collect();
+        let felt = run(&wavers).iter().filter(|(_, r)| *r > 0.0).count();
+        assert!((1..=8).contains(&felt), "one pulse of 120 ms, not {felt} readings");
     }
 
     /// With the wheels read, their slip decides and the body's speed does not.
@@ -590,7 +648,7 @@ mod tests {
         assert_eq!(level(0.5, 1000, 1000 + STALE_MS), 0);
         assert_eq!(level(f32::NAN, 1000, 1001), 0);
         assert!(differs([0, 0], [1, 0]) && differs([1000, 0], [0, 0]));
-        assert!(!differs([10_000, 0], [10_400, 0]) && differs([10_000, 0], [12_000, 0]));
+        assert!(!differs([10_000, 0], [10_400, 0]) && differs([10_000, 0], [13_000, 0]));
     }
 
     #[test]
