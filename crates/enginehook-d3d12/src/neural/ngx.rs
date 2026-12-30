@@ -183,7 +183,7 @@ pub(super) fn prepare(device: &ID3D12Device) {
                 let _one = one();
                 begin(device, &folders)
             }
-            false => Err(format!("no validly signed {} in the folder {} or {} beside the program", files::NEURAL, files::PLACES[0], files::PLACES[1])),
+            false => Err(format!("no {} in the folder {} or {} beside the program", files::NEURAL, files::PLACES[0], files::PLACES[1])),
         };
         match &made {
             Ok(there) => tracing::info!(?folders, neural_rendering = ?there.neural, "neural rendering: the library is ready"),

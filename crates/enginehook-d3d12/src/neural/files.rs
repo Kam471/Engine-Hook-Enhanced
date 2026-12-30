@@ -8,28 +8,34 @@ pub const NEURAL: &str = "nvngx_dlssnr.dll";
 pub const PLACES: [&str; 2] = [crate::streamline::FOLDER, "dlss"];
 
 /// The folders the library is given. One whose neural model is not validly
-/// signed is left out.
+/// signed is left out only while another folder has a sound one: by the owner's
+/// choice this program does not refuse such a file, for this model alone.
+/// NVIDIA's library has a check of its own, which is left as it is.
 pub fn folders() -> Vec<PathBuf> {
     let Some(program) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(PathBuf::from)) else { return Vec::new() };
     of(&program, |file| match crate::streamline::signature_of(file) {
         Ok(()) => true,
         Err(why) => {
-            tracing::warn!("neural rendering: {why}; NVIDIA's own file is needed, as its maker signed it");
+            tracing::warn!("neural rendering: {why}; NVIDIA did not make it as it is, and NVIDIA's driver may refuse it");
             false
         }
     })
 }
 
 fn of(program: &Path, signed: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
-    let sound = |folder: &PathBuf| {
-        let file = folder.join(NEURAL);
-        let sound = !file.is_file() || signed(&file);
-        if !sound {
-            tracing::warn!(file = %file.display(), "neural rendering: a file without a valid signature: its folder is left out");
-        }
-        sound
-    };
-    PLACES.iter().map(|place| program.join(place)).filter(|folder| folder.is_dir()).filter(sound).collect()
+    // Each folder there, and what its model is: none, sound or not.
+    let there: Vec<(PathBuf, Option<bool>)> = PLACES
+        .iter()
+        .map(|place| program.join(place))
+        .filter(|folder| folder.is_dir())
+        .map(|folder| {
+            let file = folder.join(NEURAL);
+            let sound = file.is_file().then(|| signed(&file));
+            (folder, sound)
+        })
+        .collect();
+    let a_sound_one = there.iter().any(|(_, sound)| *sound == Some(true));
+    there.into_iter().filter(|(_, sound)| !(a_sound_one && *sound == Some(false))).map(|(folder, _)| folder).collect()
 }
 
 /// Whether the model's file is there to be used.
@@ -75,16 +81,18 @@ mod tests {
     }
 
     #[test]
-    fn an_unsigned_model_takes_its_folder_out() {
+    fn an_unsigned_model_is_taken_only_without_a_sound_one() {
         let root = tempfile::tempdir().unwrap();
         let [first, second] = PLACES.map(|place| root.path().join(place));
         assert!(of(root.path(), |_| true).is_empty());
         std::fs::create_dir_all(&first).unwrap();
         std::fs::create_dir_all(&second).unwrap();
         assert!(!found(&of(root.path(), |_| true)));
+        std::fs::write(first.join(NEURAL), b"x").unwrap();
+        assert_eq!(of(root.path(), |_| false), [first.clone(), second.clone()]);
+        assert!(found(&of(root.path(), |_| false)));
         std::fs::write(second.join(NEURAL), b"x").unwrap();
-        assert_eq!(of(root.path(), |_| true), [first.clone(), second]);
-        assert_eq!(of(root.path(), |_| false), [first]);
-        assert!(found(&of(root.path(), |_| true)) && !found(&of(root.path(), |_| false)));
+        assert_eq!(of(root.path(), |file| file.starts_with(&second)), [second.clone()]);
+        assert_eq!(of(root.path(), |_| true), [first, second]);
     }
 }

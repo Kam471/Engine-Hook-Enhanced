@@ -103,9 +103,9 @@ pub fn stands() -> Stands {
 pub fn missing() -> Option<&'static str> {
     static WHY: OnceLock<Option<&'static str>> = OnceLock::new();
     *WHY.get_or_init(|| match files::state() {
-        files::State::Sound => None,
+        // An unsigned one is tried; the driver has the last word, and the log.
+        files::State::Sound | files::State::Unsigned => None,
         files::State::None => Some("Needs nvngx_dlssnr.dll in the folder streamline"),
-        files::State::Unsigned => Some("nvngx_dlssnr.dll has no valid NVIDIA signature"),
     })
 }
 
