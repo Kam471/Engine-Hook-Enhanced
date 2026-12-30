@@ -69,6 +69,8 @@ const UNLOCKER_FOLLOWS: &str = r#"{"followGame":true,"mode":"follow","multiplier
 /// The tool that makes the generated frames; one a run, they crash together.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Maker {
+    /// None: NVIDIA's own part alone, whatever tools are there.
+    Nvidia,
     Sm86,
     XeMfg,
 }
@@ -266,12 +268,16 @@ pub fn start(asked: bool, maker: Maker, apart: bool) {
         tracing::info!("streamline: no {INTERPOSER} in the folder {FOLDER} beside the program: no DLSS, no frame generation, no Reflex");
         return none(NO_FILES);
     };
-    adaptive::native(!dir.join(HELPER).exists() && !dir.join(UNLOCKER).exists() && std::env::var_os("EH_TEST_REFLEX_US").is_none());
     let tool = tool(&dir, maker);
-    if tool == HELPER {
+    let alone = tool.is_none_or(|tool| !dir.join(tool).exists());
+    tracing::info!(chosen = ?maker, nvidia_alone = alone, "streamline: what makes the generated frames");
+    adaptive::native(alone && std::env::var_os("EH_TEST_REFLEX_US").is_none());
+    if tool == Some(HELPER) {
         set_apart(&dir.join(HELPER_SETTINGS), apart);
     }
-    helper(&dir, tool);
+    if let Some(tool) = tool {
+        helper(&dir, tool);
+    }
     if let Err(why) = load_and_init(&dir) {
         tracing::warn!("streamline: {why}: no DLSS, no frame generation, no Reflex");
         none(NOT_HERE);
@@ -279,16 +285,17 @@ pub fn start(asked: bool, maker: Maker, apart: bool) {
 }
 
 /// The library of the tool that makes the frames: the chosen one, and the other
-/// when only that one is there.
-fn tool(dir: &Path, maker: Maker) -> &'static str {
-    match maker {
+/// when only that one is there. `None`: NVIDIA's part is to make them alone.
+fn tool(dir: &Path, maker: Maker) -> Option<&'static str> {
+    Some(match maker {
+        Maker::Nvidia => return None,
         Maker::XeMfg => unlocker(dir).unwrap_or_else(|why| {
             tracing::warn!("streamline: XeMFG is chosen, but {why}: {HELPER} makes the frames, if it is there");
             HELPER
         }),
         Maker::Sm86 if dir.join(HELPER).is_file() => HELPER,
         Maker::Sm86 => unlocker(dir).unwrap_or(HELPER),
-    }
+    })
 }
 
 /// DLSSG SM86's settings with the interface made apart from the scene, or not:

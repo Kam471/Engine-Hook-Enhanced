@@ -106,7 +106,10 @@ fn the_only_tool_there_is_used_whatever_is_chosen() {
     let dir = program.path().join(FOLDER);
     std::fs::create_dir_all(dir.join("mfg/RTXMFG-XeSS")).unwrap();
     std::fs::create_dir_all(dir.join("helper")).unwrap();
-    let both = |dir: &std::path::Path| (tool(dir, Maker::Sm86), tool(dir, Maker::XeMfg));
+    let both = |dir: &std::path::Path| {
+        assert_eq!(tool(dir, Maker::Nvidia), None, "NVIDIA alone, whatever is there");
+        (tool(dir, Maker::Sm86).unwrap(), tool(dir, Maker::XeMfg).unwrap())
+    };
     assert_eq!(both(&dir), (HELPER, HELPER), "none there: nothing is loaded");
     for file in UNLOCKER_XESS.iter().chain([&UNLOCKER]) {
         std::fs::write(dir.join(file), "").unwrap();

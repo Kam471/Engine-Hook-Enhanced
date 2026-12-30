@@ -47,6 +47,7 @@ fn frame_generation_and_reflex_change_at_once_and_the_model_with_the_picture() {
     assert!(Settings::default().sharp_hud && file::parse("").unwrap().sharp_hud, "older files too");
     assert!(!file::parse("sharp_hud = off").unwrap().sharp_hud);
     assert_eq!(Field::Reflex.applies(), Applies::Now);
+    assert_eq!(file::parse("frame_maker = nvidia").map(|s| s.frame_maker), Ok(FrameMaker::Nvidia));
     assert_eq!(Field::FrameMaker.applies(), Applies::NextLaunch, "a tool is loaded once");
     assert_eq!(Field::DlssModel.applies(), Applies::TitleReset);
     assert_eq!(FrameGeneration::ALL.map(FrameGeneration::generated), [0, 1, 2, 3]);

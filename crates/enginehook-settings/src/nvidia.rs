@@ -138,11 +138,13 @@ impl FrameGeneration {
     }
 }
 
-/// What makes the generated frames where NVIDIA's own part alone makes one: a
-/// tool of others beside its files, loaded at the start. One of them only: the
+/// What makes the generated frames: NVIDIA's own part, or a tool of others beside
+/// its files, loaded at the start. Without a tool there it is NVIDIA's part. One of them only: the
 /// two crash together.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FrameMaker {
+    /// DLSS Frame Generation as NVIDIA made it: RTX 40 twice the frames, RTX 50 up to four times.
+    Nvidia,
     /// "DLSSG SM86", with the engine its own settings file names.
     #[default]
     Sm86,
@@ -151,10 +153,11 @@ pub enum FrameMaker {
 }
 
 impl FrameMaker {
-    pub const ALL: [FrameMaker; 2] = [FrameMaker::Sm86, FrameMaker::XeMfg];
+    pub const ALL: [FrameMaker; 3] = [FrameMaker::Nvidia, FrameMaker::Sm86, FrameMaker::XeMfg];
 
     pub const fn key(self) -> &'static str {
         match self {
+            FrameMaker::Nvidia => "nvidia",
             FrameMaker::Sm86 => "sm86",
             FrameMaker::XeMfg => "xemfg",
         }
@@ -162,6 +165,7 @@ impl FrameMaker {
 
     pub const fn label(self) -> &'static str {
         match self {
+            FrameMaker::Nvidia => "NVIDIA DLSS",
             FrameMaker::Sm86 => "SM86",
             FrameMaker::XeMfg => "XeMFG",
         }

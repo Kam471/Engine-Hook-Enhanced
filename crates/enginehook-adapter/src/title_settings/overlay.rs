@@ -63,6 +63,7 @@ pub fn streamline_start() {
     use enginehook_d3d12::streamline::{Maker, start};
     let settings = hub::settings();
     let maker = match settings.frame_maker {
+        enginehook_settings::model::FrameMaker::Nvidia => Maker::Nvidia,
         enginehook_settings::model::FrameMaker::Sm86 => Maker::Sm86,
         enginehook_settings::model::FrameMaker::XeMfg => Maker::XeMfg,
     };

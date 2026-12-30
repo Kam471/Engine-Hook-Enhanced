@@ -124,9 +124,9 @@ if errorlevel 8 goto fail
 rmdir /s /q "%TMPD%"
 echo.
 echo Done. Start enginehook.exe, then in the game F10, Display: Upscaler = NVIDIA DLSS, and choose Frame generation there.
-if exist "%TO%\helper\version.dll" if exist "%TO%\mfg\MFGUnlocker.dll" echo Both tools are there now. F10, Display, Frame maker chooses the one for the next start.
-if /i "%TOOL%"=="n" if exist "%TO%\helper\version.dll" echo SM86 from an earlier time is still there. To remove it, delete the folder streamline\helper.
-if /i "%TOOL%"=="n" if exist "%TO%\mfg\MFGUnlocker.dll" echo XeMFG from an earlier time is still there. To remove it, delete the folder streamline\mfg.
+if exist "%TO%\helper\version.dll" if exist "%TO%\mfg\MFGUnlocker.dll" echo Both tools are there now. F10, Display, Frame maker chooses the one for the next start, or NVIDIA's own.
+if /i "%TOOL%"=="n" if exist "%TO%\helper\version.dll" echo SM86 from an earlier time is still there. In F10, Display, set Frame maker to NVIDIA DLSS, or delete the folder streamline\helper.
+if /i "%TOOL%"=="n" if exist "%TO%\mfg\MFGUnlocker.dll" echo XeMFG from an earlier time is still there. In F10, Display, set Frame maker to NVIDIA DLSS, or delete the folder streamline\mfg.
 if /i "%MODS%"=="y" echo Mods go into the folder "vise", see README.txt.
 if not exist "%BASE%\dstorage.dll" call :incomplete
 if "%~1"=="" pause

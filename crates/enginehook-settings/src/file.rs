@@ -402,7 +402,7 @@ pub fn render(settings: &Settings) -> String {
     out.push_str(&format!("max_ray_tracing = {}\n", if settings.max_ray_tracing { "on" } else { "off" }));
     out.push_str("# Frames shown for each the game draws (at once, with DLSS or FSR 4): off/2x/3x/4x. fps_cap counts the game's own\n");
     out.push_str(&format!("frame_generation = {}\n", settings.frame_generation.key()));
-    out.push_str("# What makes them (next launch): sm86 (DLSSG SM86) or xemfg (MFG Unlocker with Intel XeSS frames)\n");
+    out.push_str("# What makes them (next launch): nvidia (DLSS, RTX 40 and 50), sm86 (DLSSG SM86) or xemfg (MFG Unlocker with Intel XeSS frames)\n");
     out.push_str(&format!("frame_maker = {}\n", settings.frame_maker.key()));
     out.push_str("# Prompts and HUD kept sharp in the extra frames (at once): on/off\n");
     out.push_str(&format!("sharp_hud = {}\n", if settings.sharp_hud { "on" } else { "off" }));
