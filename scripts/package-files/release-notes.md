@@ -1,6 +1,9 @@
-> **Update 3, 30 December.** Please download again if you have an older zip.
+> **Update 3.1, 30 December.** Please download again if you have an older zip. In the game, F9 on Full says **Enhanced 3.1** in its corner.
+> - **Fixed in 3.1: `dlss-call-failed ... out of VRAM (39)`**, which stopped the game on 8 GB cards. That is only a warning of NVIDIA's; the game now goes on. If it stutters then, choose a lower DLSS mode or less texture detail, and leave Ray Reconstruction and frame generation off.
+> - **Fixed in 3.1: trees that throw square shadows** with the console profile **PS5 Pro**. It ray traced the sun's shadows, and the game's rays do not see the leaves' shape. If you set **RT sun quality** above Low yourself, the squares stay: put it back to Low.
+> - **New in 3.1:** Ray Reconstruction **Auto** (model E, and F below 67 % render scale, as in EngineHook-RR). The log now says when Ray Reconstruction goes off and on, and why.
 > - **New Ray Reconstruction**, from the fork EngineHook-RR 1.0. It talks to NVIDIA's driver directly and is made for the size the game draws at. The old one went through a plugin that can refuse some render scales, which is a likely reason for RR that did not turn on.
-> - **RR model in one row:** F10 > Display > **Ray Reconstruction**: Off, **F (DLSS 4.5)**, E or D (DLSS 4). It changes while you play. Your old setting is kept.
+> - **RR model in one row:** F10 > Display > **Ray Reconstruction**: Off, **F (DLSS 4.5)**, E or D (DLSS 4), or Auto. It changes while you play. Your old setting is kept.
 > - **Max Ray Tracing (Beer RR)** replaces "Beer raw reflections", which many saw blurry or boiling. From the next start, needs DLSS and RR, costs frames, off by default. It stays off when Windows gives the game less than 9.5 GB of video memory, so on 8 and 10 GB cards.
 > - **DualSense:** R2 speed limiter as on the PS5 (F10 > Game). Hold R2 at the notch and the car keeps to the road's speed.
 > - **Mods:** a plain `mods` folder beside `enginehook.exe` runs mods through ViceHook if you put `ViceHook.dll` there (not included). `--no-mods` starts without. truekeys works again (not included).
@@ -9,7 +12,7 @@
 >
 > **Frame generation, RR or DLSS greyed out in F10?** NVIDIA's files are missing. Close the game and double-click **GET-FILES.cmd** beside `enginehook.exe`.
 >
-> The new Ray Reconstruction was tried by its author on one PC (RTX 5070 Ti). This combined build has not been confirmed in the game yet: **please test it and send `data\logs` if something is wrong** (look first, they can hold your Windows name). Known: some glossy floors and walls show bright patches in daylight.
+> The new Ray Reconstruction was tried by its author on one PC (RTX 5070 Ti). This combined build has not been confirmed in the game yet: **please test it, and report problems under [Issues](https://github.com/codyrainy1/Engine-Hook-Enhanced/issues/new/choose) with your newest file from `data\logs`** (look into it first, it can hold your Windows name). Known: some glossy floors and walls show bright patches in daylight.
 >
 > To update, unpack over the old folder and **keep `data`**. If you see `gdeflate-unavailable` or `storage-unavailable`, you have the very first zips.
 
@@ -21,10 +24,10 @@ This is a pre-release: everything below is built and unit/logic-tested, but most
 
 | Zip | Processor | SHA-256 |
 |---|---|---|
-| `Engine-Hook-Enhanced-AVX2.zip` | Any AMD Ryzen, Intel from 2013 or newer | `f783f6cfd7ca9a86eb5ac130b622ead1cafc1ea34dce3512ef3545bc136aa97f` |
-| `Engine-Hook-Enhanced-Zen3.zip` | AMD Zen 3 or newer | `4e695b7c23d04c46d7057bcafc258feff46587b27abb9ab3faac4c657049a7ed` |
-| `Engine-Hook-Enhanced-Zen4.zip` | AMD Zen 4 or newer (ROG Ally Z1 Extreme) | `bf94f3fb0b017976311841be59c53826b752d06f621034f57abb62c9a7014a1a` |
-| `Engine-Hook-Enhanced-Zen5.zip` | AMD Zen 5 | `7a3d55c78d6bfce5229ed83e268469f43e152fc912ba0c79fa8e4376e11ce836` |
+| `Engine-Hook-Enhanced-AVX2.zip` | Any AMD Ryzen, Intel from 2013 or newer | `91d5d4dc5607069c8b8f5e7643b293be7cc089eccfe32f1c3db00a1c653eadff` |
+| `Engine-Hook-Enhanced-Zen3.zip` | AMD Zen 3 or newer | `e21f75e659243cfa711d53b2cba61aedc6f7f3e8da9477ea916787f44f4b916a` |
+| `Engine-Hook-Enhanced-Zen4.zip` | AMD Zen 4 or newer (ROG Ally Z1 Extreme) | `85f65916f26e9d9959e1601d2c0ec12b80db4b84fff56750a145e2bcd383b2e9` |
+| `Engine-Hook-Enhanced-Zen5.zip` | AMD Zen 5 | `5af2d77bd85ff2075afd9f4bbf05401c994dfdb32ffa2cb81949850efb28bb44` |
 
 Not sure? Take AVX2. A build for a newer processor than yours closes without a message.
 
@@ -52,7 +55,7 @@ The shaders may be prepared again once after the update; the converted game data
 ### NVIDIA and rendering
 
 - **DLSS, frame generation, Reflex and VISE:** Streamline DLSS Super Resolution, DLSS frame generation (SM86 helper on RTX 20/30, RTX MFG / XeMFG on RTX 40), Reflex, VISE and the existing EngineHook ray tracing and wide-output support come from the attached enhanced package. No separate "Skodar's" component was in that package.
-- **Ray Reconstruction (RR):** F10 > Display > **Ray Reconstruction**: Off, F (DLSS 4.5), E or D (DLSS 4), at once. `ENGINEHOOK_RR=1` asks for F. Needs `nvngx_dlssd.dll`, which `GET-FILES.cmd` brings.
+- **Ray Reconstruction (RR):** F10 > Display > **Ray Reconstruction**: Off, F (DLSS 4.5), E or D (DLSS 4), or Auto, at once. `ENGINEHOOK_RR=1` asks for F. Needs `nvngx_dlssd.dll`, which `GET-FILES.cmd` brings.
 - **Max Ray Tracing (Beer RR):** F10 > Display (next start, needs DLSS and RR; off by default). Ray Reconstruction gets every reflected ray unsmoothed. Costs frames.
 - **Neural Rendering (DLSS 5):** F10 > Display > **Neural Rendering** or Ctrl+F3 (takes effect immediately); off by default. Needs `nvngx_dlssnr.dll` with a valid signature in `EngineHook\streamline` or `EngineHook\dlss`; strength is in `EngineHook\neural.ini` (read when switched on). Merged and type-checked only; the driver NGX pairing has not been run yet.
 - **Finer hair** (from LarpSandwich Native): F10 > Display > **Finer hair**, on by default, only with DLSS, applies on the next launch. `ENGINEHOOK_HAIR=game` turns it off for one run. Strands can be one drawn pixel wide instead of two; hair near the camera gets no blur, distant hair half a pixel so no slanted lines show. Two shaders change; the rest of the shader store stays valid.
@@ -88,4 +91,4 @@ The shaders may be prepared again once after the update; the converted game data
 
 ## Verification
 
-Built and unit-tested: **759 tests passed, 5 failed, 23 skipped** (they need the graphics card or a pad). The five failures are the known launcher tests: they expect the window from before the HDR page or stumble over a short Windows folder name, and are not faults of the program. The test that sends rays through all Max Ray Tracing passes could not run on the build PC's software graphics card. None of update 3 has been confirmed in a running game yet; new hooks skip themselves when the game's bytes or an audio endpoint do not match.
+Built and unit-tested: **761 tests passed, 5 failed, 23 skipped** (they need the graphics card or a pad). The five failures are the known launcher tests: they expect the window from before the HDR page or stumble over a short Windows folder name, and are not faults of the program. The test that sends rays through all Max Ray Tracing passes could not run on the build PC's software graphics card. Nothing of update 3 has been confirmed in a running game yet; new hooks skip themselves when the game's bytes or an audio endpoint do not match.

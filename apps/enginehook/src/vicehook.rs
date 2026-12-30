@@ -18,6 +18,7 @@ use std::os::windows::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use windows_sys::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SetThreadErrorMode};
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW};
 
 const FOLDER: &str = "mods";
@@ -72,8 +73,16 @@ fn load(library: &Path) -> Result<bool, std::io::Error> {
     let path = wide(library.as_os_str());
     // SAFETY: a terminated absolute path; what it needs is looked for in its
     // own folder. It stays for the life of the process.
-    let module = unsafe { LoadLibraryExW(path.as_ptr(), std::ptr::null_mut(), LOAD_WITH_ALTERED_SEARCH_PATH) };
-    if module.is_null() { Err(std::io::Error::last_os_error()) } else { Ok(true) }
+    let (module, why) = unsafe {
+        // A damaged file is an error of ours to tell, not a window of Windows'.
+        let mut before = 0;
+        SetThreadErrorMode(SEM_FAILCRITICALERRORS, &mut before);
+        let module = LoadLibraryExW(path.as_ptr(), std::ptr::null_mut(), LOAD_WITH_ALTERED_SEARCH_PATH);
+        let why = std::io::Error::last_os_error();
+        SetThreadErrorMode(before, std::ptr::null_mut());
+        (module, why)
+    };
+    if module.is_null() { Err(why) } else { Ok(true) }
 }
 
 #[cfg(test)]

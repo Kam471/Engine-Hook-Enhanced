@@ -1,13 +1,13 @@
-# Puts the four checked zips of update 3 and release-notes.md on the release page.
+# Puts the four checked zips of update 3.1 and release-notes.md on the release page.
 # Each zip comes from the downloads branch and has to be exactly the checked one. Uses your own GitHub sign-in (gh).
 $ErrorActionPreference = 'Stop'
 $repo = 'codyrainy1/Engine-Hook-Enhanced'
 $tag = 'v3.2-enhanced-1'
 $sha = [ordered]@{
-    AVX2 = 'f783f6cfd7ca9a86eb5ac130b622ead1cafc1ea34dce3512ef3545bc136aa97f'
-    Zen3 = '4e695b7c23d04c46d7057bcafc258feff46587b27abb9ab3faac4c657049a7ed'
-    Zen4 = 'bf94f3fb0b017976311841be59c53826b752d06f621034f57abb62c9a7014a1a'
-    Zen5 = '7a3d55c78d6bfce5229ed83e268469f43e152fc912ba0c79fa8e4376e11ce836'
+    AVX2 = '91d5d4dc5607069c8b8f5e7643b293be7cc089eccfe32f1c3db00a1c653eadff'
+    Zen3 = 'e21f75e659243cfa711d53b2cba61aedc6f7f3e8da9477ea916787f44f4b916a'
+    Zen4 = '85f65916f26e9d9959e1601d2c0ec12b80db4b84fff56750a145e2bcd383b2e9'
+    Zen5 = '5af2d77bd85ff2075afd9f4bbf05401c994dfdb32ffa2cb81949850efb28bb44'
 }
 $gh = (Get-Command gh -ErrorAction SilentlyContinue).Source
 if (-not $gh) { $gh = "$env:ProgramFiles\GitHub CLI\gh.exe" }

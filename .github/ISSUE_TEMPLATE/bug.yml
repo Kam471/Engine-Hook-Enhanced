@@ -13,7 +13,7 @@ body:
     id: version
     attributes:
       label: Version
-      description: F10 > Display > Performance display on full, then the text in the corner (for example "Enhanced 3.1"). If it does not say "Enhanced", you have an older zip. Please try the newest one first.
+      description: F10 > Overlay > Performance overlay (F9) on Full, then the text in the corner (for example "Enhanced 3.1"). If it does not say "Enhanced", you have an older zip. Please try the newest one first.
     validations:
       required: true
   - type: input
