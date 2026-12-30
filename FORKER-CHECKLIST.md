@@ -1,0 +1,221 @@
+# EngineHook 3.2 forker checklist
+
+State of `<workspace>` after installing the attached
+`EngineHook-3.2-DLSS-XeMFG-VISE` build, merging its source over the official 3.2 source,
+and adding the Tequila-derived options below.
+
+`stuff to add.txt` was empty (0 bytes), so this file is the checklist of record.
+
+## Installed build
+
+- `EngineHook\enginehook.exe` is the attached enhanced build. The previous exe is kept as
+  `EngineHook\enginehook-official.exe`.
+- `EngineHook\streamline` (Streamline, SM86 frame generation, RTX MFG / XeMFG) and
+  `EngineHook\vise` (VISE) were installed by `GET-FILES.cmd x y` and `GET-FILES.cmd s y`.
+- `enginehook source` matches that attached source, with a backup of the official 3.2
+  source in `enginehook-source-official-3.2-backup.zip`.
+- Game folder in `EngineHook\enginehook.toml`: `<game folder>`.
+
+What the enhanced package itself provides: DLSS Super Resolution, DLSS frame generation
+(Streamline; SM86 helper on RTX 20/30, XeMFG on RTX 40), Reflex, VISE mods (including
+texture mods when downloaded), and its existing EngineHook ray tracing and wide-output
+support. It does **not** itself provide path tracing or Ray Reconstruction (RR: see below).
+
+## Checklist
+
+| Item | State | Notes |
+|---|---|---|
+| Fix VRAM | Existing texture-detail control plus automatic pressure reclaim added | When local video-memory use reaches 97% of the Windows budget (or exceeds it), the memory watcher on the reserve thread asks the allocator to give back empty GPU-written pool blocks immediately instead of waiting for an upscaler/frame reset; this retries at most every 5 s while pressure lasts. These are the same empty blocks the reset path (`give_back_written`) releases, so the "Video memory is full" state no longer needs the manual upscaler toggle. The overlay's warning also ignores a sliver of less than 1% over budget (which used to print as "7.0 of 7.0 GB"). The streamed-texture detail setting remains available. |
+| Streamline / Skodar's / SM86 / XeSSFG / Reflex | Installed | DLSS, frame generation (SM86 helper or XeMFG), and Reflex are in the enhanced package. `GET-FILES.cmd` installed the files. No separate "Skodar's" component was in the attached package. |
+| Ray Reconstruction (RR) | Merged, type-checked only | F10 > Display "Ray Reconstruction (E)" (next launch) or `ENGINEHOOK_RR=1`. Since the Adaptive-Raw-RR merge the code is `streamline/{guides,rr,hit}.rs`, `guides.hlsl` and `shaders/rr_hit_keep.hlsl`. Guides: albedo, specular albedo, normals+roughness, depth, motion, specular hit distance (`ENGINEHOOK_RR_HIT_DISTANCE=0` turns that off). `streamline/beer.rs`, `shaders/beer_guides.hlsl` and `title_denoisers.rs` are left on disk but no longer built; `ENGINEHOOK_RR_TITLE_DENOISERS` no longer does anything. |
+| Beer raw reflections | Merged, type-checked only, experimental | F10 > Display "Beer raw reflections" (next launch, needs RR). `streamline/{raw,energy}.rs`, `energy.hlsl`, `descriptor/raw_views.rs`, `title_fixes/beer_opaque.rs`. Opaque reflections only. Its author measured 77-83% of frames and one 740 ms stall, and recommends leaving it off for play. |
+| Adaptive 2x pacing | Merged, logic tests pass | `EH_ADAPTIVE_2X=1`, `EH_LEAD_US`, `EH_HOLD_US`. Only with native NVIDIA 2x frame generation, Reflex On, no FPS cap, and neither `streamline/helper/version.dll` nor `streamline/mfg/MFGUnlocker.dll` present. |
+| Neural Rendering (DLSS 5) | Merged, type-checked only | F10 > Display "Neural Rendering" or Ctrl+F3, at once; off by default. Needs `nvngx_dlssnr.dll` with a valid signature in `EngineHook\streamline` or `EngineHook\dlss`. Strength in `EngineHook\neural.ini` (read when it is switched on). `src/neural.rs`, `src/neural/`. It calls the driver's NGX library beside Streamline: that pairing has not been run yet. |
+| Start from another folder | Merged, logic tests pass | `start-from.txt` beside the program names another EngineHook folder on the same drive. Does nothing without that file. `apps/enginehook/src/start_from.rs`. |
+| Direct-NGX DLSS, RR, frame generation and own Reflex timing (developer handoff) | Not merged on purpose | They do the same jobs as the Streamline versions already here, and two of each would fight over the upscaler, the swap chain and the frame timing. |
+| Path tracing (PT) | Not implemented | Looked at in Cobalt v1.0.0 as well: 71 compute programs in three sizes beside about 40 of the title's passes, 505/807/1753 MB of video memory, Ray Reconstruction required. Its programs read an instance and triangle pool and a table of view shifts that Cobalt's own renderer keeps; EngineHook has neither. That part must be written first. |
+| Ultrawide patches | Existing EngineHook support, plus 3840x1200 preset added | EngineHook has its own wide-output path. Tequila's ultrawide patches are for Tequila's renderer and were not copied. Added Tequila v1.0.0's 3840x1200 (32:10) preset to EngineHook's own wide-output choices. |
+| XStore licenses for DLC | Added, compile/unit-tested | See `ENGINEHOOK_OWNED` below. |
+| Tequila DualSense trigger feel | Added, compile/unit-tested | Trigger strength and boost, including Tequila's `LARP_DS_TRIGGER_*` fallbacks. |
+| Tequila controller rumble tuning | Added, compile/unit-tested | Grip and trigger motor gains, including Tequila's `LARP_TRIGGER_RUMBLE_GAIN` fallback. |
+| Tequila DualSense USB haptics | Added, compile/unit-tested; not yet tested in game | New `enginehook-adapter/src/haptics.rs` hooks the title's `PadHaptics` mixer output step, copies its stereo submix to a ring, plays it on channels 3/4 of the 4-channel DualSense USB endpoint through WASAPI, and mixes the title's grip motors as a hum. While streaming, `enginehook-pads` clears the output report's rumble bits and zeroes its motor bytes; triggers and light still go out. USB only. Tequila v1.0.0's 1300 Hz Kaiser low-pass band filter (`haptics/band.rs`) is applied per channel to stop high haptic tones folding back into buzz. Default gain is +8 dB, or -6 dB when PS5 feel patched the title's +20 dB PadHaptics gain (net +14 dB), matching Tequila v1.0.0 so continuous haptics does not clip. |
+| Tequila DualSense PS5 haptic feel | Added, compile/unit-tested; not yet tested in game | New `enginehook-adapter/src/feel.rs` ports Tequila `feel.rs`: `ENGINEHOOK_DS_PS5_FEEL` (`auto` default, `on`, `off`; `LARP_DS_PS5_FEEL` fallback). When a DualSense is present (checked every 1.5 s), patching the title's `PadHaptics` gain and detouring the engine lookup/shake/tracks functions gives the PS5-style impulse feel using the title's own shake manager; otherwise the stock functions run. |
+| Tequila DualSense pad speaker + police radio | Added, compile/unit-tested; not yet tested in game | Ported Tequila v1.0.0's USB pad speaker: when enabled, the mixer hook creates the title's `Pad` group (route 6) beside `PadHaptics`, redirects route-6/pad sounds to it, streams its mono/stereo frames to DualSense USB channels 1/2, and restarts the police radio sound when the speaker route becomes live or stops. `ENGINEHOOK_DS_SPEAKER=1` sends all pad sounds to the speaker; `=police` sends only the police radio; `ENGINEHOOK_DS_POLICE_RADIO=0` keeps the radio on the main output. Default off. Full details below. |
+| RenoDX.4 HDR | In F10 since 2026-12-30; not tested in game | F10 > HDR: HDR output and 13 live rows (tone mapper, peak, game and HUD brightness, target colours, exposure, highlights, shadows, contrast, saturation, blowout, black depth, roll-off). Off until chosen. A set `ENGINEHOOK_HDR_TONEMAP` wins over the rows. Not here: scene grading, scotopic shift, 3 local-exposure contrasts, bloom, lens flares, dynamic gradient, vignette, and the Vanilla+/PsychoV/SDR mappers: they change the title's own shaders, which would rebuild the shader cache. |
+| Tequila shadow tuning (sun CSM + night local shadows) | Added, compile/unit-tested; not yet tested in game | New `enginehook-adapter/src/shadow_tuning.rs` ported from Tequila `csm_tuning.rs`. **Off by default since 2026-12-30: the game's own shadows are left alone.** `ENGINEHOOK_SHADOW_FIX=1` switches the full preset on: no half-resolution fallback, High CSM 3072x12288, lambda 0.78 density-safe, full cascade 0, local atlas 1024, 2.5x local bubble, no Tier 3->2 demotion, 2.5x local tier boost. `LARP_*` names are accepted as fallbacks. |
+| DualSense Bluetooth haptics / speaker | Added, logic tests pass; not tested on a pad | A Bluetooth DualSense gets the same haptics as over USB (reports 0x32), and with `ENGINEHOOK_DS_SPEAKER` on also the pad speaker (0x35, Opus). `ENGINEHOOK_DS_BLUETOOTH=0` off; `ENGINEHOOK_DS_BT_SPEAKER=0` keeps the speaker quiet over Bluetooth. `haptics/bluetooth.rs`, `playstation/bluetooth.rs`. |
+| Xbox impulse triggers | Added, logic tests pass; not tested on a pad | Braking, slip, drift, shifts, engine damage, crashes and landings in the trigger motors of one Xbox One/Series pad. `ENGINEHOOK_IMPULSE_TRIGGERS=0` off, `ENGINEHOOK_IMPULSE_GAIN` 0-2. Hooks the script update (0x4f677a0) only if six script functions carry their 1.0.2.1 hashes. |
+| VRAM governor | Added, logic tests pass; not tested in game | Lowers the game's texture limit before Windows moves its memory to slow system RAM, by what all programs really hold on the card. `ENGINEHOOK_MEMORY_GOVERNOR=0` off. `machine/memory/governor.rs`. |
+| Keyboard and mouse button pictures | Added, tests pass; not seen in game | Drawn keys for every label (Ctrl, Alt, Tab, Caps, ...) and mouse pictures without a key under them. |
+| Custom resolution | Added, tests pass; not seen in game | `wide_output = 2560x1600` in `enginehook-settings.ini`: any even size from 640x360 to 7680x2880, next start. Narrower than 16:9 the interface is stretched. |
+| Dolby Vision | Nothing to add | Tequila's option only leaves out HDR10 metadata; this build never sends any. |
+| Hair sun shadow | Already here | `fix_hair_sun_shadow`, at the same place in the title as Tequila's and Cobalt's. |
+| Finer hair (LarpSandwich Native) | Added, not yet built or seen in the game | F10 > Display > **Finer hair**, on by default, only with DLSS, next launch. File key `fine_hair`; `ENGINEHOOK_HAIR=game` turns it off for one run. Strands can be one drawn pixel wide instead of two; hair near the camera gets no blur, hair far away half a pixel so that no slanted lines show. Two shaders change (`crates/enginehook-shader-tuning/src/fine_hair.rs`); all other stored shaders stay valid. |
+| PS5 Pro preset (Feroz) | Added, tests pass; not seen in game | F10 > Graphics > **Console profile** > **PS5 Pro (Feroz)**, beside Series S/X, PS5 and the title's own PS5 Pro. 32 graphics values of his `preset.txt`; part of them at the next start. Not taken: resolution, frame cap, DLSS, Ray Reconstruction, screen effects. |
+
+## DualSense haptics and pad speaker options
+
+USB (the 4-channel WASAPI endpoint) or Bluetooth (HID reports). Haptics is on by default
+(`ENGINEHOOK_DS_HAPTICS=auto`); all names accept `LARP_*` fallbacks.
+
+| Environment variable | Values | Effect |
+|---|---|---|
+| `ENGINEHOOK_DS_HAPTICS` | `auto` (default), `on`, `off`; `1`/`0`/`true`/`false`/`yes`/`no` | `off` leaves the title untouched and uses ordinary rumble. |
+| `ENGINEHOOK_HAPTICS_GAIN_DB` | `-24`..`24`, default `+8` (or `-6` with PS5 feel enabled) | Actuator gain on channels 3/4. |
+| `ENGINEHOOK_DS_PS5_FEEL` | `auto` (default), `on`, `off` | PS5 gain, engine lookup keys and pad shake feel; `auto` only installs when a DualSense is attached at startup. |
+| `ENGINEHOOK_DS_SPEAKER` | `off` (default), `1`/`on`, `police` | Pad speaker on channels 1/2. `1` sends all route-6/pad sounds (phone, menus, radio) to the pad; `police` sends only the police radio to the pad and leaves the rest on the main output. |
+| `ENGINEHOOK_DS_POLICE_RADIO` | `auto`/`on` (default), `off` | `off` keeps the police radio on the main output even when the speaker is enabled. |
+| `ENGINEHOOK_DS_SPEAKER_GAIN_DB` | `-24`..`24`, default `0` | Speaker gain on channels 1/2. |
+| `ENGINEHOOK_HAPTICS_LOG` | `1` | Logs the first PadHaptics/Pad frame and levels every 5 s (including `route6` dispatch count). |
+
+Tequila v1.0.0 reference: `native/crates/tequila-input/src/haptics.rs` (`hook_pad_speaker`,
+`make_pad_group`, `speaker_route`, `radio_update`, `selector_six`, `route_chooser`,
+`dry_chooser`, `radio_stub`, `interleave`). The speaker needs the title's own `Pad` group
+creation plus the route-table/rewrite/radio hooks; it is the USB route. With no 4-channel
+endpoint or with speaker off, the title behaves as before.
+
+## XStore DLC licences
+
+Set `ENGINEHOOK_OWNED` to the comma-separated store IDs of the add-ons you own, for
+example:
+
+```powershell
+$env:ENGINEHOOK_OWNED = "9PN4LLBR8RCH,ANOTHERID"
+```
+
+`LARP_OWNED` is accepted as a fallback. IDs are trimmed and compared ignoring case.
+Nothing is granted by pattern or wildcard: only the IDs listed get a valid durable
+licence, and every ID asked for is logged once with whether it was granted. The launcher
+environment or a system/user environment variable both work; the process must be
+restarted after changing it.
+
+## Controller options added from Tequila
+
+All are optional; absent or invalid values leave EngineHook's previous behaviour.
+
+| Launcher option / environment variable | Values | Effect |
+|---|---|---|
+| Trigger strength — `ENGINEHOOK_PAD_TRIGGER_STRENGTH` | `strong` (default), `medium`, `weak`, `off` | Scales DualSense adaptive-trigger resistance, weapon and vibration strengths. Active zones stay active at `medium`/`weak`; `off` releases the triggers. |
+| Trigger boost — `ENGINEHOOK_PAD_TRIGGER_BOOST` | `0`–`10`, `11`–`20` (menu scale), `max`/`full` (default off) | Extra push above the title's DualSense effect, up to full strength. Resistance/weapon can reach 8/8; vibration rises at half rate so it stays gentle. |
+| Rumble strength — `ENGINEHOOK_PAD_RUMBLE_GAIN` | `0`–`2`, default `1` | Scales the grip motors after the title's levels. |
+| Trigger rumble strength — `ENGINEHOOK_PAD_TRIGGER_RUMBLE_GAIN` | `0`–`2`, default `1` | Scales Xbox impulse/trigger motors and DualSense trigger-motor output. |
+
+Fallbacks for Tequila users: `LARP_DS_TRIGGER_STRENGTH`, `LARP_DS_TRIGGER_BOOST`, and
+`LARP_TRIGGER_RUMBLE_GAIN` are read when the `ENGINEHOOK_*` names are not set. The new
+options also appear on the launcher's Controls page.
+
+Tequila references used: `native/crates/tequila-input/src/ps5_trigger.rs` (`Intensity`,
+`scale_encoded`, `parse_boost`, `boost`, `spread`) and `haptics.rs`
+(`LARP_TRIGGER_RUMBLE_GAIN` handling); XStore behaviour from
+`crates/larp-hle/src/modules/xstore.rs`.
+
+## HDR grading options
+
+HDR grading is off until F10 > HDR > Tone mapper or `ENGINEHOOK_HDR_TONEMAP` turns it on (accepts `photopic`, `renodx`,
+`reno4`, `on`, `1`, `true`, `yes`, `2`; `off`/unset leaves the HDR10 path unchanged).
+`LARP_HDR_TONEMAP` is accepted as a fallback. The pass decodes PQ to nits, applies the
+PhotopicDRT grade, re-encodes PQ, and then composites the title's UI at the display's
+white level as before.
+
+| Environment variable | Default | Range / values | Effect |
+|---|---|---|---|
+| `ENGINEHOOK_HDR_GAME_NITS` (or `..._PAPER_WHITE`) | `203` | 48–500 | Diffuse white the game's PQ is treated as. |
+| `ENGINEHOOK_HDR_PEAK_NITS` | display max nits, else `1000` | 48–10000 | Grade peak; raised above game white if needed. |
+| `ENGINEHOOK_HDR_EXPOSURE` | `1` | 0–4 | Exposure multiplier. |
+| `ENGINEHOOK_HDR_CONTRAST` | `1` | 0.1–3 | Contrast around the grade anchor. |
+| `ENGINEHOOK_HDR_SATURATION` | `1` | 0–2 | Saturation (combined with the DRT config). |
+| `ENGINEHOOK_HDR_HIGHLIGHTS` | `1` | 0.05–2 | Highlight strength. |
+| `ENGINEHOOK_HDR_SHADOWS` | `1` | 0–2 | Shadow strength. |
+| `ENGINEHOOK_HDR_FLARE` | `0` | 0–1.5 | DRT flare. |
+| `ENGINEHOOK_HDR_BLOWOUT` | `0` | 0–1 | DRT blowout. |
+| `ENGINEHOOK_HDR_ROLLOFF` | `1.35` | 0.25–2.5 | Highlight rolloff. |
+| `ENGINEHOOK_HDR_GAMUT` | BT.2020 | `p3` / `dci_p3` / `dci-p3` / `1` / `true` / `on` | Grade in DCI-P3 instead of BT.2020. |
+
+Settings can be put in the launcher settings file as `ENGINEHOOK_*` entries or set in the
+environment. Fixed constants like the 203-nit game white are EngineHook defaults, not
+auto-detected from the title. This is a presentation-stage grade; it cannot access
+per-object material data or replace title shaders/LUTs the way Tequila's RenoDX.4
+injection does.
+
+## Verification
+
+- First enhancement pass:
+  - `cargo test -p enginehook-pads --lib`: passed (now 73 passed, 2 ignored after the
+    haptics-output test below).
+  - `cargo test -p enginehook-hle --lib xstore`: 10 passed, 0 failed.
+  - `cargo test -p enginehook --bin enginehook launcher::pads`: 4 passed, 0 failed.
+  - `cargo check -p enginehook`: clean.
+  - `cargo build --release -p enginehook --features nvidia`: succeeded (3m 27s). The built
+    20,335,616-byte exe (SHA-256
+    `0BB8D90274DCACC5A19DA828E0E50C0B77B522E39F9663198BAB36D24A4D8F2F`) is in
+    `EngineHook\enginehook-tequila-enhanced.exe`; `--version` reports `enginehook 3.2.0`.
+    (Superseded by the later builds below; that first exe predates the USB haptics and
+    shadow tuning modules.)
+- Second pass (USB haptics + shadow tuning):
+  - `cargo test -p enginehook-pads --lib`: 73 passed, 0 failed, 2 ignored (includes the
+    haptics-mode DualSense report test).
+  - `cargo test -p enginehook-adapter --lib --features nvidia haptics`: 6 passed, 0 failed.
+  - `cargo test -p enginehook-adapter --lib --features nvidia shadow_tuning`: 3 passed, 0 failed.
+  - `cargo check -p enginehook-adapter --features nvidia`: clean.
+  - Rebuilt with `cargo build --release -p enginehook --features nvidia` (5m 32s). The
+    resulting 20,409,856-byte exe is `EngineHook\enginehook-tequila-enhanced.exe`
+    (SHA-256 `8E72569C745EDD9D9AA9D8CEF9A1302E0E74939D70B4772A6C9D1D03FF86CD6E`,
+    `--version` reports `enginehook 3.2.0`). This build contains the XStore, pad feel,
+    USB haptics and shadow tuning changes. The installed `EngineHook\enginehook.exe` is
+    still the untouched attached build.
+- Final pass (automatic VRAM pressure reclaim + overlay tolerance):
+  - `cargo test -p enginehook-d3d12 --lib memory_watch`: 10 passed, 1 ignored (benchmark).
+  - `cargo test -p enginehook-d3d12 --lib overlay::panel`: 17 passed, 0 failed.
+  - Rebuilt release with `cargo build --release -p enginehook --features nvidia` (5m 33s):
+    `EngineHook\enginehook-tequila-enhanced.exe` is now 20,411,392 bytes, SHA-256
+    `3ADF934D9927583C660D18FC381F54D5A8968FE215450A070E91E1B74D46415A`,
+    `--version` = `enginehook 3.2.0`. (Superseded by the v1.0.0 port build below.)
+- Tequila v1.0.0 port batch (PS5 feel, haptics band filter, 3840x1200, HDR DRT grade):
+  - `cargo test -p enginehook-adapter --lib --features nvidia feel`: 4 passed.
+  - `cargo test -p enginehook-adapter --lib --features nvidia haptics`: 8 passed
+    (includes band-filter tests).
+  - `cargo test -p enginehook-settings --lib wide`: 6 passed.
+  - `cargo test -p enginehook-d3d12 --lib present::compose::tests::hdr`: 1 passed (GPU
+    software-adapter test); grade parsing tests 3 passed; `cargo check -p enginehook-d3d12
+    --tests` clean apart from a pre-existing warning.
+  - Rebuilt release with `cargo build --release -p enginehook --features nvidia` (3m 11s);
+    `cargo check -p enginehook --features nvidia` clean. That build was 20,467,200 bytes,
+    SHA-256 `14B3D611C58977BEDC80D36722CAD8A2EED1491CE759B05962B964CFB2E33D62` (superseded
+    by the USB pad-speaker / radio build below). The installed `EngineHook\enginehook.exe`
+    was left untouched (SHA-256
+    `C82389CA196422DB8F877CFED123B53F3DDBE07D657A3FBCA014ADD2B39724CE`), and no
+    pipeline-cache set was deleted or re-keyed by this batch.
+- USB pad speaker + police radio and haptics gain fix batch:
+  - `cargo test -p enginehook-adapter --lib --features nvidia haptics`: 10 passed, 0 failed
+    (speaker/haptics interleave, speaker/police settings, selector/radio stub layout).
+  - `cargo test -p enginehook-adapter --lib --features nvidia feel`: 4 passed, 0 failed.
+  - `cargo check -p enginehook --features nvidia`: clean.
+  - Rebuilt release with `cargo build --release -p enginehook --features nvidia` (5m 59s):
+    the current `EngineHook\enginehook-tequila-enhanced.exe` is 20,482,048 bytes, SHA-256
+    `01E22F5D1FF47109BC8E2BD2FCC18734911E46D0DA770F9539585D92CA90A937`,
+    `--version` = `enginehook 3.2.0`. Installed `EngineHook\enginehook.exe` still has
+    SHA-256 `C82389CA196422DB8F877CFED123B53F3DDBE07D657A3FBCA014ADD2B39724CE`; the
+    pipeline-cache set `8851c80930bc62515302c796560d9e8c.index` was not touched.
+- All results so far are compile-time, unit-test and software-GPU shader-test results.
+  Haptics, USB audio, PS5 feel, pad speaker/radio, shadow tuning, automatic VRAM reclaim
+  and the HDR grade have not been tested inside a running game session; they carry in-game
+  risk and all new hooks fail closed (skip themselves) when title bytes or an endpoint do
+  not match.
+
+## Remaining work for the unimplemented items
+
+- **Ray Reconstruction / BeerRR:** release build and in-game test. Not ported from Tequila:
+  water and object reflection motion (`rr/reflections.rs`, `rr/objects.rs`) and the bias mask.
+- **Haptics fix (2026-12-30):** the mixer hook's byte check was copied wrong, so USB DualSense
+  haptics, speaker and radio could not install; now Tequila's bytes. Pad "tracks" rumble is only
+  silenced while USB haptics play, so Bluetooth keeps it. Needs an in-game test.
+- **Path tracing:** a separate rendering project. It needs the Tequila PT engine and
+  shaders adapted to EngineHook's D3D12 wrapper, plus its own scene and ray-tracing
+  hooks, followed by GPU testing on the target game build.
+- **DualSense haptics, speaker and radio (USB and Bluetooth), Xbox impulse triggers:** need a
+  test with the pads themselves.
+- **RenoDX controls inside the title's shaders:** need Tequila's injection framework built here
+  first, and a full shader rebuild.
+- **Shadow tuning:** implemented as above; needs in-game visual testing, especially at
+  night and across graphics-quality changes. It is off by default;
+  `ENGINEHOOK_SHADOW_FIX=1` switches the full preset on.
