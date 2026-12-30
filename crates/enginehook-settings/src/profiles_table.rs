@@ -35,7 +35,10 @@ pub(super) const ROWS: &[Row] = &[
     ("global_illumination", [MEDIUM, MEDIUM, MEDIUM, HIGH]),
     ("hair", [MEDIUM, HIGH, HIGH, HIGH]),
     ("lighting", [MEDIUM, MEDIUM, MEDIUM, MEDIUM]),
-    ("local_light_maps", [LOW, HIGH, HIGH, LOW]),
+    // (The PS5 Pro has the lamps' shadows ray traced too, `rt_local` high over maps
+    // at low. A player's picture with these two had grey hair and a milky room; that
+    // they are the cause is not proven. The maps stand here as on the other consoles.)
+    ("local_light_maps", [LOW, HIGH, HIGH, HIGH]),
     ("planar_reflections", [HIGH, HIGH, HIGH, HIGH]),
     ("particles", [MEDIUM, MEDIUM, MEDIUM, MEDIUM]),
     ("reflections", [LOW, LOW, LOW, LOW]),
@@ -76,7 +79,6 @@ pub(super) const ROWS: &[Row] = &[
     ("motion_blur_limit", [real(16.0), real(16.0), real(16.0), real(16.0)]),
     ("motion_blur_strength", [NONE, NONE, NONE, real(1.5)]),
     ("surface_relief", [MEDIUM, MEDIUM, MEDIUM, MEDIUM]),
-    ("rt_local", [NONE, NONE, NONE, HIGH]),
     ("rt_far_lights", [NONE, NONE, NONE, ON]),
     ("see_through_shadows", [LOW, MEDIUM, MEDIUM, HIGH]),
     ("soft_shadows", [HIGH, HIGH, HIGH, HIGH]),

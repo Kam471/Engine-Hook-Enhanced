@@ -100,10 +100,10 @@ fn a_change_by_hand_is_custom_and_the_titles_own_is_series_x() {
     assert_eq!(settings.profile(), None);
     settings.title[hair] = Some(2);
     assert_eq!(settings.profile(), Some(Profile::Ps5Pro), "back as it was");
-    settings.title[index("rt_local")] = None;
+    settings.title[index("rt_far_lights")] = None;
     assert_eq!(settings.profile(), None, "a row this console names and the title's own does not");
     settings.set_profile(Profile::SeriesS);
-    assert_eq!(settings.title[index("rt_local")], None, "a row the console does not name goes back");
+    assert_eq!(settings.title[index("rt_far_lights")], None, "a row the console does not name goes back");
     settings.fps_cap = FpsCap::Uncapped;
     assert_eq!(settings.profile(), Some(Profile::SeriesS), "the port's own settings are not part of it");
 }
@@ -169,4 +169,23 @@ fn the_ps5_pro_leaves_the_suns_shadows_to_the_map_in_older_files_too() {
     // Chosen by hand it stays.
     (settings.title[sun], settings.title[cascades]) = (Some(2), Some(2));
     assert_eq!(file::parse(&file::render(&settings)), Ok(settings.clone()));
+}
+
+/// The lamps' shadows the same way, also from a file with both pairs as written before.
+#[test]
+fn the_ps5_pro_leaves_the_lamps_shadows_to_the_map_in_older_files_too() {
+    let [lamps, maps, sun, cascades] = ["rt_local", "local_light_maps", "rt_sun", "sun_cascades"].map(index);
+    let mut settings = Settings::default();
+    settings.set_profile(Profile::Ps5Pro);
+    assert_eq!((settings.title[lamps], settings.title[maps]), (None, Some(2)));
+    let new = settings.clone();
+    (settings.title[lamps], settings.title[maps]) = (Some(2), Some(0));
+    assert_eq!(file::parse(&file::render(&settings)), Ok(new.clone()), "as update 3.2 wrote it");
+    (settings.title[sun], settings.title[cascades]) = (Some(2), Some(0));
+    assert_eq!(file::parse(&file::render(&settings)), Ok(new), "as update 3 wrote it");
+    // Chosen by hand it stays.
+    let mut own = Settings::default();
+    own.set_profile(Profile::Ps5Pro);
+    own.title[lamps] = Some(2);
+    assert_eq!(file::parse(&file::render(&own)), Ok(own.clone()));
 }

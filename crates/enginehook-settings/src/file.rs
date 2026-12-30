@@ -358,6 +358,12 @@ pub fn parse_all(text: &str) -> Result<(Settings, Vec<Unknown>), FileError> {
     {
         (settings.title[sun], settings.title[cascades]) = (None, Some(2));
     }
+    // And the lamps' shadows the same way until 30 December (suspected of grey hair indoors).
+    if let (Some(Profile::Ps5Pro), Some(lamps), Some(maps)) = (settings.console_profile, knobs::by_key("rt_local"), knobs::by_key("local_light_maps"))
+        && (settings.title[lamps], settings.title[maps]) == (Some(2), Some(0))
+    {
+        (settings.title[lamps], settings.title[maps]) = (None, Some(2));
+    }
     // An older file can hold 5120x2880 without an upscaler.
     settings.keep_drawable();
     Ok((settings, unknown))
