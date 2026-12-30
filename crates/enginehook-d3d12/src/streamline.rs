@@ -78,7 +78,7 @@ const ENGINE_VERSION: &CStr = c"3.2";
 /// The menu's reasons, on rows that are then closed.
 pub const NOT_ASKED: &str = "Switched off in the settings file (streamline = off)";
 pub const OTHER_CARD: &str = "Only with an NVIDIA graphics card";
-pub const NO_FILES: &str = "NVIDIA's files are not in the folder streamline";
+pub const NO_FILES: &str = "NVIDIA's files are missing. Close, run GET-FILES.cmd";
 pub const NOT_HERE: &str = "Not available on this card, driver or Windows (see the log)";
 
 /// The library's exports.
@@ -156,6 +156,11 @@ pub fn no_reflex() -> Option<&'static str> {
     NO_REFLEX.get().copied()
 }
 
+/// Why Ray Reconstruction cannot be chosen ([`no_dlss`]).
+pub fn no_reconstruction() -> Option<&'static str> {
+    no_dlss().or_else(|| files_missing(true).then_some(NO_FILES))
+}
+
 /// Whether any of it runs.
 pub fn loaded() -> bool {
     reflex_ready() || dlss_ready()
@@ -225,6 +230,17 @@ fn wide(path: &Path) -> Vec<u16> {
 /// `<the program's folder>/streamline`.
 fn folder() -> Option<PathBuf> {
     Some(std::env::current_exe().ok()?.parent()?.join(FOLDER))
+}
+
+/// Whether NVIDIA's files are missing beside the program; `reconstruction`:
+/// those of Ray Reconstruction. For the launcher, which loads none of them.
+pub fn files_missing(reconstruction: bool) -> bool {
+    let wanted: &[&str] = if reconstruction { &[INTERPOSER, "sl.dlss_d.dll", "nvngx_dlssd.dll"] } else { &[INTERPOSER] };
+    folder().is_none_or(|dir| lacks(&dir, wanted))
+}
+
+fn lacks(dir: &Path, wanted: &[&str]) -> bool {
+    wanted.iter().any(|file| !dir.join(file).is_file())
 }
 
 /// Loads Streamline, before the title's device is made; `asked`: the settings

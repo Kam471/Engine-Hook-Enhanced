@@ -197,6 +197,7 @@ pub struct Missing {
     pub dlss: Option<&'static str>,
     pub generation: Option<&'static str>,
     pub reflex: Option<&'static str>,
+    pub reconstruction: Option<&'static str>,
 }
 
 static MISSING: OnceLock<Missing> = OnceLock::new();

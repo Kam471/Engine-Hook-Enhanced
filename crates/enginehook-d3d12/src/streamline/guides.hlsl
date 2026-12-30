@@ -10,6 +10,7 @@ RWTexture2D<float4> specularGuide : register(u1);
 RWTexture2D<float4> surfaceGuide : register(u2);
 RWTexture2D<float> distanceGuide : register(u3);
 // How far mirrored light went (shaders/rr_hit_keep.hlsl): width, height, 0, 0, then a distance per texel.
+// With raw reflections (shaders/rr_hit_raw.hlsl): width, height, 1, the frame, then one ray per pixel.
 RWByteAddressBuffer kept : register(u4);
 cbuffer Frame : register(b0) {
     uint2 extent;
@@ -90,6 +91,49 @@ float3 decodeNormal(float3 bytes) {
     return normalize(n);
 }
 
+// The distance at `id` with raw reflections: that of the pixel's own ray, or where it has none to tell
+// the nearest one of the same surface (Tequila v1.0.0's raw_distance.hlsl, GPL-3.0-or-later). 65504: the
+// ray met nothing, 0: no ray. Nothing is averaged: the light of a pixel is one ray's as well.
+float raw_distance(uint2 id, float3 n, float nv) {
+    uint2 grid = kept.Load2(0);
+    if (any(grid != extent)) {
+        return SKY_HIT;
+    }
+    float own = asfloat(kept.Load(16u + 4u * (id.y * grid.x + id.x)));
+    if (own > 0.0 || own == 0.0 || own == -3.0) {
+        return max(own, 0.0);
+    }
+    bool has_depth = (flags & 2u) != 0u;
+    float here = has_depth ? linear_depth(depth_in[id]) : 0.0;
+    float tolerance = 0.01 / max(nv, 0.1);
+    float best = 32.0;
+    float found = 0.0;
+    [loop] for (int y = -2; y <= 2; ++y) {
+        [loop] for (int x = -2; x <= 2; ++x) {
+            int2 at = int2(id) + int2(x, y);
+            float apart = float(x * x + y * y);
+            if (apart == 0.0 || apart >= best || any(at < 0) || any(at >= int2(grid))) {
+                continue;
+            }
+            float d = asfloat(kept.Load(16u + 4u * (uint(at.y) * grid.x + uint(at.x))));
+            if (!(d > 0.0)) {
+                continue;
+            }
+            if (has_depth) {
+                float there = linear_depth(depth_in[at]);
+                if (!(here > 0.0) || !(there > 0.0) || abs(there - here) > tolerance * min(there, here)) {
+                    continue;
+                }
+            }
+            if (dot(n, decodeNormal(material[at].gba)) > 0.95) {
+                found = d;
+                best = apart;
+            }
+        }
+    }
+    return found;
+}
+
 // Split-sum GGX environment BRDF approximation. Suppress the grazing-angle
 // bias for non-specular materials and keep both terms non-negative.
 float3 integratedSpecular(float3 f0, float roughness, float nv) {
@@ -111,7 +155,7 @@ void main(uint3 tid : SV_DispatchThreadID) {
         diffuseGuide[p] = float4(.5,.5,.5,1);
         specularGuide[p] = float4(0,0,0,1);
         surfaceGuide[p] = 0;
-        distanceGuide[p] = SKY_HIT;
+        distanceGuide[p] = (flags & 1u) != 0u && kept.Load(8) == 1u ? 65504.0 : SKY_HIT;
         return;
     }
     float3 n = decodeNormal(packed.gba);
@@ -127,5 +171,6 @@ void main(uint3 tid : SV_DispatchThreadID) {
     surfaceGuide[p] = float4(n, rough);
     diffuseGuide[p] = float4(base, 1);
     specularGuide[p] = float4(integratedSpecular(f0, rough, dot(n, -ray)), 1);
-    distanceGuide[p] = hit_distance(p, rough);
+    bool raw = (flags & 1u) != 0u && kept.Load(8) == 1u;
+    distanceGuide[p] = raw ? raw_distance(p, n, saturate(dot(n, -ray))) : hit_distance(p, rough);
 }

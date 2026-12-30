@@ -191,4 +191,8 @@ Added to this copy on 2026-12-30 from Tequila v1.0.0 (GPL-3.0-or-later):
 - the pictures of keyboard keys and the mouse (crates/enginehook-game/src/prompts/
   keys.rs and keys/art.rs), drawn by Kole and AeroWeak;
 - the names and ranges of the RenoDX controls (crates/enginehook-settings/src/hdr.rs),
-  there from mqhaji/larp-more-better.
+  there from mqhaji/larp-more-better;
+- with raw reflections, how far each ray went for Ray Reconstruction, the weighing of
+  the rays, and those of water and glass (crates/enginehook-d3d12/shaders/
+  rr_hit_raw.hlsl, crates/enginehook-d3d12/src/streamline/hit.rs, guides.hlsl,
+  energy.hlsl, energy.rs and layers.hlsl), there after larp-more-better v0.8.1 (Beer).

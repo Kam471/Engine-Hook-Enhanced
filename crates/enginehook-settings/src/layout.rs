@@ -139,7 +139,7 @@ pub fn about_text(settings: &Settings, field: Field) -> &'static str {
         Field::FrameMaker => t::F10_FRAME_MAKER_ABOUT.get(),
         Field::RayReconstruction => "Cleaner ray tracing. Needs DLSS. Restart to apply.",
         Field::RrPreset => "F is newest. Replaces the DLSS preset. Restart to apply.",
-        Field::BeerRawReflections => "Experimental, blurs moving reflections. Needs RR, restart.",
+        Field::BeerRawReflections => "Experimental: RR gets every ray. Needs RR, restart.",
         Field::NeuralRendering => "DLSS 5. Needs nvngx_dlssnr.dll. Costs FPS. Ctrl+F3.",
         Field::FineHair => "Thinner, sharper strands. Needs DLSS. Restart to apply.",
         Field::Reflex => t::F10_REFLEX_ABOUT.get(),

@@ -22,6 +22,9 @@ use super::app::App;
 use super::pads::{CONTROLS, FULLSCREEN, PadOption};
 use super::words;
 
+/// Shown in place of the help of a row that needs NVIDIA's files.
+const NO_FILES: &str = "Off: NVIDIA's files are missing. Close this window and double-click GET-FILES.cmd beside enginehook.exe";
+
 /// One row.
 #[derive(Clone, Copy)]
 pub(super) enum Item {
@@ -171,6 +174,20 @@ fn offered(settings: &Settings, field: Field, monitor: Option<(u32, u32)>) -> Ve
     all
 }
 
+/// Why a row of NVIDIA's does nothing yet: its files are not beside the
+/// program. The game finds out itself; without this the launcher would show
+/// "On" for what cannot run.
+fn without_files(field: Field) -> Option<&'static str> {
+    use Field::{BeerRawReflections, DlssModel, FineHair, FrameGeneration, FrameMaker, NeuralRendering, RayReconstruction, Reflex, RrPreset};
+    let reconstruction = match field {
+        RayReconstruction | RrPreset | BeerRawReflections => true,
+        DlssModel | FrameGeneration | FrameMaker | FineHair | NeuralRendering | Reflex => false,
+        _ => return None,
+    };
+    // (The tests' program has none beside it.)
+    (!cfg!(test) && enginehook_d3d12::gpu_build::NVIDIA && enginehook_d3d12::streamline::files_missing(reconstruction)).then_some(NO_FILES)
+}
+
 /// The value of `field` in words.
 fn shown(settings: &Settings, field: Field) -> &'static str {
     if settings.undecided.has(field) { words::the_game_chooses() } else { value_text(settings, field) }
@@ -266,6 +283,7 @@ impl Item {
             }
             Item::Key(_) => (!app.pads.keyboard_on()).then(|| "Only with keyboard and mouse on".to_owned()),
             Item::Folder(folder) => app.folder_locked(folder),
+            Item::Setting(field) if let Some(why) = without_files(field) => Some(why.to_owned()),
             Item::Setting(field) if let Some(why) = refused_now(&app.settings_or_default(), field) => Some(why.to_owned()),
             // Its reason has a line of its own.
             Item::Setting(Field::Title(_)) if matches!(self.state(), State::NoEffect(_) | State::Locked(_)) => Some(self.help(app)),

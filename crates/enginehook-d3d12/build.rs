@@ -169,6 +169,8 @@ fn own_shaders(dxc: &Path, manifest: &Path, out_dir: &Path) -> Result<(), String
         ("src/streamline/energy.hlsl", "cs_6_0", "main", "energy"),
         ("shaders/dlss_neural.hlsl", "cs_6_6", "main", "dlss_neural"),
         ("shaders/rr_hit_keep.hlsl", "cs_6_0", "main", "rr_hit_keep"),
+        ("shaders/rr_hit_raw.hlsl", "cs_6_0", "main", "rr_hit_raw"),
+        ("src/streamline/layers.hlsl", "cs_6_0", "main", "raw_layers"),
         ("shaders/accel_decode.hlsl", "cs_6_0", "cs_positions", "accel_decode_positions"),
         ("shaders/accel_decode.hlsl", "cs_6_0", "cs_indices", "accel_decode_indices"),
         ("shaders/card_probe.hlsl", "cs_6_0", "alu", "card_probe_alu"),

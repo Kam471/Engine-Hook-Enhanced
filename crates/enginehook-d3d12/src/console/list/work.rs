@@ -23,7 +23,7 @@ use std::ffi::c_void;
 use std::mem::{ManuallyDrop, MaybeUninit};
 use windows::core::Interface;
 use windows::Win32::Graphics::Direct3D12::{
-    ID3D12CommandSignature, ID3D12GraphicsCommandList7, ID3D12QueryHeap, ID3D12Resource, D3D12_BARRIER_GROUP,
+    ID3D12CommandSignature, ID3D12GraphicsCommandList, ID3D12GraphicsCommandList7, ID3D12QueryHeap, ID3D12Resource, D3D12_BARRIER_GROUP,
     D3D12_BARRIER_GROUP_0, D3D12_BARRIER_TYPE_GLOBAL, D3D12_GLOBAL_BARRIER, D3D12_QUERY_TYPE, D3D12_QUERY_TYPE_TIMESTAMP,
     D3D12_TEXTURE_BARRIER,
     D3D12_RESOURCE_ALIASING_BARRIER, D3D12_RESOURCE_BARRIER, D3D12_RESOURCE_BARRIER_0,
@@ -375,8 +375,8 @@ pub(super) extern "system" fn dispatch(this: This, x: u32, y: u32, z: u32) -> HR
             super::trail::step(this, native, crate::measure::gpu_trail::steps::Work::Dispatch([x, y, z]), None, record);
             #[cfg(not(feature = "diagnostics"))]
             record();
-            if let Some(word)=opaque
-                && crate::streamline::energy::record(native.raw(),word,[x,y,z],None)
+            if let Some(reflections)=opaque
+                && reflections.record(native.raw(),[x,y,z],None)
                 && let Err(shape)=super::recording::own_compute_recorded(this)
             {
                 refuse_shape(this,console_slot::DISPATCH,shape);
@@ -648,14 +648,18 @@ pub(super) extern "system" fn execute_indirect(
     }
     #[cfg(not(feature = "diagnostics"))]
     record();
-    if let Some(word)=opaque && max==1 && !mesh {
+    if let Some(reflections)=opaque && max==1 && !mesh {
         let args=crate::streamline::energy::Indirect{signature,arguments,offset,count,count_offset};
-        if crate::streamline::energy::record(native.raw(),word,[1,1,1],Some(args))
+        if reflections.record(native.raw(),[1,1,1],Some(args))
             && let Err(shape)=super::recording::own_compute_recorded(this) {
             refuse_shape(this,console_slot::EXECUTE_INDIRECT,shape);
         }
     }
-    super::rr_hit::after_dispatch(this, native.raw());
+    if max == 1 && this_ref(this).is_some_and(|list| list.draw.behind_rays()) {
+        super::rr_hit::after_draw(this, native.raw());
+    } else {
+        super::rr_hit::after_dispatch(this, native.raw());
+    }
 }
 
 /// The query types both SDKs share (`OCCLUSION` .. `SO_STATISTICS_STREAM3`);
@@ -763,16 +767,39 @@ pub(super) extern "system" fn resolve_query_data(
     };
 }
 
+/// The title's pass that is about to lay reflections over those before: its
+/// program and where its own and the shared table begin.
+struct Reflections {
+    program: u64,
+    own: u32,
+    shared: Option<u32>,
+}
+
+impl Reflections {
+    /// Ours, right behind it. `true`: the title's compute state is to be bound again.
+    fn record(self, list: &ID3D12GraphicsCommandList, groups: [u32; 3], indirect: Option<crate::streamline::energy::Indirect<'_>>) -> bool {
+        use crate::streamline::energy;
+        if energy::LAYERS.contains(&self.program) {
+            energy::record_layer(list, self.program, self.own, groups, indirect)
+        } else {
+            energy::record(list, self.own, self.shared, groups, indirect)
+        }
+    }
+}
+
 #[inline]
-fn beer_pass(this:This,indirect:bool)->Option<u32>{
+fn beer_pass(this:This,indirect:bool)->Option<Reflections>{
     if !crate::streamline::raw_wanted(){return None}
     let list=this_ref(this)?;
-    let code=list.draw.reflection_pass();
-    if !matches!(code,0x4031c6c05fa7ec48|0xfd8393c7f4e0e3da|0x71883e40620a567a|0x63381c3250b287fa|0x441c0b3940ddfa2d|0x1069ceb574bc92ca|0xff6fdf23ce0b9048|0x03e3e26783a5799b|0xf0c91b4d2578f5bf){return None}
-    let root = list.carry.get().compute.first_word(1);
-    crate::streamline::raw::seen(code,root,indirect);
-    if code!=0x4031c6c05fa7ec48 {return None}
-    let eligible=root.is_some() && list.carry.get().can_restore_compute(list.bias_list.is_some());
-    crate::streamline::energy::note_resolve(eligible);
-    if eligible {root} else {None}
+    let program=list.draw.reflection_pass();
+    if !matches!(program,0x4031c6c05fa7ec48|0xfd8393c7f4e0e3da|0x71883e40620a567a|0x63381c3250b287fa|0x441c0b3940ddfa2d|0x1069ceb574bc92ca|0xff6fdf23ce0b9048|0x03e3e26783a5799b|0xf0c91b4d2578f5bf){return None}
+    let bound=list.carry.get();
+    let own=bound.compute.first_word(1);
+    crate::streamline::raw::seen(program,own,indirect);
+    let solid=program==0x4031c6c05fa7ec48;
+    if !solid && !crate::streamline::energy::LAYERS.contains(&program) {return None}
+    let eligible=own.is_some() && bound.can_restore_compute(list.bias_list.is_some());
+    if solid {crate::streamline::energy::note_resolve(eligible);}
+    let shared=bound.compute.first_word(0);
+    own.filter(|_|eligible).map(|own|Reflections{program,own,shared})
 }

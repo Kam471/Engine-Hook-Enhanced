@@ -107,7 +107,7 @@ pub(super) fn result(number: u64, success: bool) {
         LAST_RAW.store(number, Release);
         if count == 1 || count == 120 || count.is_multiple_of(120) {
             super::energy::report();
-            tracing::info!(number, count, "Beer raw: filter bypass with RR E evaluated");
+            tracing::info!(number, count, "Beer raw: filter bypass with RR evaluated");
         }
     } else {
         LAST_RAW.store(0, Release);

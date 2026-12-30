@@ -599,6 +599,20 @@ impl Bound {
         self.untracked.is_none() && !self.native_unknown && (self.bias.is_none() || deeper)
             && self.pipeline!=0 && self.signature(true).is_some()
     }
+    /// Whether a pass of ours can run between two draws: the pipeline can be set
+    /// again. (Without a compute root signature of the title's there is none to
+    /// set again: it binds one before its next dispatch.)
+    pub(super) fn can_restore_pipeline(&self, deeper: bool) -> bool {
+        self.untracked.is_none() && !self.native_unknown && (self.bias.is_none() || deeper) && self.pipeline != 0
+    }
+
+    /// The size of the picture the one viewport covers from the top left corner.
+    pub(super) fn picture(&self) -> Option<[u32; 2]> {
+        let view = self.viewports[0];
+        let corner = view.TopLeftX == 0.0 && view.TopLeftY == 0.0 && view.Width >= 1.0 && view.Height >= 1.0;
+        (self.viewport_count? >= 1 && corner).then(|| [view.Width, view.Height].map(|n| n.round() as u32))
+    }
+
     pub(super) fn apply_compute(
         &mut self,
         native: &ID3D12GraphicsCommandList,

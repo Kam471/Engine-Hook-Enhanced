@@ -925,4 +925,44 @@ pub(super) fn fixture(
     frame.drawn = true;
     frame.pass = Some(pass);
     frame.mask = 7;
+
+    /// With raw reflections a pixel tells its own ray's distance, one without takes the
+    /// nearest of the same surface, and the title's averages are not made.
+    #[test]
+    fn raw_distances_are_each_pixel_s_own() {
+        use crate::streamline::card_tests::Bench;
+        const N: u32 = 16;
+        let bench = Bench::software();
+        let mut kit = Kit::create(&bench.device).unwrap();
+        let pass = Pass { frame: 1, size: [N; 2], material: [1, 2, 3] };
+        let set = kit.begin(pass).unwrap();
+        for (i, snapshot) in set.snapshot.iter().enumerate() {
+            // (The normal's bytes; left half and right half face elsewhere.)
+            bench.fill(snapshot, D3D12_RESOURCE_STATE_COPY_DEST, |x, _| if i == 1 { [200, if x < 8 { 0 } else { 255 }, 0, 128] } else { [90; 4] });
+        }
+        let mut rays = vec![3f32.to_bits(); 4 + (N * N) as usize];
+        rays[..4].copy_from_slice(&[N, N, 1, 1]);
+        let at = |x: u32, y: u32| (y * N + x) as usize;
+        rays[4 + at(3, 3)] = 65504f32.to_bits();
+        rays[4 + at(5, 5)] = (-1f32).to_bits();
+        rays[4 + at(6, 5)] = 9f32.to_bits();
+        rays[4 + at(10, 10)] = 0;
+        let rays = bench.storage(&rays);
+        let mut constants = [0u32; 20];
+        constants[..2].copy_from_slice(&[N; 2]);
+        (constants[2], constants[3]) = (1f32.to_bits(), 1f32.to_bits());
+        (constants[4], constants[9], constants[14]) = (1f32.to_bits(), 1f32.to_bits(), 1f32.to_bits());
+        constants[18] = HAS_DISTANCE;
+        let mut out = None;
+        // SAFETY: a live buffer.
+        let address = unsafe { rays.GetGPUVirtualAddress() };
+        bench.run(|list| out = kit.dispatch(list, pass, constants, None, Some(address)));
+        let distance = out.unwrap().distance.unwrap();
+        let seen = bench.texels::<2>(&distance, REST).into_iter().map(u16::from_le_bytes).collect::<Vec<_>>();
+        // Half floats: 3, 65504, 9.
+        assert_eq!(seen[at(0, 0)], 0x4200);
+        assert_eq!(seen[at(3, 3)], 0x7BFF);
+        assert!([0x4200, 0x4880].contains(&seen[at(5, 5)]), "a neighbour's: {:#x}", seen[at(5, 5)]);
+        assert_eq!(seen[at(10, 10)], 0);
+    }
 }

@@ -18,7 +18,9 @@ pub(crate) struct View {
 }
 
 use super::identity::{IdentityHeap, get};
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R32_UINT};
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32_UINT,
+};
 use windows::core::Interface;
 
 #[derive(Default)]
@@ -76,7 +78,9 @@ pub(crate) fn created(
             return;
         }
     } else if dimension != D3D12_SRV_DIMENSION_TEXTURE2D.0
-        || format != DXGI_FORMAT_R11G11B10_FLOAT.0
+        // The samples (of solid things; water and glass may have the other), how far
+        // rays went, and whose they are.
+        || ![DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R32_UINT].iter().any(|known| known.0 == format)
     {
         return;
     }

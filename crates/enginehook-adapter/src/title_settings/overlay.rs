@@ -84,7 +84,7 @@ pub fn streamline_attach(open: &enginehook_d3d12::device::DeviceOpen) {
         switch: enginehook_settings::hub::switch_neural_rendering,
     });
     enginehook_d3d12::neural::begin(open.device());
-    model::set_no_streamline(streamline::no_dlss(), streamline::no_generation(), streamline::no_reflex());
+    model::set_no_streamline(streamline::no_dlss(), streamline::no_generation(), streamline::no_reflex(), streamline::no_reconstruction());
 }
 
 /// Tells the settings what the card of the device the boot opened cannot do.
