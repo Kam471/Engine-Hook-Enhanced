@@ -83,6 +83,8 @@ static VERTEX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/compose_vertex.
 static PLANES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/compose_planes.dxil"));
 static BASE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/compose_base.dxil"));
 static PLANES_HDR10: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/compose_hdr10.dxil"));
+/// Plane 0 alone of an HDR10 output, with the same grade.
+static BASE_HDR10: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/compose_base_hdr10.dxil"));
 
 fn refuse(shape: &'static str) -> Error {
     Error::Unsupported { step: Step::Present, shape }
@@ -173,8 +175,8 @@ impl Composer {
     }
 
     /// [`Composer::create`] for the run's output: with `hdr10_white` (the
-    /// screen's SDR white in nits) the two-plane stage is the HDR10 one; the
-    /// one-plane stage is the same in both, the title's picture passing as it is.
+    /// screen's SDR white in nits) the stages are the HDR10 ones; with
+    /// no grade on, the title's picture passes both as it is.
     pub fn create_for(device: &ID3D12Device, format: DXGI_FORMAT, images: u32, hdr10_white: Option<f32>) -> Result<Self> {
         let display_peak = enginehook_contract::hdr::output().map_or(0.0, |screen| screen.max_nits);
         let hdr10 = hdr10_white.map(|white| Hdr10 { white, peak: display_peak, fixed: HdrGrade::from_env(display_peak) });
@@ -193,9 +195,9 @@ impl Composer {
             return Err(refuse("present-compose-images"));
         }
         let root = root_signature(device)?;
-        let two_planes = if hdr10.is_some() { PLANES_HDR10 } else { PLANES };
+        let (two_planes, one_plane) = if hdr10.is_some() { (PLANES_HDR10, BASE_HDR10) } else { (PLANES, BASE) };
         let pso = pipeline(device, &root, VERTEX, two_planes, format)?;
-        let pso_base = pipeline(device, &root, VERTEX, BASE, format)?;
+        let pso_base = pipeline(device, &root, VERTEX, one_plane, format)?;
         let srv = heap(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, images * 2, true)?;
         let rtv = heap(device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, images, false)?;
         // SAFETY: a live device.
@@ -230,6 +232,12 @@ impl Composer {
             rtv_step,
             images,
         })
+    }
+
+    /// Whether the title's picture is changed on its way: then a plain copy of it
+    /// would be another picture than the frames around it.
+    pub(super) fn grades(&self) -> bool {
+        self.hdr10.as_ref().is_some_and(|hdr10| hdr10.constants()[1] > 0.5)
     }
 
     pub(super) fn rtv_at(&self, image: u32) -> D3D12_CPU_DESCRIPTOR_HANDLE {

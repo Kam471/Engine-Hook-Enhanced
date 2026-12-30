@@ -152,8 +152,8 @@ f10-unsupported-count = Not supported by the game ({ $count })
 # room: 18
 f10-unsupported-short = Not supported
 f10-press-again = Press again to do it
-f10-profile-note = Resolution and frame cap stay as they are
-f10-preset-note = Experimental: the levels of this page together
+f10-profile-note = Xbox Series X is the safe choice
+f10-preset-note = Warning: can cost FPS or look wrong
 
 ## F10: the line at the bottom when something went wrong
 
@@ -288,12 +288,12 @@ f10-corner-bottom-right = Bottom right
 f10-counter-size = Counter size
 f10-counter-size-about = Size of the counter and its notices; follows screen height
 f10-preset = All quality levels
-f10-preset-about = Experimental: the quality levels of this page together
+f10-preset-about = Warning: changes here can cost many FPS or look wrong
 f10-texture-detail = Texture detail
 f10-texture-detail-about = Lower blurs textures sooner with distance and saves VRAM
 # The consoles whose settings the game ships: "as on that console".
 f10-profile = Console profile
-f10-profile-about = Graphics as on that console; resolution and frame cap stay
+f10-profile-about = Low FPS or odd graphics? Go back to Xbox Series X
 
 f10-effect-depth-of-field = Depth of field
 f10-effect-depth-of-field-about = Blur of what is out of focus, also in cutscenes

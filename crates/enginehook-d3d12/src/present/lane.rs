@@ -579,7 +579,7 @@ impl PresentLane {
         let base = LanePlane { resource: worked.as_ref().map_or(base.resource, |(picture, _)| picture), ..base };
         // SAFETY: a live texture, the title's or ours.
         let base_desc = if worked.is_some() { unsafe { base.resource.GetDesc() } } else { base_desc };
-        if path == PresentPath::Copy {
+        if path == PresentPath::Copy && !state.composer.grades() {
             enginehook_telemetry::count!(PRESENT_COPIED);
             record_copy(pair, image, base.resource);
         } else {

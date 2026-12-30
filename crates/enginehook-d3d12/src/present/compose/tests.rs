@@ -313,6 +313,11 @@ fn hdr_drt_grade_is_opt_in_and_keeps_the_interface_white() {
     assert_ne!(graded[1], plain[1]);
     assert_eq!([graded[0][3], graded[1][3], graded[3][3]], [255, 255, 255]);
     assert_ne!(graded[3], plain[3]);
+    // The picture alone, as frame generation gets it, is the same picture: here
+    // against the upper half, where the interface is clear.
+    let alone = compose_for_grade(None, whole, Some(240.0), Some(grade));
+    assert_eq!(alone[..3], graded[..3]);
+    assert_eq!(compose_for(None, whole, Some(240.0))[..3], plain[..3], "and without a grade nothing changes");
 }
 
 #[test]

@@ -46,6 +46,28 @@ pub(super) extern "system" fn exclusive_raw_access(_: *const Device, _timeout_us
     false
 }
 
+/// The game's own strong shakes in the log, one in two seconds and the first 60,
+/// and when it asks for rest again: whether a pad that will not stop does what
+/// the game wants or is stuck.
+fn strong_said(levels: [f32; 4], motors: Motors) {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static SAID: Mutex<(u32, Option<Instant>, bool)> = Mutex::new((0, None, false));
+    let strong = levels[0].max(levels[1]) >= 0.5;
+    let rest = levels.iter().all(|level| *level <= 0.0);
+    if !strong && !rest {
+        return;
+    }
+    let mut said = SAID.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (count, last, shaking) = &mut *said;
+    if strong && *count < 60 && last.is_none_or(|at| at.elapsed() >= Duration::from_secs(2)) {
+        (*count, *last, *shaking) = (*count + 1, Some(Instant::now()), true);
+        tracing::info!(low = levels[0], high = levels[1], left = levels[2], right = levels[3], sent_low = motors.low, sent_high = motors.high, "rumble: the game asks for a strong shake");
+    } else if rest && std::mem::take(shaking) {
+        tracing::info!("rumble: the game asks for rest");
+    }
+}
+
 pub(super) extern "system" fn set_rumble(this: *const Device, params: *const [f32; 4]) {
     let device = unsafe { &*this };
     let one_pad = device.hub().one_pad;
@@ -63,6 +85,7 @@ pub(super) extern "system" fn set_rumble(this: *const Device, params: *const [f3
         enginehook_pads::settings::rumble_gain() * f32::from(enginehook_settings::hub::rumble()) / 100.0,
         enginehook_pads::settings::trigger_rumble_gain(),
     );
+    strong_said(levels, motors);
     device.hub().request_rumble(device.index, motors);
 }
 pub(super) extern "system" fn unsupported<const SLOT: usize>(_: *const c_void) -> HRESULT {

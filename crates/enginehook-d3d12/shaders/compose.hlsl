@@ -91,6 +91,17 @@ float3 reno4_grade(float3 pq) {
     return nits_to_pq(clamp(mapped * white, 0.0, peak));
 }
 
+// Plane 0 alone of an HDR10 output, graded as `ps_hdr10` grades it: frames without
+// an interface, and the picture frame generation is given beside the shown one. A
+// picture graded in one and not in the other flickers.
+float4 ps_base_hdr10(V v) : SV_Target {
+    float3 base = base_plane.SampleLevel(linear_clamp, v.uv, 0).rgb;
+    if (reno4_active > 0.5) {
+        base = reno4_grade(base);
+    }
+    return float4(base, 1);
+}
+
 // HDR10: plane 0 is the title's picture, already PQ-coded BT.2020. With the
 // DRT pass off it passes as it is; with it on it is graded first. Plane 1 is
 // the SDR interface, premultiplied sRGB, laid over it on the coded values.
