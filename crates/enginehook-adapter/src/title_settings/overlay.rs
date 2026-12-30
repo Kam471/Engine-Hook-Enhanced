@@ -78,6 +78,7 @@ pub fn streamline_attach(open: &enginehook_d3d12::device::DeviceOpen) {
     enginehook_d3d12::neural::set_choice(enginehook_d3d12::neural::Choice {
         on: enginehook_settings::hub::neural_rendering,
         switch: enginehook_settings::hub::switch_neural_rendering,
+        look: enginehook_settings::hub::neural_look,
     });
     enginehook_d3d12::neural::begin(open.device());
     model::set_no_streamline(enginehook_settings::nvidia::Missing {

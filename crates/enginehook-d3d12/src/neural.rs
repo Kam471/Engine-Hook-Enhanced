@@ -53,6 +53,8 @@ pub struct Choice {
     pub on: fn() -> bool,
     /// The other way round; whether it is on now.
     pub switch: fn() -> bool,
+    /// How strongly it works, asked for with each picture.
+    pub look: fn() -> options::Look,
 }
 
 static CHOICE: OnceLock<Choice> = OnceLock::new();
@@ -453,7 +455,7 @@ unsafe impl Send for Made {}
 unsafe impl Sync for Made {}
 
 struct Session {
-    /// Read when it was switched on.
+    /// Those of the last picture, for the log.
     options: Option<Options>,
     made: Option<Arc<Made>>,
     refused: Option<Key>,
@@ -510,7 +512,11 @@ pub(crate) unsafe fn over(
         return None;
     }
     ngx::prepare(device);
-    let options = *s.options.get_or_insert_with(options::read);
+    let options = CHOICE.get().map_or(Options::from([100; 5]), |choice| (choice.look)().into());
+    if s.options.is_none() {
+        tracing::info!(?options, "neural rendering: options");
+    }
+    s.options = Some(options);
     if let Err(why) = ngx::neural() {
         once("not used", &why);
         stands_now(Stands::Refused);

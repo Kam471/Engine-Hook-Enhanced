@@ -25,7 +25,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $source $file) (Join-Path $to "licenses\EngineHook\$file")
     }
     Copy-Item (Join-Path $source 'LICENSE'), (Join-Path $source 'NOTICE') $to
-    foreach ($file in 'GET-FILES.cmd', 'Start-RR.cmd', 'neural.ini') { Copy-Item -LiteralPath (Join-Path $text $file) $to }
+    foreach ($file in 'GET-FILES.cmd', 'Start-RR.cmd') { Copy-Item -LiteralPath (Join-Path $text $file) $to }
     Copy-Item -LiteralPath (Join-Path $text "README-$Name.txt") (Join-Path $to 'README.txt')
     Copy-Item -LiteralPath (Join-Path $from $Exe) (Join-Path $to 'enginehook.exe')
     $out = Join-Path $root 'github-release'

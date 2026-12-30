@@ -4,6 +4,7 @@
 
 use crate::group::{Group, Page, State};
 use crate::hdr::HdrKnob;
+use crate::neural::NeuralKnob;
 use crate::input::Key;
 use crate::knobs::KNOBS;
 use crate::menu_view::{self, Hit};
@@ -62,6 +63,11 @@ impl Tab {
                 Field::FrameGeneration,
                 Field::FrameMaker,
                 Field::NeuralRendering,
+                Field::Neural(NeuralKnob::Intensity),
+                Field::Neural(NeuralKnob::Structure),
+                Field::Neural(NeuralKnob::Tone),
+                Field::Neural(NeuralKnob::Colour),
+                Field::Neural(NeuralKnob::Scale),
                 Field::FineHair,
                 Field::Reflex,
                 Field::AntiLag,

@@ -28,6 +28,7 @@ use enginehook_text::m;
 use crate::file::{self, FileError, Unknown};
 use crate::first_start::Found;
 use crate::hdr::HDR_KNOBS;
+use crate::neural::NEURAL_KNOBS;
 use crate::input::{self, Key};
 use crate::knobs::{self, KNOB_COUNT, KNOBS, Store, TitleRequest};
 use crate::menu::{Effect, Menu};
@@ -63,6 +64,8 @@ static RAYS: AtomicU8 = AtomicU8::new(0);
 static NEURAL_RENDERING: AtomicBool = AtomicBool::new(false);
 /// The RenoDX controls, by [`crate::hdr::HdrKnob`] (relaxed loads per HDR present).
 static HDR_LOOK: [AtomicU16; HDR_KNOBS] = [const { AtomicU16::new(0) }; HDR_KNOBS];
+/// How strongly DLSS 5 works, by [`crate::neural::NeuralKnob`], in percent.
+static NEURAL_LOOK: [AtomicU16; NEURAL_KNOBS] = [const { AtomicU16::new(100) }; NEURAL_KNOBS];
 /// The first person view may be used (one relaxed load per view update).
 static FIRST_PERSON: AtomicBool = AtomicBool::new(false);
 /// The degrees the first person view sees across, 0 the title's own (one
@@ -155,6 +158,9 @@ impl Hub {
         RAYS.store(self.settings.rays().map_or(0, |model| model as u8 + 1), Ordering::Release);
         SPEED_LIMITER.store(self.settings.speed_limiter, Ordering::Release);
         NEURAL_RENDERING.store(self.settings.neural_rendering, Ordering::Release);
+        for (at, value) in NEURAL_LOOK.iter().zip(self.settings.neural_look.values()) {
+            at.store(value, Ordering::Relaxed);
+        }
         for (at, value) in HDR_LOOK.iter().zip(self.settings.hdr_look.values()) {
             at.store(value, Ordering::Relaxed);
         }
@@ -380,6 +386,12 @@ pub fn ray_reconstruction() -> Option<u32> {
 /// [`crate::hdr::HdrKnob::ALL`]: the present lane's read, once an HDR present.
 pub fn hdr_look() -> [u16; HDR_KNOBS] {
     std::array::from_fn(|at| HDR_LOOK[at].load(Ordering::Relaxed))
+}
+
+/// How strongly NVIDIA's neural rendering works, in percent, in the order of
+/// [`crate::neural::NeuralKnob::ALL`] (five relaxed loads a frame).
+pub fn neural_look() -> [u16; NEURAL_KNOBS] {
+    std::array::from_fn(|at| NEURAL_LOOK[at].load(Ordering::Relaxed))
 }
 
 /// Whether NVIDIA's neural rendering is wanted now.

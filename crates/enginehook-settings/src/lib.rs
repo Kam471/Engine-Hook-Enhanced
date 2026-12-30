@@ -18,6 +18,7 @@ pub mod first_start;
 pub mod fixes;
 pub mod group;
 pub mod hdr;
+pub mod neural;
 pub mod hub;
 pub mod hud;
 pub mod input;

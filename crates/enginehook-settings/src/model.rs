@@ -10,6 +10,7 @@ use enginehook_text::t;
 pub use crate::cap::FpsCap;
 use crate::effects::Effect;
 use crate::hdr::HdrKnob;
+use crate::neural::NeuralKnob;
 pub use crate::first_person::FirstPersonFov;
 pub use crate::nvidia::{DlssModel, FrameGeneration, FrameMaker, RayReconstruction, Reflex};
 pub use crate::texture_detail::TextureDetail;
@@ -605,6 +606,8 @@ pub struct Settings {
     pub frame_maker: FrameMaker,
     /// NVIDIA's neural rendering on the finished picture (at once).
     pub neural_rendering: bool,
+    /// How strongly it works (at once).
+    pub neural_look: crate::neural::NeuralLook,
     /// Hair with thinner strands and no blur near by (next launch, only under
     /// DLSS): [`Settings::draws_fine_hair`].
     pub fine_hair: bool,
@@ -713,6 +716,7 @@ impl Default for Settings {
             frame_generation: FrameGeneration::Off,
             frame_maker: FrameMaker::Sm86,
             neural_rendering: false,
+            neural_look: crate::neural::NeuralLook::default(),
             fine_hair: true,
             reflex: Reflex::On,
             streamline: true,
@@ -801,6 +805,8 @@ pub enum Field {
     HdrOutput,
     /// One RenoDX control ([`HdrKnob`]).
     Hdr(HdrKnob),
+    /// How strongly DLSS 5 works, one part of it ([`NeuralKnob`]).
+    Neural(NeuralKnob),
 }
 
 impl Field {
@@ -818,7 +824,7 @@ impl Field {
             Field::Title(index) => KNOBS.get(index).map_or(Applies::Now, |k| k.applies),
             // The limiter asks for the cap every frame, the present lane for the
             // present mode every present.
-            Field::FpsCap | Field::Present | Field::RayReconstruction | Field::FrameGeneration | Field::Reflex | Field::PerfOverlay | Field::OverlayCorner | Field::CounterSize | Field::OverlayScale | Field::InterfaceLanguage | Field::FirstPerson | Field::FirstPersonFov | Field::TextureDetail | Field::SpeedLimiter | Field::NeuralRendering | Field::Hdr(_) => {
+            Field::FpsCap | Field::Present | Field::RayReconstruction | Field::FrameGeneration | Field::Reflex | Field::PerfOverlay | Field::OverlayCorner | Field::CounterSize | Field::OverlayScale | Field::InterfaceLanguage | Field::FirstPerson | Field::FirstPersonFov | Field::TextureDetail | Field::SpeedLimiter | Field::NeuralRendering | Field::Neural(_) | Field::Hdr(_) => {
                 Applies::Now
             }
             // Many members at once: the latest of them, the others come before.
@@ -943,6 +949,7 @@ impl Settings {
             Field::TextureDetail => self.texture_detail = step(&TextureDetail::ALL, self.texture_detail, forward),
             Field::HdrOutput => self.hdr = !self.hdr,
             Field::Hdr(knob) => self.hdr_look.step(knob, forward),
+            Field::Neural(knob) => self.neural_look.step(knob, forward),
             Field::Effect(effect) => { let on = self.effects.on(effect); self.effects.set(effect, !on); }
             Field::Title(index) => {
                 let Some(knob) = KNOBS.get(index).filter(|k| k.state.adjustable()) else { return };
@@ -1007,6 +1014,7 @@ impl Settings {
             Field::TextureDetail => TextureDetail::ALL.iter().map(|&v| with(&|s| s.texture_detail = v)).collect(),
             Field::HdrOutput => [false, true].iter().map(|&v| with(&|s| s.hdr = v)).collect(),
             Field::Hdr(knob) => knob.choices().iter().map(|&v| with(&|s| s.hdr_look.set(knob, v))).collect(),
+            Field::Neural(knob) => knob.choices().iter().map(|&v| with(&|s| s.neural_look.set(knob, v))).collect(),
             Field::Effect(effect) => [false, true].iter().map(|&v| with(&|s| s.effects.set(effect, v))).collect(),
             Field::Title(index) => {
                 let Some(knob) = KNOBS.get(index).filter(|k| k.state.adjustable()) else { return Vec::new() };
@@ -1109,6 +1117,7 @@ impl Settings {
             Field::TextureDetail => self.texture_detail = default.texture_detail,
             Field::HdrOutput => self.hdr = default.hdr,
             Field::Hdr(knob) => self.hdr_look.set(knob, knob.default()),
+            Field::Neural(knob) => self.neural_look.set(knob, 100),
             Field::Effect(effect) => self.effects.set(effect, default.effects.on(effect)),
             Field::Title(index) => {
                 if let Some(slot) = self.title.get_mut(index) {

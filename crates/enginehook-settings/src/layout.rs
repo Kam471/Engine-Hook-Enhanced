@@ -54,6 +54,7 @@ pub fn value_text(settings: &Settings, field: Field) -> &'static str {
         Field::Effect(effect) => switch(settings.effects.on(effect)),
         Field::HdrOutput => switch(settings.hdr),
         Field::Hdr(knob) => knob.shown(settings.hdr_look.get(knob)),
+        Field::Neural(knob) => knob.shown(settings.neural_look.get(knob)),
         Field::PerfOverlay => settings.perf_overlay.label(),
         Field::OverlayCorner => settings.overlay_corner.label(),
         Field::CounterSize => settings.counter_size.label(),
@@ -117,6 +118,7 @@ pub fn label_text(field: Field) -> &'static str {
         Field::Effect(effect) => effect.label(),
         Field::HdrOutput => "HDR output",
         Field::Hdr(knob) => knob.label(),
+        Field::Neural(knob) => knob.label(),
     }
 }
 
@@ -157,6 +159,7 @@ pub fn about_text(settings: &Settings, field: Field) -> &'static str {
         Field::Effect(effect) => effect.about(),
         Field::HdrOutput => "HDR10 picture. Turn on HDR in Windows first, then restart.",
         Field::Hdr(knob) => knob.about(),
+        Field::Neural(knob) => knob.about(),
     }
 }
 

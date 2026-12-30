@@ -19,6 +19,7 @@ use crate::effects::Effect;
 use crate::first_start::Undecided;
 use crate::fixes::Fix;
 use crate::hdr::HdrKnob;
+use crate::neural::NeuralKnob;
 use crate::knobs::{self, KNOBS};
 use crate::profiles::Profile;
 use crate::model::{
@@ -305,6 +306,7 @@ pub fn parse_all(text: &str) -> Result<(Settings, Vec<Unknown>), FileError> {
             }
             DEFAULTS_KEY => marked = true,
             _ if let Some(knob) = HdrKnob::by_key(key) => settings.hdr_look.set(knob, knob.parse(value).ok_or_else(bad)?),
+            _ if let Some(knob) = NeuralKnob::by_key(key) => settings.neural_look.set(knob, knob.parse(value).ok_or_else(bad)?),
             _ if let Some(effect) = Effect::by_key(key) => match value {
                 "on" if !effect.default_on() && !marked => {}
                 "on" => settings.effects.set(effect, true),
@@ -380,8 +382,13 @@ pub fn render(settings: &Settings) -> String {
     out.push_str(&format!("frame_generation = {}\n", settings.frame_generation.key()));
     out.push_str("# What makes them (next launch): sm86 (DLSSG SM86) or xemfg (MFG Unlocker with Intel XeSS frames)\n");
     out.push_str(&format!("frame_maker = {}\n", settings.frame_maker.key()));
-    out.push_str("# NVIDIA's neural rendering, DLSS 5 (at once): needs nvngx_dlssnr.dll; its strength is in neural.ini\n");
+    out.push_str("# NVIDIA's neural rendering, DLSS 5 (at once): needs nvngx_dlssnr.dll\n");
     out.push_str(&format!("neural_rendering = {}\n", if settings.neural_rendering { "on" } else { "off" }));
+    out.push_str("# How strongly it works (at once), in percent, 100 is NVIDIA's own: all of it, clarity, local contrast,\n");
+    out.push_str("# colours (0 to 100) and the size it works at (25 to 100, lower is faster)\n");
+    for knob in NeuralKnob::ALL {
+        out.push_str(&format!("{} = {}\n", knob.key(), settings.neural_look.get(knob)));
+    }
     out.push_str("# Thinner strands of hair and no blur over hair near by (next launch, only with DLSS): on/off\n");
     out.push_str(&format!("fine_hair = {}\n", if settings.fine_hair { "on" } else { "off" }));
     out.push_str("# NVIDIA Reflex, less input delay (at once): off/on/boost\n");
