@@ -19,8 +19,15 @@ Start
 
 Update: close the game, copy your saves, unpack over the old folder, keep "data".
 
-In the game: F10 opens the settings, F9 the frame counter.
+In the game: F10 opens the settings, F9 the frame counter, F4 the Kerosene menu.
 Upscaler, Ray Reconstruction and Finer hair are on the page Display.
+
+The mods folder comes ready to use: ViceHook, Kerosene, and plugins for the two
+add-on packs listed in mods\durables.txt (Ultimate Edition Upgrade and Vintage
+Vice City Pack) and for GTA+ and account rewards. Start with enginehook.exe
+--no-mods, or set ENGINEHOOK_VICEHOOK=0, to leave the folder out. .asi files go
+in mods\, scripts in mods\scripts\. The mods are third-party programs: licences
+and credits are in mods\licenses\.
 
 Logs are in data\logs. They can hold your Windows name and folder names: look
 before you post them.

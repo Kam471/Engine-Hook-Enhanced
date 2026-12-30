@@ -145,7 +145,9 @@ the mouse and the controller are read.
   [commands](docs/getting-started.md#saves-and-photos) to put one back or to bring saves over
   from other projects.
 - **A folder for mods** that replace the game's data files:
-  [how it works](docs/modding.md).
+  [how it works](docs/modding.md). The release zips also carry a ready-to-use
+  `mods` folder (ViceHook, Kerosene, DLC/account plugins) and `xinput1_4.dll` from
+  EngineHook-RR 1.0; those third-party binaries are not in the source repository.
 - **A benchmark** in the launcher: the same camera flight over the city every time.
 - **A performance display** on F9: frame rate, what limits it, load, memory and the names of
   your graphics card and processor. **F6** records the time of every frame into a file.
@@ -201,7 +203,7 @@ Our test PC. All results in this section come from it:
 | Graphics settings | Every graphics setting of the game is in the launcher and the F10 menu. Values other than the default are marked experimental, and the launcher asks before it starts the game with them |
 | Upscalers | AMD FSR 4 and the game's own upscaler both run. FSR 4 INT8 Lite is the default; a card that cannot run it starts with the game's own. You can add [your own upscaler](docs/upscaler.md), such as OptiScaler |
 | HDR, screens wider than 16:9 | Unfinished and off. They can be [turned on in the settings file](docs/getting-started.md#hdr-and-wide-screens) |
-| Mods | The game's data files can be replaced from a folder of your own |
+| Mods | The game's data files can be replaced from a folder of your own. Release zips bundle ViceHook, Kerosene and DLC/account plugins in `mods\`; use `--no-mods` or `ENGINEHOOK_VICEHOOK=0` to leave them out |
 | Sound, controllers, keyboard and mouse | Work, through a compatibility layer inherited from earlier projects |
 | Online play | Not supported. The game runs with a local offline user |
 | NVIDIA cards | Experimental: a [separate build](docs/building.md#the-nvidia-flavour-experimental) exists. It may not work correctly yet |

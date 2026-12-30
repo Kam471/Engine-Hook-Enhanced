@@ -225,5 +225,15 @@ read. In that fork's words:
   (apps/enginehook/src/native_host/mod.rs).
 
 The folder mods beside the program (apps/enginehook/src/vicehook.rs) follows
-ViceHook's own loader (0x000NULL, MIT). ViceHook itself is not part of this
-repository or of its packages.
+ViceHook's own loader (0x000NULL, MIT). ViceHook itself is not part of the
+source repository.
+
+The release packages from 30 December 2026 also carry xinput1_4.dll and a mods
+folder unchanged from the fork EngineHook-RR 1.0 (https://github.com/nevardasilva/EngineHook-RR).
+xinput1_4.dll is ViceHook's loader for larp builds. The mods folder holds
+ViceHook.dll, ViceHook.ini, ViceLua.asi and ViceLuau.asi (MIT, Copyright (c) 2026
+Ethan Aldrich), Kerosene.asi with the Kerosene folder (MIT, Copyright (c) 2026
+ACDevkit and the Kerosene contributors), xstore-durables.dll with durables.txt
+(add-on ids 9PN4LLBR8RCH and 9PLVSSH8849X), gta_plus_unlock.asi, rsg_account.asi
+and an empty scripts folder, as supplied in that package. Their licence texts
+and third-party notices are in mods\licenses\ and mods\licenses\Kerosene\.

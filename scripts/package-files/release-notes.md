@@ -1,3 +1,5 @@
+> **Added 30 December: mods and DLC folder in every zip.** Every zip now carries `xinput1_4.dll` and the ready-to-use `mods` folder, unchanged from [EngineHook-RR V1.0](https://github.com/nevardasilva/EngineHook-RR/releases/tag/V1.0): ViceHook, ViceLua/ViceLuau, Kerosene (F4 menu), `xstore-durables.dll` with `durables.txt` (two add-on ids: `9PN4LLBR8RCH` Ultimate Edition Upgrade and `9PLVSSH8849X` Vintage Vice City Pack), `gta_plus_unlock.asi` and `rsg_account.asi`. Mods run out of the box; start with `--no-mods` or `ENGINEHOOK_VICEHOOK=0` to leave them out. Their licences are in `mods\licenses\`. These plugins come unchanged from EngineHook-RR V1.0 and are not yet confirmed in this combined build. New zips, new SHA-256 values below: please download again.
+>
 > **Update 3.2, new files from 30 December, afternoon.** Please download again, also if you already have 3.2. You have the new files when F10 > Graphics says **"Xbox Series X is the safe choice"** below the console profiles.
 >
 > **Warning: be careful with the graphics settings.** The game was made for the Xbox Series X here, and most other values were never tested. They can cost a lot of FPS or make the game look wrong. If something looks bad or runs badly, first set F10 > Graphics > **Console profile** to **Xbox Series X** and start the game again. Max Ray Tracing, Ray Reconstruction and DLSS at 100 % also cost many FPS: turn them on one at a time.
@@ -22,7 +24,7 @@
 > - **RR model in one row:** F10 > Display > **Ray Reconstruction**: Off, **F (DLSS 4.5)**, E or D (DLSS 4), or Auto. It changes while you play. Your old setting is kept.
 > - **Max Ray Tracing (Beer RR)** replaces "Beer raw reflections", which many saw blurry or boiling. From the next start, needs DLSS and RR, costs frames, off by default. It stays off when Windows gives the game less than 9.5 GB of video memory, so on 8 and 10 GB cards.
 > - **DualSense:** R2 speed limiter as on the PS5 (F10 > Game). Hold R2 at the notch and the car keeps to the road's speed.
-> - **Mods:** a plain `mods` folder beside `enginehook.exe` runs mods through ViceHook if you put `ViceHook.dll` there (not included). `--no-mods` starts without. truekeys works again (not included).
+> - **Mods:** a plain `mods` folder beside `enginehook.exe` runs mods through ViceHook. The release zips now include `xinput1_4.dll` and the EngineHook-RR V1.0 mod pack: ViceHook, ViceLua/ViceLuau, Kerosene, `xstore-durables.dll` with `durables.txt`, `gta_plus_unlock.asi` and `rsg_account.asi`. `--no-mods` or `ENGINEHOOK_VICEHOOK=0` starts without them. truekeys works again (not included).
 > - **NVIDIA driver:** the launcher offers once to give the driver more room for the game's shaders. Windows asks you first; you can say no.
 > - From update 2: textures stuck at low detail on 10 and 12 GB cards (memory governor off), and clear messages when NVIDIA's files are missing.
 >
@@ -40,10 +42,10 @@ This is a pre-release: everything below is built and unit/logic-tested, but most
 
 | Zip | Processor | SHA-256 |
 |---|---|---|
-| `Engine-Hook-Enhanced-AVX2.zip` | Any AMD Ryzen, Intel from 2013 or newer | `1a7acdd4a76f61955916991e751fc7ea094ffdadcbbc8a841d37bb2b725cd9e9` |
-| `Engine-Hook-Enhanced-Zen3.zip` | AMD Zen 3 or newer | `019e8574bd350162e0b6bcc3bd8695b20a741568545fd2d50ee19af283ff4b32` |
-| `Engine-Hook-Enhanced-Zen4.zip` | AMD Zen 4 or newer (ROG Ally Z1 Extreme) | `4d22c7b573f65b7dc6f28179462fe428c27f529498d039c90c4922d04697e66c` |
-| `Engine-Hook-Enhanced-Zen5.zip` | AMD Zen 5 | `a389074b63dcc1c15b573f4276db1efb23ab18e7a68ea485ad6ded73dc31201e` |
+| `Engine-Hook-Enhanced-AVX2.zip` | Any AMD Ryzen, Intel from 2013 or newer | `20439f0ff7567b8f1c417421ff2289489dcd5290c17ee180452c0c60147700f4` |
+| `Engine-Hook-Enhanced-Zen3.zip` | AMD Zen 3 or newer | `bd698ba29640f1df8c73cd334ea92323cd833f2afeb1929bbdbd14f856bc4931` |
+| `Engine-Hook-Enhanced-Zen4.zip` | AMD Zen 4 or newer (ROG Ally Z1 Extreme) | `66939139b6fcd5c30a9146054b37b08e47da8b936d754a7fd905c9afb10e8dfa` |
+| `Engine-Hook-Enhanced-Zen5.zip` | AMD Zen 5 | `d07fefa240cf4017a17a9436ab63de04d072c1fcbce902cc16fab2eaf4bca500` |
 
 Not sure? Take AVX2. A build for a newer processor than yours closes without a message.
 

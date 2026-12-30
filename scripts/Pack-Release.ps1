@@ -12,14 +12,20 @@ $work = Join-Path $env:TEMP "eh-pack-$PID"
 $to = Join-Path $work $folder
 $files = 'dstorage.dll', 'dstoragecore.dll', 'amd_fidelityfx_loader_dx12.dll', 'amd_fidelityfx_upscaler_dx12.dll',
     'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'D3D12\D3D12Core.dll', 'pipelines.list',
-    'enginehook.example.toml', 'licenses\D3D12\LICENSE.txt', 'licenses\DirectStorage\LICENSE.txt',
+    'enginehook.example.toml', 'xinput1_4.dll', 'licenses\D3D12\LICENSE.txt', 'licenses\DirectStorage\LICENSE.txt',
     'licenses\DirectStorage\NOTICES.txt', 'licenses\FidelityFX\license.md', 'licenses\VisualC\LICENSE.txt', 'licenses\rust-crates.txt'
+if (-not (Test-Path -LiteralPath (Join-Path $from 'mods'))) {
+    throw 'EngineHook\mods is missing. Copy xinput1_4.dll and the mods folder from EngineHook-RR V1.0 into EngineHook before packing.'
+}
 try {
     foreach ($file in $files) {
         $target = Join-Path $to $file
         New-Item -ItemType Directory -Force (Split-Path $target) | Out-Null
         Copy-Item -LiteralPath (Join-Path $from $file) $target
     }
+    # ViceHook's xinput1_4.dll loader and the ready-to-use mods folder (ViceHook, Kerosene, DLC/account plugins)
+    # come unchanged from the EngineHook-RR V1.0 package. They are not in the source repository.
+    Copy-Item -LiteralPath (Join-Path $from 'mods') (Join-Path $to 'mods') -Recurse
     New-Item -ItemType Directory -Force (Join-Path $to 'licenses\EngineHook') | Out-Null
     foreach ($file in 'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES.txt') {
         Copy-Item -LiteralPath (Join-Path $source $file) (Join-Path $to "licenses\EngineHook\$file")

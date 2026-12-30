@@ -30,7 +30,7 @@ support. It does **not** itself provide path tracing or Ray Reconstruction (RR: 
 | Ray Reconstruction (RR) | Replaced on 30 December by the version of the fork EngineHook-RR 1.0; type-checked, not yet built or seen in the game here | F10 > Display **Ray Reconstruction**: Off, F (DLSS 4.5), E or D (DLSS 4), switched while you play (`ENGINEHOOK_RR` does nothing any more). It speaks to NVIDIA's NGX directly (`streamline/{rays,ngx,surfaces}.rs`, `shaders/ray_guides.hlsl`) instead of through Streamline's plugin, which by that fork's notes refuses render scales such as 59% and 77%. Only `nvngx_dlssd.dll` is needed for it, no longer `sl.dlss_d.dll`. Old settings (`ray_reconstruction = on`, `rr_preset`) are read. That fork was tested by one person on an RTX 5070 Ti. |
 | Max Ray Tracing (Beer RR), before: Beer raw reflections | Replaced on 30 December, as the row above | F10 > Display **Max Ray Tracing (Beer RR)**, next launch, needs DLSS and RR, off by default, costs frames. Seven places of the title are changed in memory only if they carry the bytes of 1.0.2.1, and only if Windows gives the game at least 9.5 GiB of video memory (so not on 8 and 10 GB cards). `max_ray_tracing.rs`, `streamline/raw.rs`, `shaders/raw_*`; four of the title's programs are used in another form (`raw_rays.rs`) while it is on, so those four are compiled once more. Until 30 December a card with too little memory got those four programs all the same: it traced every ray and nothing used them (RTX 3080, 23 fps with the PS5 Pro preset, reported by a player). Now such a card keeps the title's own, and F10 says that it needs more than 10 GB. `beer_raw_reflections = on` in an old settings file is read as this. |
 | R2 speed limiter (DualSense) | Added from EngineHook-RR 1.0; type-checked, not tested on a pad here | F10 > Game. R2 gets a notch in a car; held there, the car keeps to the road's speed. `speed_limiter.rs`. It hooks other places than the trigger feel, haptics and impulse triggers here. |
-| Plain `mods` folder | Added from EngineHook-RR 1.0; type-checked | Starts `mods\ViceHook.dll` if a player put it there. Neither ViceHook nor any mod is in this repository or its zips. `--no-mods` or `ENGINEHOOK_VICEHOOK=0` leaves it out. |
+| Plain `mods` folder and bundled mod pack | Native mod-folder loader added from EngineHook-RR 1.0; type-checked. `xinput1_4.dll` and `mods\` from EngineHook-RR V1.0 added to the EngineHook folder and all four release zips on 30 December (source repository has no binaries) | Starts `mods\ViceHook.dll` if present. Bundled mods: ViceHook, ViceLua/ViceLuau, Kerosene (F4), `xstore-durables.dll` with `durables.txt` (`9PN4LLBR8RCH`, `9PLVSSH8849X`), `gta_plus_unlock.asi`, `rsg_account.asi`; licences in `mods\licenses\`. `--no-mods` or `ENGINEHOOK_VICEHOOK=0` leaves the folder out. Not yet run in game in this combined build. |
 | truekeys | Works again, from EngineHook-RR 1.0; type-checked | Loaded as `amd_fidelityfx_loader_xbox.dll`; not included. |
 | Room for shaders in NVIDIA's driver | Added from EngineHook-RR 1.0; type-checked | The launcher offers once to raise the driver's shader heap for this program; Windows asks first. `enginehook.exe shader-heap remove` as administrator undoes it. |
 | Adaptive 2x pacing | Merged, logic tests pass | `EH_ADAPTIVE_2X=1`, `EH_LEAD_US`, `EH_HOLD_US`. Only with native NVIDIA 2x frame generation, Reflex On, no FPS cap, and neither `streamline/helper/version.dll` nor `streamline/mfg/MFGUnlocker.dll` present. |
@@ -209,6 +209,19 @@ injection does.
   and the HDR grade have not been tested inside a running game session; they carry in-game
   risk and all new hooks fail closed (skip themselves) when title bytes or an endpoint do
   not match.
+- Bundled mod pack (30 December): `EngineHook\xinput1_4.dll` (SHA-256
+  `df1aca8b6bb6733d72542dbafe472994790e359315be00e237b6d2f9d65203d9`) and
+  `EngineHook\mods\` (69 files, 39,357,250 bytes, including `mods\licenses\`) copied
+  unchanged from `EngineHook-RR-V1.0.zip`; all hashes match the upstream extraction.
+  `scripts/Pack-Release.ps1` now copies both into every package. All four
+  `github-release` zips were repacked and checked (all prior entries kept; only
+  `README.txt`, `NOTICE`, `licenses/EngineHook/NOTICE` changed; `xinput1_4.dll` and
+  `mods\` verify byte-for-byte):
+  - AVX2: 63,851,535 bytes, SHA-256 `20439f0ff7567b8f1c417421ff2289489dcd5290c17ee180452c0c60147700f4`
+  - Zen3: 64,101,867 bytes, SHA-256 `bd698ba29640f1df8c73cd334ea92323cd833f2afeb1929bbdbd14f856bc4931`
+  - Zen4: 64,104,468 bytes, SHA-256 `66939139b6fcd5c30a9146054b37b08e47da8b936d754a7fd905c9afb10e8dfa`
+  - Zen5: 64,149,893 bytes, SHA-256 `d07fefa240cf4017a17a9436ab63de04d072c1fcbce902cc16fab2eaf4bca500`
+  Not yet run in a game session. No source code or shader-cache identity file was changed.
 
 ## Remaining work for the unimplemented items
 
