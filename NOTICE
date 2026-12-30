@@ -179,6 +179,11 @@ supported by the EngineHook or Darner projects, and has no file of NVIDIA's.
 
 Added to this copy on 2026-12-30 from Tequila v1.0.0 (GPL-3.0-or-later):
 
+- the tree LOD, crossfade and streaming patches (crates/enginehook-adapter/src/
+  tree_change.rs, tree_quality.rs, tree_fade.rs, fade_in.rs, at_speed.rs,
+  tree_keys.rs, tequila_compat.rs), contributed by ittrrr; there in part from
+  LarpSandwich Native (MochaMishu, GPL-3.0-or-later) and larp-more-better
+  (tree v10);
 - the memory governor (crates/enginehook-d3d12/src/machine/memory/governor.rs),
   there from LarpSandwich Native's (MochaMishu, GPL-3.0-or-later);
 - haptics and speaker of a DualSense on Bluetooth (crates/enginehook-pads/src/

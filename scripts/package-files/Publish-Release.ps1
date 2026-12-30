@@ -4,10 +4,10 @@ $ErrorActionPreference = 'Stop'
 $repo = 'codyrainy1/Engine-Hook-Enhanced'
 $tag = 'v3.2-enhanced-1'
 $sha = [ordered]@{
-    AVX2 = 'df7b4f47c9ff00cb8ad28ae5dc2eb2f5b5317e6a3382fb5b81a71ad7704149af'
-    Zen3 = 'dba677095133ea22b7caf6506f419215e5d8b430177680d5a7a1b4f55fddb418'
-    Zen4 = '326ad6c29008ecf2ae06da23ba10d651b1e588a644e067c92103af2df03159e9'
-    Zen5 = 'fc476dcd4d15959e8ac59a5f4be88077e2266e962e2ad31b27de61abc4789a84'
+    AVX2 = 'b7aba23b5bce276311c1db568635e7c24a2ac8898da27b4b4d4490ce3153991a'
+    Zen3 = '1ab1a4e18a14cd40d787e2e542ee415ea736878fe32433362b6efe00b0106bdc'
+    Zen4 = '625030cfc30ecbbfa08723e6941408e4c217c039cd82847950fdd71b2d0305a0'
+    Zen5 = '5374646fc408c96014aa06009c9204179e97fc6e88ccfe759467ded3f0017e4e'
 }
 $gh = (Get-Command gh -ErrorAction SilentlyContinue).Source
 if (-not $gh) { $gh = "$env:ProgramFiles\GitHub CLI\gh.exe" }

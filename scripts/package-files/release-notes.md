@@ -1,3 +1,11 @@
+> **New build, 30 December (later afternoon): tree LOD and streaming fixes, sharper HUD with frame generation, and launcher updates.** Please download again; the SHA-256 values below are new.
+>
+> - **Trees and streaming, ported from Tequila v1.0.0** (pull request by ittrrr): delayed imposter handoff, individual prop fades and large-tree overlap (`ENGINEHOOK_TREE_CHANGE=0` for stock); the imposter-to-3D crossfade is lengthened from 5 m to 10 m (`ENGINEHOOK_TREE_FADE=0` for stock, `15` for 15 m, or a number of metres above 15 up to 100); the flat-to-far tree fade is doubled (`ENGINEHOOK_TREE_FAR_FADE=0` for stock, `4` for 4x); a 15-frame streaming fade (`ENGINEHOOK_FADE_IN=0` for stock); and textures keep their detail at driving speed (`ENGINEHOOK_TEXTURES_AT_SPEED=soft|fine|game|off`). The Trees slider reaches further (1.5x / 2x) and uses more detailed meshes; `ENGINEHOOK_TREE_REACH` and `ENGINEHOOK_TREE_DISTANCE` override it. A tree patch that cannot be applied logs a warning and leaves the title's own code.
+> - **Sharper HUD with frame generation:** F10 > Display > **Sharper HUD**, on by default. Frame generation is told where the interface is and keeps it apart from the generated scene, so prompts and HUD stay sharp in the extra frames. Needs Frame generation on.
+> - **Frame maker:** F10 > Display > Frame maker now includes **NVIDIA DLSS** even when the SM86 helper or XeMFG is installed, so the helper can stay installed and be switched off without deleting its folder. The row stays open where one maker cannot run.
+> - **Launcher and ultrawide:** on an ultrawide monitor, the launcher's **Output resolution** list now offers the wide sizes (including DLSS render sizes for them), matching `wide_output` in `data/enginehook-settings.ini`. The launcher also asks once about Windows' Developer Mode where it is off and opens that setting.
+> - **DLSS render sizes:** both render dimensions are kept even (for example DLSS 77% at 4K renders 2952x1660 instead of 2953x1661), keeping half-resolution reflection buffers aligned.
+>
 > **Added 30 December: mods and DLC folder in every zip.** Every zip now carries `xinput1_4.dll` and the ready-to-use `mods` folder, unchanged from [EngineHook-RR V1.0](https://github.com/nevardasilva/EngineHook-RR/releases/tag/V1.0): ViceHook, ViceLua/ViceLuau, Kerosene (F4 menu), `xstore-durables.dll` with `durables.txt` (two add-on ids: `9PN4LLBR8RCH` Ultimate Edition Upgrade and `9PLVSSH8849X` Vintage Vice City Pack), `gta_plus_unlock.asi` and `rsg_account.asi`. Mods run out of the box; start with `--no-mods` or `ENGINEHOOK_VICEHOOK=0` to leave them out. Their licences are in `mods\licenses\`. These plugins come unchanged from EngineHook-RR V1.0 and are not yet confirmed in this combined build. EngineHook's own XStore licence hook also now grants those two add-on ids by default (`ENGINEHOOK_OWNED` replaces the list; an empty value grants none), so the DLC no longer depends on a setting or the plugin loading. New zips, new SHA-256 values below: please download again.
 >
 > **Update 3.2, new files from 30 December, afternoon.** Please download again, also if you already have 3.2. You have the new files when F10 > Graphics says **"Xbox Series X is the safe choice"** below the console profiles.
@@ -42,10 +50,10 @@ This is a pre-release: everything below is built and unit/logic-tested, but most
 
 | Zip | Processor | SHA-256 |
 |---|---|---|
-| `Engine-Hook-Enhanced-AVX2.zip` | Any AMD Ryzen, Intel from 2013 or newer | `df7b4f47c9ff00cb8ad28ae5dc2eb2f5b5317e6a3382fb5b81a71ad7704149af` |
-| `Engine-Hook-Enhanced-Zen3.zip` | AMD Zen 3 or newer | `dba677095133ea22b7caf6506f419215e5d8b430177680d5a7a1b4f55fddb418` |
-| `Engine-Hook-Enhanced-Zen4.zip` | AMD Zen 4 or newer (ROG Ally Z1 Extreme) | `326ad6c29008ecf2ae06da23ba10d651b1e588a644e067c92103af2df03159e9` |
-| `Engine-Hook-Enhanced-Zen5.zip` | AMD Zen 5 | `fc476dcd4d15959e8ac59a5f4be88077e2266e962e2ad31b27de61abc4789a84` |
+| `Engine-Hook-Enhanced-AVX2.zip` | Any AMD Ryzen, Intel from 2013 or newer | `b7aba23b5bce276311c1db568635e7c24a2ac8898da27b4b4d4490ce3153991a` |
+| `Engine-Hook-Enhanced-Zen3.zip` | AMD Zen 3 or newer | `1ab1a4e18a14cd40d787e2e542ee415ea736878fe32433362b6efe00b0106bdc` |
+| `Engine-Hook-Enhanced-Zen4.zip` | AMD Zen 4 or newer (ROG Ally Z1 Extreme) | `625030cfc30ecbbfa08723e6941408e4c217c039cd82847950fdd71b2d0305a0` |
+| `Engine-Hook-Enhanced-Zen5.zip` | AMD Zen 5 | `5374646fc408c96014aa06009c9204179e97fc6e88ccfe759467ded3f0017e4e` |
 
 Not sure? Take AVX2. A build for a newer processor than yours closes without a message.
 
@@ -69,6 +77,14 @@ The shaders may be prepared again once after the update; the converted game data
 **You only have the unpacked game:** leave it where it is, unpack the zip somewhere else, open `enginehook.exe` and choose the folder with `game_scarlett_master.exe` in it. The first start still converts the game data: that can take 45 minutes or more and needs about 190 GB of free space on top of the game.
 
 ## Added in this build
+
+### Trees, streaming, HUD and launcher (30 December, later afternoon)
+
+- **Tree LOD, crossfade and streaming patches, ported from Tequila v1.0.0** (pull request by ittrrr): delayed imposter handoff, individual prop fades and large-tree overlap (`ENGINEHOOK_TREE_CHANGE=0` for stock); imposter-to-3D crossfade lengthened from 5 m to 10 m (`ENGINEHOOK_TREE_FADE=0` for stock, `15`, or metres above 15 up to 100); flat-to-far tree fade doubled (`ENGINEHOOK_TREE_FAR_FADE=0` for stock, `4` for 4x); a 15-frame streaming fade (`ENGINEHOOK_FADE_IN=0` for stock); textures keep their detail at driving speed (`ENGINEHOOK_TEXTURES_AT_SPEED=soft|fine|game|off`). The Trees slider reaches further (1.5x / 2x) and uses more detailed meshes; `ENGINEHOOK_TREE_REACH` and `ENGINEHOOK_TREE_DISTANCE` override it. A patch that does not match the title's bytes logs a warning and leaves the stock code.
+- **Sharper HUD with frame generation:** F10 > Display > **Sharper HUD**, on by default, applies immediately. Frame generation is told where the interface is and keeps it apart from the generated scene. Needs Frame generation on.
+- **Frame maker:** F10 > Display > Frame maker now offers **NVIDIA DLSS** even when the SM86 helper or XeMFG is installed. The row stays open where one maker cannot run.
+- **Launcher and ultrawide:** the launcher's **Output resolution** list offers the wide sizes on an ultrawide monitor, including DLSS sizes for them, matching `wide_output` in `enginehook-settings.ini`. The launcher also asks once about Windows' Developer Mode where it is off and opens that setting.
+- **Even DLSS render sizes:** both render dimensions are kept even; DLSS 77% at 4K renders 2952x1660 instead of 2953x1661.
 
 ### NVIDIA and rendering
 
@@ -109,4 +125,4 @@ The shaders may be prepared again once after the update; the converted game data
 
 ## Verification
 
-Built and unit-tested: **769 tests passed, 5 failed, 23 skipped** (they need the graphics card or a pad). The five failures are the known launcher tests: they expect the window from before the HDR page or stumble over a short Windows folder name, and are not faults of the program. The test that sends rays through all Max Ray Tracing passes could not run on the build PC's software graphics card. Nothing of update 3 has been confirmed in a running game yet; new hooks skip themselves when the game's bytes or an audio endpoint do not match.
+Built and unit-tested: **775 tests passed, 5 failed, 23 skipped** (they need the graphics card or a pad). The five failures are the known launcher tests: they expect the window from before the HDR page or stumble over a short Windows folder name, and are not faults of the program. The present-compose group crashed with an access violation on the build PC's software graphics card (the other compose tests passed), and the test that sends rays through all Max Ray Tracing passes could not run there either. Nothing of update 3 has been confirmed in a running game yet; new hooks skip themselves when the game's bytes or an audio endpoint do not match.

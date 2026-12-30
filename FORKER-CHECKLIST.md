@@ -38,7 +38,12 @@ support. It does **not** itself provide path tracing or Ray Reconstruction (RR: 
 | Start from another folder | Merged, logic tests pass | `start-from.txt` beside the program names another EngineHook folder on the same drive. Does nothing without that file. `apps/enginehook/src/start_from.rs`. |
 | Direct-NGX DLSS, RR, frame generation and own Reflex timing (developer handoff) | Not merged on purpose | They do the same jobs as the Streamline versions already here, and two of each would fight over the upscaler, the swap chain and the frame timing. |
 | Path tracing (PT) | Not implemented | Looked at in Cobalt v1.0.0 as well: 71 compute programs in three sizes beside about 40 of the title's passes, 505/807/1753 MB of video memory, Ray Reconstruction required. Its programs read an instance and triangle pool and a table of view shifts that Cobalt's own renderer keeps; EngineHook has neither. That part must be written first. |
-| Ultrawide patches | Existing EngineHook support, plus 3840x1200 preset added | EngineHook has its own wide-output path. Tequila's ultrawide patches are for Tequila's renderer and were not copied. Added Tequila v1.0.0's 3840x1200 (32:10) preset to EngineHook's own wide-output choices. |
+| Ultrawide patches | Existing EngineHook support, plus 3840x1200 preset added; launcher Output resolution list now offers the wide sizes including DLSS sizes (30 December) | EngineHook has its own wide-output path. Tequila's ultrawide patches are for Tequila's renderer and were not copied. Added Tequila v1.0.0's 3840x1200 (32:10) preset to EngineHook's own wide-output choices. The launcher's Output resolution list on an ultrawide monitor now offers the wide sizes, including DLSS sizes for them, matching `wide_output` in `enginehook-settings.ini`. |
+| Tequila tree LOD, crossfade and streaming (PR #2 by ittrrr) | Merged and built; not yet seen in the game | `tree_change.rs` (delayed imposter handoff, individual prop fades, large-tree overlap; `ENGINEHOOK_TREE_CHANGE=0` for stock), `tree_quality.rs` (Trees slider 1.5x/2x reach and detailed meshes; `ENGINEHOOK_TREE_REACH`, `ENGINEHOOK_TREE_DISTANCE`), `tree_fade.rs` (imposter-to-3D crossfade 5 m -> 10 m, `ENGINEHOOK_TREE_FADE=0|15|<metres>`; flat-to-far fade 2x, `ENGINEHOOK_TREE_FAR_FADE=0|4`), `fade_in.rs` (15-frame streaming fade, `ENGINEHOOK_FADE_IN=0` for stock), `at_speed.rs` (`ENGINEHOOK_TEXTURES_AT_SPEED=soft|fine|game|off`). `LARP_*` fallbacks accepted. A patch whose bytes do not match logs a warning and leaves stock code. |
+| Sharper HUD with frame generation | Merged and built; not yet seen in the game | F10 > Display > **Sharper HUD**, on by default, applies immediately; needs Frame generation on. Frame generation is told where the interface is and keeps it apart from the generated scene (`overlay.rs`, `present/compose.rs`, `present/lane.rs`, `streamline.rs`, `generation.rs`). |
+| Frame maker: NVIDIA DLSS choice | Merged and built; not yet seen in the game | F10 > Display > Frame maker now includes **NVIDIA DLSS** even when the SM86 helper or XeMFG is installed; the row stays open where one maker cannot run. `GET-FILES.cmd` wording updated. |
+| Launcher: Developer Mode prompt | Merged and built; not yet seen in the game | The launcher asks once about Windows' Developer Mode where it is off and opens that setting (`apps/enginehook/src/developer_mode.rs`). |
+| Even DLSS render sizes | Merged and built; not yet seen in the game | Both render dimensions are kept even; DLSS 77% at 4K renders 2952x1660 instead of 2953x1661 (`model.rs`). |
 | XStore licenses for DLC | Added, compile/unit-tested; default on for the two mod-pack add-ons since 30 December | Grants `9PN4LLBR8RCH` (Ultimate Edition Upgrade) and `9PLVSSH8849X` (Vintage Vice City Pack) when no ownership setting is present; `ENGINEHOOK_OWNED` replaces the list. See below. |
 | Tequila DualSense trigger feel | Added, compile/unit-tested | Trigger strength and boost, including Tequila's `LARP_DS_TRIGGER_*` fallbacks. |
 | Tequila controller rumble tuning | Added, compile/unit-tested | F10 > Game > **Controller rumble** (0 to 150 %, live) and **Xbox trigger rumble**; they replace two launcher rows, of which one did nothing and the other needed a restart. The variables below still count when set outside. |
@@ -245,6 +250,25 @@ injection does.
   - Zen4: 63,684,834 bytes, SHA-256 `326ad6c29008ecf2ae06da23ba10d651b1e588a644e067c92103af2df03159e9`
   - Zen5: 63,748,202 bytes, SHA-256 `fc476dcd4d15959e8ac59a5f4be88077e2266e962e2ad31b27de61abc4789a84`
   Not yet run in a game session. No shader-cache identity file was changed.
+- Latest update (30 December, later afternoon): `main` fast-forwarded to the
+  `engine-rr-merge` branch (PR #2 tree LOD/crossfade/streaming patches plus
+  Sharper HUD, even DLSS render sizes, Frame maker NVIDIA DLSS choice, Developer
+  Mode prompt and ultrawide Output resolution sizes). Rebuilt all four exes and
+  repacked all four zips (96 entries each, 69 mod files and `xinput1_4.dll`
+  unchanged, no `*.log`):
+  - AVX2 exe 22,874,112 B SHA-256 `a9548f58b66f45cef67ee351219dcc0ae3dafb019402285c683f45895a959d6c`;
+    zip 62,588,732 B SHA-256 `b7aba23b5bce276311c1db568635e7c24a2ac8898da27b4b4d4490ce3153991a`
+  - Zen3 exe 23,201,280 B SHA-256 `289ac3501dd69ab4ef9520d8d1be3076ab8f7077c03114040c47a98e8de8d8cb`;
+    zip 62,832,982 B SHA-256 `1ab1a4e18a14cd40d787e2e542ee415ea736878fe32433362b6efe00b0106bdc`
+  - Zen4 exe 23,377,408 B SHA-256 `b57295ece34b9e4e9c258d1c5f970b0d51eda6923ab276c56e75b2eb568fd446`;
+    zip 62,854,886 B SHA-256 `625030cfc30ecbbfa08723e6941408e4c217c039cd82847950fdd71b2d0305a0`
+  - Zen5 exe 23,559,680 B SHA-256 `392f34ac292e3cc545d54fe3e137adc02b21dbb5588d14bed8e1c43f8d2f6cfe`;
+    zip 62,902,316 B SHA-256 `5374646fc408c96014aa06009c9204179e97fc6e88ccfe759467ded3f0017e4e`
+  `Run-Tests.cmd`: 775 passed, 5 failed (known launcher tests), 23 skipped; the
+  present-compose group crashed with an access violation on the software
+  graphics card and the Max Ray Tracing ray test could not run there. Start
+  check (`config`) exited 0 for all four exes. Not yet run in a game session.
+  No shader-cache identity file was changed.
 
 ## Remaining work for the unimplemented items
 
