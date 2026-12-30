@@ -722,6 +722,7 @@ pub struct Pipeline {
 }
 
 pub mod make;
+pub(crate) mod tall;
 mod stage;
 pub(crate) mod variant;
 pub mod prepare;

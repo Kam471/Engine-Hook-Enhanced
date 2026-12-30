@@ -147,7 +147,7 @@ impl PixelDraw {
         self.bound().map(|object| &object.reads)
     }
 
-    fn bound(&self) -> Option<&'static PipelineObject> {
+    pub(super) fn bound(&self) -> Option<&'static PipelineObject> {
         let at = self.bound.load(Ordering::Relaxed);
         // SAFETY: the pointer a `SetPipelineState` on this list proved; the
         // engine keeps a pipeline it bound alive while the list records.

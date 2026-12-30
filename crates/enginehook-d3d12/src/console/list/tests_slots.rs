@@ -485,6 +485,15 @@ fn a_dispatch_past_the_group_limit_is_refused_by_name_with_its_counts() {
     assert!(!groups_over_limit(65_535, 65_535, 65_535));
     assert!(groups_over_limit(65_536, 1, 1));
     assert!(groups_over_limit(1, 65_536, 1));
+    // This direct dispatch hit the original refusal at slot 0x70.
+    let [x, y, z] = [1, 130_777, 1];
+    assert!(groups_over_limit(x, y, z) && !wide_in_x(x, y, z));
+    assert!(crate::pipeline::tall::supports([x, y, z]));
+    assert!(!crate::pipeline::tall::supports([2, y, z]));
+    assert_eq!(
+        groups_fields(console_slot::DISPATCH, [x, y, z]),
+        "slot=0x70 shape=dispatch-groups-over-limit x=1 y=130777 z=1"
+    );
     assert!(groups_over_limit(1, 1, 1 << 20));
     assert!(groups_over_limit(u32::MAX, 0, 0));
     assert!(wide_in_x(65_536, 1, 1) && wide_in_x(518_400, 1, 1) && wide_in_x(1 << 20, 65_535, 65_535));
