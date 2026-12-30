@@ -158,7 +158,7 @@ pub fn about_text(settings: &Settings, field: Field) -> &'static str {
         Field::MaxRayTracing => t::F10_MAX_RAY_TRACING_ABOUT.get(),
         Field::SpeedLimiter => t::F10_SPEED_LIMITER_ABOUT.get(),
         Field::Rumble => "How hard the grips shake. 100 % is the game's own.",
-        Field::TriggerRumble => "The car in an Xbox pad's triggers: brakes, slip, crashes.",
+        Field::TriggerRumble => "Extra: the car in an Xbox pad's triggers. Off: as the game.",
         Field::FirstPerson => t::F10_FIRST_PERSON_ABOUT.get(),
         Field::FirstPersonFov => t::F10_FIRST_PERSON_FOV_ABOUT.get(),
         Field::TextureDetail => t::F10_TEXTURE_DETAIL_ABOUT.get(),

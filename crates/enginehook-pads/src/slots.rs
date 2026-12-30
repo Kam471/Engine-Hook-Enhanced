@@ -10,8 +10,6 @@ use crate::orders::Orders;
 #[cfg(any(windows, test))]
 use crate::trigger::Side;
 #[cfg(windows)]
-use crate::trigger::Trigger;
-#[cfg(windows)]
 use crate::Can;
 use crate::settings::{self, Mode};
 use crate::{PADS, PadState};
@@ -118,6 +116,8 @@ impl Pads {
         let slots = (0..PADS).filter(|&s| self.pads[s].is_some() && self.hid_slots[s].is_none()).count();
         let motors = shaken(motors, self.shake[slot]);
         let motors = if self.driver == Some(slot) { shaken(motors, self.felt) } else { motors };
+        // Turned off, nothing wants a trigger motor, and the pad stays XInput's.
+        let motors = if crate::impulse::asked_for() { motors } else { Motors { left: 0, right: 0, ..motors } };
         self.xinput.write(slot, motors, self.pads[slot].as_ref(), slots);
     }
 

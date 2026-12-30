@@ -39,8 +39,8 @@ const SHIFTS_APART_MS: u64 = 1000;
 /// There is one pad with trigger motors, its game is in front and not paused.
 static WANTED: AtomicBool = AtomicBool::new(false);
 static QUIET: AtomicBool = AtomicBool::new(false);
-/// The player's strength in percent.
-static STRENGTH: AtomicU8 = AtomicU8::new(35);
+/// The player's strength in percent; none until it is asked for.
+static STRENGTH: AtomicU8 = AtomicU8::new(0);
 /// How far its triggers are held, `f32` bits.
 static THROTTLE: AtomicU32 = AtomicU32::new(0);
 static BRAKE: AtomicU32 = AtomicU32::new(0);
@@ -71,6 +71,12 @@ fn gain_of(text: Option<&str>) -> f32 {
 /// The player's strength in percent; 0: nothing is read and the motors rest.
 pub fn set_strength(percent: u8) {
     STRENGTH.store(percent.min(100), Ordering::Relaxed);
+}
+
+/// Whether the trigger motors are asked for at all. Without, no pad leaves
+/// XInput (`xinput::trigger_motors`).
+pub(crate) fn asked_for() -> bool {
+    STRENGTH.load(Ordering::Relaxed) != 0
 }
 
 /// All that makes the model stronger or weaker.

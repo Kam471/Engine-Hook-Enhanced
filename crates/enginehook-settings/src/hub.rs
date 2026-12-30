@@ -438,7 +438,7 @@ pub fn first_person() -> bool {
 }
 
 static SPEED_LIMITER: AtomicBool = AtomicBool::new(false);
-static TRIGGER_RUMBLE: AtomicU8 = AtomicU8::new(crate::trigger_rumble::TriggerRumble::Low.percent());
+static TRIGGER_RUMBLE: AtomicU8 = AtomicU8::new(crate::trigger_rumble::TriggerRumble::Off.percent());
 
 static RUMBLE: AtomicU8 = AtomicU8::new(100);
 

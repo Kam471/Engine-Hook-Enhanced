@@ -17,10 +17,13 @@ pub fn rumble_label(percent: u8) -> &'static str {
     }
 }
 
+/// Off at first: with it a pad is written by Windows.Gaming.Input for all four
+/// motors, and players had them run wild. Off leaves the pad to XInput alone, as
+/// EngineHook has it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TriggerRumble {
-    Off,
     #[default]
+    Off,
     Low,
     Medium,
     High,
@@ -65,8 +68,9 @@ mod tests {
     use crate::{file, layout};
 
     #[test]
-    fn it_starts_low_and_every_choice_is_written_and_read_back() {
-        assert_eq!(Settings::default().trigger_rumble, TriggerRumble::Low);
+    fn it_starts_off_and_every_choice_is_written_and_read_back() {
+        assert_eq!(Settings::default().trigger_rumble, TriggerRumble::Off);
+        assert_eq!(file::parse("trigger_rumble = low").expect("parsed"), Settings::default(), "the first files wrote Low unasked");
         assert_eq!(Field::TriggerRumble.applies(), Applies::Now);
         assert!(TriggerRumble::ALL.is_sorted_by_key(|v| v.percent()));
         for trigger_rumble in TriggerRumble::ALL {
@@ -74,7 +78,7 @@ mod tests {
             assert_eq!(file::parse(&file::render(&settings)).expect("parsed"), settings);
             assert_eq!(layout::value_text(&settings, Field::TriggerRumble), trigger_rumble.label());
         }
-        assert!(file::parse("trigger_rumble = loud").is_err());
+        assert!(file::parse("xbox_trigger_rumble = loud").is_err());
         assert_eq!((Settings::default().rumble, Field::Rumble.applies()), (100, Applies::Now));
         for &rumble in RUMBLES {
             let settings = Settings { rumble, ..Settings::default() };

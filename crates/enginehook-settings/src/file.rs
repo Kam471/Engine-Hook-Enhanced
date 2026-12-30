@@ -232,7 +232,9 @@ pub fn parse_all(text: &str) -> Result<(Settings, Vec<Unknown>), FileError> {
                 }
                 settings.rumble = percent;
             }
-            "trigger_rumble" => settings.trigger_rumble = choice(&TriggerRumble::ALL, TriggerRumble::key, value).ok_or_else(bad)?,
+            // Written as Low by the first files that had it, without being asked for.
+            "trigger_rumble" => {}
+            "xbox_trigger_rumble" => settings.trigger_rumble = choice(&TriggerRumble::ALL, TriggerRumble::key, value).ok_or_else(bad)?,
             "first_person" => {
                 settings.first_person = match value {
                     "on" => true,
@@ -430,7 +432,7 @@ pub fn render(settings: &Settings) -> String {
     out.push_str("# How hard a controller's grips shake, in percent of the game's own (at once): 0/25/50/75/100/125/150\n");
     out.push_str(&format!("rumble = {}\n", settings.rumble));
     out.push_str("# How hard the trigger motors of an Xbox pad tell of the car: brakes, wheelspin, crashes (at once): off/low/medium/high\n");
-    out.push_str(&format!("trigger_rumble = {}\n", settings.trigger_rumble.key()));
+    out.push_str(&format!("xbox_trigger_rumble = {}\n", settings.trigger_rumble.key()));
     out.push_str("# Detail of all streamed textures, in percent of the game's own (at once): 100/90/80/70/60/50. Lower takes less VRAM\n");
     out.push_str(&format!("texture_detail = {}\n", settings.texture_detail.key()));
     out.push_str("# HDR: on/off (next launch). On: the game's own HDR10 picture, only while the main screen has HDR on in Windows\n");

@@ -24,6 +24,8 @@ use crate::motors::Motors;
 
 /// How long a slot without a match waits before the pads are listed again.
 const LOOK_EVERY: Duration = Duration::from_millis(500);
+/// Every motor at rest.
+const STILL: GamepadVibration = GamepadVibration { LeftMotor: 0.0, RightMotor: 0.0, LeftTrigger: 0.0, RightTrigger: 0.0 };
 /// The buttons both APIs name with the same bits (all fourteen).
 const BUTTONS: u32 = 0x3FFF;
 /// How far apart the two APIs may read one trigger.
@@ -35,6 +37,10 @@ const TELLING: f32 = 0.3;
 const MICROSOFT: u16 = 0x045E;
 const NO_TRIGGER_MOTORS: [u16; 5] = [0x028E, 0x028F, 0x0291, 0x02A1, 0x0719];
 
+/// A pad is written at most this often: over Bluetooth it falls behind what
+/// comes faster, and goes on shaking after the last word.
+const APART: Duration = Duration::from_millis(crate::impulse::EVERY_MS);
+
 /// The pads found so far, by slot.
 #[derive(Default)]
 pub(super) struct Matched {
@@ -42,6 +48,8 @@ pub(super) struct Matched {
     /// The slot's pad was found and has no trigger motors: XInput keeps it.
     without: [bool; crate::PADS],
     looked: Option<Instant>,
+    /// When each slot's pad was last written.
+    wrote: [Option<Instant>; crate::PADS],
 }
 
 /// What a pad reads, as far as the two APIs can be compared.
@@ -141,7 +149,17 @@ impl Matched {
     /// were ordered, when that pad is known here; `false`: the caller writes
     /// the two grip motors through XInput. A pad is looked for only when a
     /// trigger motor is to run. `slots`: how many XInput slots hold a pad.
+    ///
+    /// With the trigger motors turned off no pad is taken from XInput, and one
+    /// that was goes back to it.
     pub(super) fn write(&mut self, slot: usize, motors: Motors, pad: Option<&PadState>, slots: usize) -> bool {
+        if !crate::impulse::asked_for() {
+            if let Some(found) = self.pads[slot].take() {
+                let _ = found.SetVibration(STILL);
+                tracing::info!(slot, "a pad's trigger motors are off: XInput has the pad again");
+            }
+            return false;
+        }
         if self.pads[slot].is_none() {
             let Some(pad) = pad.filter(|_| motors.triggers() && !self.without[slot]) else { return false };
             find(self, slot, &Seen::of(pad), slots);
@@ -154,6 +172,11 @@ impl Matched {
             LeftTrigger: level(motors.left),
             RightTrigger: level(motors.right),
         };
+        // The newest order waits meanwhile (`writer`), so the last one is always written.
+        if let Some(early) = self.wrote[slot].and_then(|at| APART.checked_sub(at.elapsed())) {
+            std::thread::sleep(early);
+        }
+        self.wrote[slot] = Some(Instant::now());
         if found.SetVibration(vibration).is_ok() {
             return true;
         }
@@ -172,9 +195,8 @@ impl Matched {
 
     /// Stops the motors of every matched pad, as the game ends.
     pub(super) fn stop(&self) {
-        let still = GamepadVibration { LeftMotor: 0.0, RightMotor: 0.0, LeftTrigger: 0.0, RightTrigger: 0.0 };
         for pad in self.pads.iter().flatten() {
-            let _ = pad.SetVibration(still);
+            let _ = pad.SetVibration(STILL);
         }
     }
 }
