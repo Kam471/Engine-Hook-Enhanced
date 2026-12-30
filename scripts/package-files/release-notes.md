@@ -1,6 +1,6 @@
-> **Update 3.2, new files from 30 December, late morning.** Please download again, also if you already have 3.2. You have the new files when F10 > Game has a row **Xbox trigger rumble**.
-> - **Fixed: far too much rumble on Xbox pads.** Every bump of the road counted as a landing, and a car near a gear's end shook again and again. The new row **Xbox trigger rumble** in F10 > Game has Off, Low, Medium and High, and starts at Low.
-> - **Fixed: rumble strength.** The launcher's trigger rumble strength did nothing, and rumble strength only counted from the next start. Now **Controller rumble** (0 to 150 %) and **Xbox trigger rumble** are in F10 > Game and change while you play. What you chose before has to be chosen again.
+> **Update 3.2, new files from 30 December, noon.** Please download again, also if you already have 3.2. You have the new files when F10 > Game > **Xbox trigger rumble** says **Off** without you changing it.
+> - **Fixed: Xbox pads whose motors run wild.** This fork added vibration in the triggers, and for that it drove all four motors of the pad another way than EngineHook does. The files from this morning only made it weaker. Now it is **off** unless you turn it on, and the pad is driven as in the original EngineHook. Not confirmed on a pad yet: please say if it still shakes. If you turn it on and it runs wild, Off brings the old way back at once.
+> - **Rumble strength** is in F10 > Game and changes while you play: **Controller rumble** (0 to 150 %) for the grips, **Xbox trigger rumble** for the extra above.
 > - **New: DLSS 5 sliders** in F10 > Display, under Neural Rendering: strength, **clarity**, contrast, colours and working size, while you play. They replace `neural.ini`: values you wrote there have to be set again in F10.
 > - **Fixed: low frame rates with Max Ray Tracing (Beer RR) on 8 and 10 GB cards.** It cannot run there, but the game traced every ray for it all the same and nothing used them. F10 now says that it needs a card with more than 10 GB.
 > - **New: DLSS 5 (Neural Rendering) says why it does not work.** F10 names a missing file, the log says what is wrong with an unsigned one, F9 shows `+ DLSS 5`, `DLSS 5 waits` or `DLSS 5 refused`. NVIDIA has it for RTX 50 cards so far.
@@ -35,10 +35,10 @@ This is a pre-release: everything below is built and unit/logic-tested, but most
 
 | Zip | Processor | SHA-256 |
 |---|---|---|
-| `Engine-Hook-Enhanced-AVX2.zip` | Any AMD Ryzen, Intel from 2013 or newer | `860dc020ebf3af748554a8f250379126dee317cd0bfc5e9605c09e0ca72d67c9` |
-| `Engine-Hook-Enhanced-Zen3.zip` | AMD Zen 3 or newer | `7ef24e6024a880cfed9afab029c699a14987a932d101f44d96dde80192a6d125` |
-| `Engine-Hook-Enhanced-Zen4.zip` | AMD Zen 4 or newer (ROG Ally Z1 Extreme) | `9972bf70ae22f010d34e94286a61cd1277b6424115162aec847702e982241883` |
-| `Engine-Hook-Enhanced-Zen5.zip` | AMD Zen 5 | `8aa14e0e433649a6a96ddd0cb977dae1a5d65be0c79c1ec49b82a64ddc2da0aa` |
+| `Engine-Hook-Enhanced-AVX2.zip` | Any AMD Ryzen, Intel from 2013 or newer | `9664f46e7a071e0fee03e6d6000a65e70f9decc04f83de4cf40f77386376ad8b` |
+| `Engine-Hook-Enhanced-Zen3.zip` | AMD Zen 3 or newer | `3a9ad3d43c9a547c846c5140d6cc297c5367b6930cdf0195565b1eeafbeceb8f` |
+| `Engine-Hook-Enhanced-Zen4.zip` | AMD Zen 4 or newer (ROG Ally Z1 Extreme) | `40492038f30433292a6538bd7f5a0d3cff9d6ae72ac814672a9792e2f14883c0` |
+| `Engine-Hook-Enhanced-Zen5.zip` | AMD Zen 5 | `63648e30c05710cd83632e3e964a26201cf998ff7df19e6214f19c1c4c116e27` |
 
 Not sure? Take AVX2. A build for a newer processor than yours closes without a message.
 
@@ -90,7 +90,7 @@ The shaders may be prepared again once after the update; the converted game data
 - **DualSense haptics:** USB and Bluetooth haptics using the title's `PadHaptics` submix plus grip-motor hum, with a 1300 Hz Kaiser low-pass filter so high haptic tones do not fold back into buzz. On by default (`ENGINEHOOK_DS_HAPTICS=auto`; also `on`/`off`). `ENGINEHOOK_HAPTICS_GAIN_DB` is -24..24, default +8 dB (or -6 dB when PS5 feel is enabled, net +14 dB). `ENGINEHOOK_DS_BLUETOOTH=0` turns off the Bluetooth path; `ENGINEHOOK_HAPTICS_LOG=1` logs levels. USB uses a 4-channel WASAPI endpoint; Bluetooth uses HID reports (0x32).
 - **PS5 haptic feel:** `ENGINEHOOK_DS_PS5_FEEL` (`auto` default, `on`, `off`). When a DualSense is present (checked every 1.5 s), the title's PadHaptics gain, engine lookup keys and pad shake/tracks functions use the PS5-style feel through the title's own shake manager; otherwise stock functions run.
 - **DualSense pad speaker and police radio:** `ENGINEHOOK_DS_SPEAKER` is `off` by default; `1`/`on` sends all route-6/pad sounds (phone, menus, radio) to the pad speaker, `police` sends only the police radio and leaves the rest on the main output. `ENGINEHOOK_DS_POLICE_RADIO=0` keeps the radio on the main output. `ENGINEHOOK_DS_SPEAKER_GAIN_DB` is -24..24, default 0. USB uses channels 1/2; Bluetooth uses 0x35/Opus when the speaker is on (`ENGINEHOOK_DS_BT_SPEAKER=0` keeps Bluetooth speaker quiet).
-- **Xbox impulse triggers:** braking, slip, drift, shifts, engine damage, crashes and landings in the trigger motors of one Xbox One/Series pad. F10 > Game > **Xbox trigger rumble**: Off, Low (at first), Medium, High. `ENGINEHOOK_IMPULSE_TRIGGERS=0` leaves it out altogether. Only hooks the script update when six script functions carry their 1.0.2.1 hashes. Logic tests pass; the calmer version is not confirmed on a pad yet.
+- **Xbox impulse triggers:** braking, slip, drift, shifts, engine damage, crashes and landings in the trigger motors of one Xbox One/Series pad. F10 > Game > **Xbox trigger rumble**: **Off (at first)**, Low, Medium, High. `ENGINEHOOK_IMPULSE_TRIGGERS=0` leaves it out altogether. Only hooks the script update when six script functions carry their 1.0.2.1 hashes. Logic tests pass; players had the motors run wild with it, so it is off until you want it.
 - **XStore DLC licences:** set `ENGINEHOOK_OWNED` to comma-separated store IDs of add-ons you own (`LARP_OWNED` fallback). IDs are trimmed and case-insensitive. Only listed IDs get a valid durable licence — no wildcard or pattern matching. Each asked ID is logged once as granted or not. Works from the launcher or a system/user environment variable; restart after changing it.
 
 ## Not included yet
