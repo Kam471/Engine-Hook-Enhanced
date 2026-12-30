@@ -39,7 +39,7 @@ support. It does **not** itself provide path tracing or Ray Reconstruction (RR: 
 | Direct-NGX DLSS, RR, frame generation and own Reflex timing (developer handoff) | Not merged on purpose | They do the same jobs as the Streamline versions already here, and two of each would fight over the upscaler, the swap chain and the frame timing. |
 | Path tracing (PT) | Not implemented | Looked at in Cobalt v1.0.0 as well: 71 compute programs in three sizes beside about 40 of the title's passes, 505/807/1753 MB of video memory, Ray Reconstruction required. Its programs read an instance and triangle pool and a table of view shifts that Cobalt's own renderer keeps; EngineHook has neither. That part must be written first. |
 | Ultrawide patches | Existing EngineHook support, plus 3840x1200 preset added | EngineHook has its own wide-output path. Tequila's ultrawide patches are for Tequila's renderer and were not copied. Added Tequila v1.0.0's 3840x1200 (32:10) preset to EngineHook's own wide-output choices. |
-| XStore licenses for DLC | Added, compile/unit-tested | See `ENGINEHOOK_OWNED` below. |
+| XStore licenses for DLC | Added, compile/unit-tested; default on for the two mod-pack add-ons since 30 December | Grants `9PN4LLBR8RCH` (Ultimate Edition Upgrade) and `9PLVSSH8849X` (Vintage Vice City Pack) when no ownership setting is present; `ENGINEHOOK_OWNED` replaces the list. See below. |
 | Tequila DualSense trigger feel | Added, compile/unit-tested | Trigger strength and boost, including Tequila's `LARP_DS_TRIGGER_*` fallbacks. |
 | Tequila controller rumble tuning | Added, compile/unit-tested | F10 > Game > **Controller rumble** (0 to 150 %, live) and **Xbox trigger rumble**; they replace two launcher rows, of which one did nothing and the other needed a restart. The variables below still count when set outside. |
 | Tequila DualSense USB haptics | Added, compile/unit-tested; not yet tested in game | New `enginehook-adapter/src/haptics.rs` hooks the title's `PadHaptics` mixer output step, copies its stereo submix to a ring, plays it on channels 3/4 of the 4-channel DualSense USB endpoint through WASAPI, and mixes the title's grip motors as a hum. While streaming, `enginehook-pads` clears the output report's rumble bits and zeroes its motor bytes; triggers and light still go out. USB only. Tequila v1.0.0's 1300 Hz Kaiser low-pass band filter (`haptics/band.rs`) is applied per channel to stop high haptic tones folding back into buzz. Default gain is +8 dB, or -6 dB when PS5 feel patched the title's +20 dB PadHaptics gain (net +14 dB), matching Tequila v1.0.0 so continuous haptics does not clip. |
@@ -84,18 +84,23 @@ endpoint or with speaker off, the title behaves as before.
 
 ## XStore DLC licences
 
-Set `ENGINEHOOK_OWNED` to the comma-separated store IDs of the add-ons you own, for
-example:
+By default EngineHook grants valid licences for the two add-ons in the release mod pack:
+`9PN4LLBR8RCH` (Ultimate Edition Upgrade) and `9PLVSSH8849X` (Vintage Vice City Pack).
+No setting is needed for those; the earlier default of none left DLC looking disabled
+until a mod plugin or an environment variable supplied it.
+
+Set `ENGINEHOOK_OWNED` to the comma-separated store IDs you want instead, for example:
 
 ```powershell
 $env:ENGINEHOOK_OWNED = "9PN4LLBR8RCH,ANOTHERID"
 ```
 
-`LARP_OWNED` is accepted as a fallback. IDs are trimmed and compared ignoring case.
-Nothing is granted by pattern or wildcard: only the IDs listed get a valid durable
-licence, and every ID asked for is logged once with whether it was granted. The launcher
-environment or a system/user environment variable both work; the process must be
-restarted after changing it.
+`LARP_OWNED` is accepted as a fallback. When either variable is present, even empty, it
+replaces the defaults: an empty list grants no add-ons. IDs are trimmed and compared
+ignoring case. Nothing is granted by pattern or wildcard: only the IDs listed get a valid
+durable licence, and every ID asked for is logged once with whether it was granted. The
+launcher environment or a system/user environment variable both work; the process must
+be restarted after changing it.
 
 ## Controller options added from Tequila
 
@@ -213,15 +218,33 @@ injection does.
   `df1aca8b6bb6733d72542dbafe472994790e359315be00e237b6d2f9d65203d9`) and
   `EngineHook\mods\` (69 files, 39,357,250 bytes, including `mods\licenses\`) copied
   unchanged from `EngineHook-RR-V1.0.zip`; all hashes match the upstream extraction.
-  `scripts/Pack-Release.ps1` now copies both into every package. All four
-  `github-release` zips were repacked and checked (all prior entries kept; only
-  `README.txt`, `NOTICE`, `licenses/EngineHook/NOTICE` changed; `xinput1_4.dll` and
-  `mods\` verify byte-for-byte):
-  - AVX2: 63,851,535 bytes, SHA-256 `20439f0ff7567b8f1c417421ff2289489dcd5290c17ee180452c0c60147700f4`
-  - Zen3: 64,101,867 bytes, SHA-256 `bd698ba29640f1df8c73cd334ea92323cd833f2afeb1929bbdbd14f856bc4931`
-  - Zen4: 64,104,468 bytes, SHA-256 `66939139b6fcd5c30a9146054b37b08e47da8b936d754a7fd905c9afb10e8dfa`
-  - Zen5: 64,149,893 bytes, SHA-256 `d07fefa240cf4017a17a9436ab63de04d072c1fcbce902cc16fab2eaf4bca500`
-  Not yet run in a game session. No source code or shader-cache identity file was changed.
+  `scripts/Pack-Release.ps1` now copies both into every package and strips `*.log`
+  from the staged `mods\` copy (running the game creates `mods\ViceHook.log`; logs
+  must not ship).
+- XStore DLC default (30 December): `crates/enginehook-hle/src/modules/xstore.rs`
+  now grants `9PN4LLBR8RCH` (Ultimate Edition Upgrade) and `9PLVSSH8849X`
+  (Vintage Vice City Pack) when neither `ENGINEHOOK_OWNED` nor `LARP_OWNED` is set;
+  either variable, even empty, replaces the defaults. No wildcard.
+  `cargo test -p enginehook-hle --lib xstore`: 11 passed, 0 failed.
+- Release build after the XStore default (30 December): rebuilt all four NVIDIA
+  exes with `cargo build --release -p enginehook --features nvidia` (AVX2 3m08s;
+  Zen 3/4/5 3m14s/3m15s/3m15s each):
+  - `EngineHook\enginehook-rr-avx2.exe` and `enginehook-rr.exe`: 21,492,736 bytes,
+    SHA-256 `e765f223add2838cdafab64ec18c7360a8cf272de1bbb2c895f2ae7b486423c4`
+  - `EngineHook\enginehook-rr-zen3.exe`: 21,733,888 bytes, SHA-256
+    `a5609eadb0a2a4790c6a090f7438cb15cd7eaa158470ab315b1c926441411416`
+  - `EngineHook\enginehook-rr-zen4.exe`: 21,777,920 bytes, SHA-256
+    `5086a5526b8e7f0f38b1ce8ca1d64a6a4a720a9b95199684d5a2b724a7b02b4a`
+  - `EngineHook\enginehook-rr-zen5.exe`: 22,040,064 bytes, SHA-256
+    `8a00238f46671f700c69eb27cece568189a3b1f2e23bb484142cfa33c7624584`
+  All four `github-release` zips were repacked and checked (96 entries each; all
+  previous entries kept; only `enginehook.exe` changed; 69 mod files and
+  `xinput1_4.dll` verify byte-for-byte; no `*.log` in any zip):
+  - AVX2: 63,439,354 bytes, SHA-256 `df7b4f47c9ff00cb8ad28ae5dc2eb2f5b5317e6a3382fb5b81a71ad7704149af`
+  - Zen3: 63,661,361 bytes, SHA-256 `dba677095133ea22b7caf6506f419215e5d8b430177680d5a7a1b4f55fddb418`
+  - Zen4: 63,684,834 bytes, SHA-256 `326ad6c29008ecf2ae06da23ba10d651b1e588a644e067c92103af2df03159e9`
+  - Zen5: 63,748,202 bytes, SHA-256 `fc476dcd4d15959e8ac59a5f4be88077e2266e962e2ad31b27de61abc4789a84`
+  Not yet run in a game session. No shader-cache identity file was changed.
 
 ## Remaining work for the unimplemented items
 

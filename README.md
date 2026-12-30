@@ -148,6 +148,8 @@ the mouse and the controller are read.
   [how it works](docs/modding.md). The release zips also carry a ready-to-use
   `mods` folder (ViceHook, Kerosene, DLC/account plugins) and `xinput1_4.dll` from
   EngineHook-RR 1.0; those third-party binaries are not in the source repository.
+  The built-in XStore hook also grants the two DLC add-ons (Ultimate Edition Upgrade
+  and Vintage Vice City Pack) by default; `ENGINEHOOK_OWNED` replaces that list.
 - **A benchmark** in the launcher: the same camera flight over the city every time.
 - **A performance display** on F9: frame rate, what limits it, load, memory and the names of
   your graphics card and processor. **F6** records the time of every frame into a file.

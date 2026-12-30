@@ -25,7 +25,9 @@ try {
     }
     # ViceHook's xinput1_4.dll loader and the ready-to-use mods folder (ViceHook, Kerosene, DLC/account plugins)
     # come unchanged from the EngineHook-RR V1.0 package. They are not in the source repository.
+    # Logs written by running the game are left out of the package.
     Copy-Item -LiteralPath (Join-Path $from 'mods') (Join-Path $to 'mods') -Recurse
+    Get-ChildItem -LiteralPath (Join-Path $to 'mods') -Recurse -File -Filter '*.log' | Remove-Item -Force
     New-Item -ItemType Directory -Force (Join-Path $to 'licenses\EngineHook') | Out-Null
     foreach ($file in 'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES.txt') {
         Copy-Item -LiteralPath (Join-Path $source $file) (Join-Path $to "licenses\EngineHook\$file")

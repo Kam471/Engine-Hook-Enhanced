@@ -140,21 +140,38 @@ extern "system" fn license_for_package_async(
     let ours = text(package).is_some_and(|p| p == xpackage::identifier());
     license_for(ours, block)
 }
-/// Durable store ids the user owns on their account, separated by commas
-/// (`ENGINEHOOK_OWNED`, with `LARP_OWNED` kept as a fallback for the same
-/// ids). Nothing is granted by wildcard or pattern: only the ids named here
-/// receive a valid add-on licence.
+/// Add-ons granted when no ownership setting is present: the two in the
+/// release zip's `mods\durables.txt` (Ultimate Edition Upgrade and Vintage
+/// Vice City Pack).
+const DEFAULT_OWNED: [&str; 2] = ["9PN4LLBR8RCH", "9PLVSSH8849X"];
+
+/// Durable store ids the user owns, separated by commas (`ENGINEHOOK_OWNED`,
+/// with `LARP_OWNED` kept as a fallback for the same ids). When neither
+/// variable is set, `DEFAULT_OWNED` is used so the two add-ons work out of
+/// the box. Setting either variable, even to an empty value, replaces the
+/// defaults. Nothing is granted by wildcard or pattern: only the ids listed
+/// here receive a valid add-on licence.
 fn owned_ids() -> &'static [String] {
     static OWNED: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     OWNED.get_or_init(|| {
-        let ids: Vec<String> = ["ENGINEHOOK_OWNED", "LARP_OWNED"]
-            .into_iter()
-            .filter_map(|name| std::env::var(name).ok())
-            .flat_map(|value| parse_owned(&value))
-            .collect();
+        let ids = resolve_owned(
+            std::env::var("ENGINEHOOK_OWNED").ok().as_deref(),
+            std::env::var("LARP_OWNED").ok().as_deref(),
+        );
         tracing::info!(owned = ?ids, "store: add-ons the user owns");
         ids
     })
+}
+
+fn resolve_owned(enginehook: Option<&str>, larp: Option<&str>) -> Vec<String> {
+    if enginehook.is_none() && larp.is_none() {
+        return DEFAULT_OWNED.iter().map(|id| (*id).to_owned()).collect();
+    }
+    [enginehook, larp]
+        .into_iter()
+        .flatten()
+        .flat_map(parse_owned)
+        .collect()
 }
 
 fn parse_owned(value: &str) -> Vec<String> {
@@ -808,6 +825,25 @@ mod tests {
         assert!(!owns(&owned, ""));
         assert!(!owns(&[], "9ABC"));
         assert!(parse_owned(" , ").is_empty());
+    }
+
+    #[test]
+    fn the_two_pack_add_ons_are_owned_unless_settings_replace_them() {
+        let defaults = resolve_owned(None, None);
+        assert_eq!(defaults, ["9PN4LLBR8RCH", "9PLVSSH8849X"]);
+        assert!(owns(&defaults, "9PN4LLBR8RCH"));
+        assert!(owns(&defaults, "9plvssh8849x"));
+        assert!(!owns(&defaults, "9XYZ"));
+
+        assert_eq!(
+            resolve_owned(Some(" 9abc , 9DEF "), None),
+            ["9ABC", "9DEF"]
+        );
+        assert_eq!(resolve_owned(Some("9ABC"), Some("9DEF")), ["9ABC", "9DEF"]);
+        assert_eq!(resolve_owned(None, Some("9DEF")), ["9DEF"]);
+        assert!(resolve_owned(Some(""), None).is_empty());
+        assert!(resolve_owned(Some(" , "), Some("")).is_empty());
+        assert!(!owns(&resolve_owned(Some(""), None), "9PN4LLBR8RCH"));
     }
 
     #[test]

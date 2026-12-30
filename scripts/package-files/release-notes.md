@@ -1,4 +1,4 @@
-> **Added 30 December: mods and DLC folder in every zip.** Every zip now carries `xinput1_4.dll` and the ready-to-use `mods` folder, unchanged from [EngineHook-RR V1.0](https://github.com/nevardasilva/EngineHook-RR/releases/tag/V1.0): ViceHook, ViceLua/ViceLuau, Kerosene (F4 menu), `xstore-durables.dll` with `durables.txt` (two add-on ids: `9PN4LLBR8RCH` Ultimate Edition Upgrade and `9PLVSSH8849X` Vintage Vice City Pack), `gta_plus_unlock.asi` and `rsg_account.asi`. Mods run out of the box; start with `--no-mods` or `ENGINEHOOK_VICEHOOK=0` to leave them out. Their licences are in `mods\licenses\`. These plugins come unchanged from EngineHook-RR V1.0 and are not yet confirmed in this combined build. New zips, new SHA-256 values below: please download again.
+> **Added 30 December: mods and DLC folder in every zip.** Every zip now carries `xinput1_4.dll` and the ready-to-use `mods` folder, unchanged from [EngineHook-RR V1.0](https://github.com/nevardasilva/EngineHook-RR/releases/tag/V1.0): ViceHook, ViceLua/ViceLuau, Kerosene (F4 menu), `xstore-durables.dll` with `durables.txt` (two add-on ids: `9PN4LLBR8RCH` Ultimate Edition Upgrade and `9PLVSSH8849X` Vintage Vice City Pack), `gta_plus_unlock.asi` and `rsg_account.asi`. Mods run out of the box; start with `--no-mods` or `ENGINEHOOK_VICEHOOK=0` to leave them out. Their licences are in `mods\licenses\`. These plugins come unchanged from EngineHook-RR V1.0 and are not yet confirmed in this combined build. EngineHook's own XStore licence hook also now grants those two add-on ids by default (`ENGINEHOOK_OWNED` replaces the list; an empty value grants none), so the DLC no longer depends on a setting or the plugin loading. New zips, new SHA-256 values below: please download again.
 >
 > **Update 3.2, new files from 30 December, afternoon.** Please download again, also if you already have 3.2. You have the new files when F10 > Graphics says **"Xbox Series X is the safe choice"** below the console profiles.
 >
@@ -42,10 +42,10 @@ This is a pre-release: everything below is built and unit/logic-tested, but most
 
 | Zip | Processor | SHA-256 |
 |---|---|---|
-| `Engine-Hook-Enhanced-AVX2.zip` | Any AMD Ryzen, Intel from 2013 or newer | `20439f0ff7567b8f1c417421ff2289489dcd5290c17ee180452c0c60147700f4` |
-| `Engine-Hook-Enhanced-Zen3.zip` | AMD Zen 3 or newer | `bd698ba29640f1df8c73cd334ea92323cd833f2afeb1929bbdbd14f856bc4931` |
-| `Engine-Hook-Enhanced-Zen4.zip` | AMD Zen 4 or newer (ROG Ally Z1 Extreme) | `66939139b6fcd5c30a9146054b37b08e47da8b936d754a7fd905c9afb10e8dfa` |
-| `Engine-Hook-Enhanced-Zen5.zip` | AMD Zen 5 | `d07fefa240cf4017a17a9436ab63de04d072c1fcbce902cc16fab2eaf4bca500` |
+| `Engine-Hook-Enhanced-AVX2.zip` | Any AMD Ryzen, Intel from 2013 or newer | `df7b4f47c9ff00cb8ad28ae5dc2eb2f5b5317e6a3382fb5b81a71ad7704149af` |
+| `Engine-Hook-Enhanced-Zen3.zip` | AMD Zen 3 or newer | `dba677095133ea22b7caf6506f419215e5d8b430177680d5a7a1b4f55fddb418` |
+| `Engine-Hook-Enhanced-Zen4.zip` | AMD Zen 4 or newer (ROG Ally Z1 Extreme) | `326ad6c29008ecf2ae06da23ba10d651b1e588a644e067c92103af2df03159e9` |
+| `Engine-Hook-Enhanced-Zen5.zip` | AMD Zen 5 | `fc476dcd4d15959e8ac59a5f4be88077e2266e962e2ad31b27de61abc4789a84` |
 
 Not sure? Take AVX2. A build for a newer processor than yours closes without a message.
 
@@ -98,7 +98,7 @@ The shaders may be prepared again once after the update; the converted game data
 - **PS5 haptic feel:** `ENGINEHOOK_DS_PS5_FEEL` (`auto` default, `on`, `off`). When a DualSense is present (checked every 1.5 s), the title's PadHaptics gain, engine lookup keys and pad shake/tracks functions use the PS5-style feel through the title's own shake manager; otherwise stock functions run.
 - **DualSense pad speaker and police radio:** `ENGINEHOOK_DS_SPEAKER` is `off` by default; `1`/`on` sends all route-6/pad sounds (phone, menus, radio) to the pad speaker, `police` sends only the police radio and leaves the rest on the main output. `ENGINEHOOK_DS_POLICE_RADIO=0` keeps the radio on the main output. `ENGINEHOOK_DS_SPEAKER_GAIN_DB` is -24..24, default 0. USB uses channels 1/2; Bluetooth uses 0x35/Opus when the speaker is on (`ENGINEHOOK_DS_BT_SPEAKER=0` keeps Bluetooth speaker quiet).
 - **Xbox impulse triggers:** braking, slip, drift, shifts, engine damage, crashes and landings in the trigger motors of one Xbox One/Series pad. F10 > Game > **Xbox trigger rumble**: **Off (at first)**, Low, Medium, High. `ENGINEHOOK_IMPULSE_TRIGGERS=0` leaves it out altogether. Only hooks the script update when six script functions carry their 1.0.2.1 hashes. Logic tests pass; players had the motors run wild with it, so it is off until you want it.
-- **XStore DLC licences:** set `ENGINEHOOK_OWNED` to comma-separated store IDs of add-ons you own (`LARP_OWNED` fallback). IDs are trimmed and case-insensitive. Only listed IDs get a valid durable licence — no wildcard or pattern matching. Each asked ID is logged once as granted or not. Works from the launcher or a system/user environment variable; restart after changing it.
+- **XStore DLC licences:** by default grants `9PN4LLBR8RCH` (Ultimate Edition Upgrade) and `9PLVSSH8849X` (Vintage Vice City Pack), so those add-ons work without any setting. Set `ENGINEHOOK_OWNED` to comma-separated store IDs to replace the defaults (`LARP_OWNED` fallback); setting either variable, even empty, replaces the default list, so an empty list grants none. IDs are trimmed and case-insensitive. Only listed IDs get a valid durable licence - no wildcard or pattern matching. Each asked ID is logged once as granted or not. Works from the launcher or a system/user environment variable; restart after changing it.
 
 ## Not included yet
 
