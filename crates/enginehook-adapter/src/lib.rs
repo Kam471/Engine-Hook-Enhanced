@@ -131,6 +131,20 @@ pub mod haptics;
 #[cfg(windows)]
 pub mod shadow_tuning;
 #[cfg(windows)]
+pub mod tequila_compat;
+#[cfg(windows)]
+pub mod tree_keys;
+#[cfg(windows)]
+pub mod tree_change;
+#[cfg(windows)]
+pub mod tree_quality;
+#[cfg(windows)]
+pub mod tree_fade;
+#[cfg(windows)]
+pub mod fade_in;
+#[cfg(windows)]
+pub mod at_speed;
+#[cfg(windows)]
 pub mod pad_effects;
 #[cfg(windows)]
 pub mod photo_delete;
