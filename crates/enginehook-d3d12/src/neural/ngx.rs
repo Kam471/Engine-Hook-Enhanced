@@ -92,6 +92,28 @@ pub(super) fn well(said: u32) -> bool {
     said & 0xFFF0_0000 != 0xBAD0_0000
 }
 
+/// A failure's name in `nvsdk_ngx_defs.h`.
+fn meaning(said: u32) -> &'static str {
+    match said & 0xF_FFFF {
+        0x1 => "feature not supported",
+        0x2 => "platform error",
+        0x3 => "feature exists already",
+        0x4 => "feature not found",
+        0x5 => "invalid parameter",
+        0x7 => "not initialized",
+        0x8 => "unsupported input format",
+        0x9 => "a texture cannot be written to",
+        0xA => "an input is missing",
+        0xB => "the feature could not be started",
+        0xC => "out of date",
+        0xD => "out of video memory",
+        0xE => "unsupported format",
+        0x10 => "unsupported parameter",
+        0x11 => "denied",
+        _ => "no name for it here",
+    }
+}
+
 /// The feature numbers of `NVSDK_NGX_Feature`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -260,7 +282,7 @@ impl Feature {
         if !well(said) || handle.is_null() {
             // SAFETY: made just now.
             unsafe { (ngx.destroy)(params) };
-            return Err(format!("the library does not make it ({said:#x})"));
+            return Err(format!("the library does not make it ({said:#x}, {}); NVIDIA has it for RTX 50 cards with a recent driver", meaning(said)));
         }
         Ok(Feature { handle: handle as usize, params: params as usize })
     }
@@ -282,7 +304,7 @@ impl Feature {
             // SAFETY: the caller's.
             let said = unsafe { (ngx.evaluate)(list.as_raw(), self.handle as *const c_void, map.0, std::ptr::null()) };
             if !well(said) {
-                return Err(format!("the library refuses a picture ({said:#x})"));
+                return Err(format!("the library refuses a picture ({said:#x}, {})", meaning(said)));
             }
         }
         Ok(())
@@ -308,6 +330,7 @@ mod tests {
     #[test]
     fn failures_are_told_from_answers_and_without_the_library_nothing_is_there() {
         assert!(well(1) && !well(0xBAD0_0005));
+        assert_eq!((meaning(0xBAD0_0001), meaning(0xBAD0_000D)), ("feature not supported", "out of video memory"));
         assert!(neural().is_err());
     }
 }

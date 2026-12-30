@@ -277,7 +277,7 @@ pub fn refused_now(settings: &crate::model::Settings, field: Field) -> Option<&'
         Field::RayReconstruction | Field::MaxRayTracing => missing.dlss.or(missing.rays).or((settings.upscaler != Upscaler::Dlss).then(|| t::F10_ONLY_WITH_DLSS.get())),
         Field::FrameGeneration => missing.generation.or((!scales).then(|| t::F10_ONLY_WITH_SCALE.get())),
         Field::FrameMaker => missing.generation,
-        Field::NeuralRendering => missing.dlss,
+        Field::NeuralRendering => missing.dlss.or(missing.neural),
         Field::Hdr(_) if !settings.hdr => Some("Only with HDR output on"),
         Field::Hdr(HdrKnob::ToneMapper | HdrKnob::UiNits) => None,
         Field::Hdr(_) if settings.hdr_look.get(HdrKnob::ToneMapper) == 0 => Some("Only with the RenoDX tone mapper"),

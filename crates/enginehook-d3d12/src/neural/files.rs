@@ -26,6 +26,28 @@ fn of(program: &Path, signed: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
     PLACES.iter().map(|place| program.join(place)).filter(|folder| folder.is_dir()).filter(sound).collect()
 }
 
+/// Whether the model's file is there to be used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    None,
+    Unsigned,
+    Sound,
+}
+
+pub fn state() -> State {
+    let Some(program) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(PathBuf::from)) else { return State::None };
+    state_of(&program, crate::streamline::signed)
+}
+
+fn state_of(program: &Path, signed: impl Fn(&Path) -> bool) -> State {
+    let there: Vec<PathBuf> = PLACES.iter().map(|place| program.join(place).join(NEURAL)).filter(|file| file.is_file()).collect();
+    match there.iter().any(|file| signed(file)) {
+        true => State::Sound,
+        false if there.is_empty() => State::None,
+        false => State::Unsigned,
+    }
+}
+
 /// Whether one of `folders` has the model.
 pub fn found(folders: &[PathBuf]) -> bool {
     folders.iter().any(|folder| folder.join(NEURAL).is_file())
@@ -34,6 +56,17 @@ pub fn found(folders: &[PathBuf]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_menu_is_told_whether_the_file_is_there_and_sound() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(state_of(root.path(), |_| true), State::None);
+        let second = root.path().join(PLACES[1]);
+        std::fs::create_dir_all(&second).unwrap();
+        std::fs::write(second.join(NEURAL), b"x").unwrap();
+        assert_eq!(state_of(root.path(), |_| true), State::Sound);
+        assert_eq!(state_of(root.path(), |_| false), State::Unsigned);
+    }
 
     #[test]
     fn an_unsigned_model_takes_its_folder_out() {

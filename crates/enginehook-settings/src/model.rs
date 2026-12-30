@@ -464,8 +464,8 @@ pub fn own_upscaler() -> bool {
 }
 
 /// Records why DLSS, Ray Reconstruction, frame generation and Reflex cannot run here.
-pub fn set_no_streamline(dlss: Option<&'static str>, rays: Option<&'static str>, generation: Option<&'static str>, reflex: Option<&'static str>) {
-    crate::nvidia::set_missing(crate::nvidia::Missing { dlss, rays, generation, reflex });
+pub fn set_no_streamline(missing: crate::nvidia::Missing) {
+    crate::nvidia::set_missing(missing);
 }
 
 /// Why AMD Anti-Lag 2 cannot run here (set when the device is made).

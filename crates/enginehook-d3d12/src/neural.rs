@@ -20,7 +20,7 @@ mod passes;
 use std::any::Any;
 use std::ffi::CStr;
 use std::mem::ManuallyDrop;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -66,6 +66,47 @@ pub fn set_choice(choice: Choice) {
 #[inline]
 pub(crate) fn wanted() -> bool {
     CHOICE.get().is_some_and(|choice| (choice.on)())
+}
+
+/// How it stands, for the F9 display: the player asked for it and sees nothing
+/// of what the log says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Stands {
+    /// Not asked for.
+    Off,
+    /// Asked for; the game gives no picture it can work on (a menu, a load).
+    Waits,
+    Works,
+    /// The log says why.
+    Refused,
+}
+
+static STANDS: AtomicU8 = AtomicU8::new(Stands::Off as u8);
+
+fn stands_now(now: Stands) {
+    STANDS.store(now as u8, Relaxed);
+}
+
+/// How it stands since the last picture.
+pub fn stands() -> Stands {
+    match STANDS.load(Relaxed) {
+        1 => Stands::Waits,
+        2 => Stands::Works,
+        3 => Stands::Refused,
+        _ => Stands::Off,
+    }
+}
+
+/// Why it cannot run in this start, for the row of the menu; the file alone is
+/// looked for, nothing is loaded.
+pub fn missing() -> Option<&'static str> {
+    static WHY: OnceLock<Option<&'static str>> = OnceLock::new();
+    *WHY.get_or_init(|| match files::state() {
+        files::State::Sound => None,
+        files::State::None => Some("Needs nvngx_dlssnr.dll in the folder streamline"),
+        files::State::Unsigned => Some("nvngx_dlssnr.dll has no valid NVIDIA signature"),
+    })
 }
 
 /// At the start, once Streamline has the device: what takes a moment is then
@@ -418,9 +459,11 @@ struct Session {
     refused: Option<Key>,
     /// When the model last worked.
     last: Option<Instant>,
+    /// Pictures in a row without a frame's depth and motion.
+    without: u32,
 }
 
-static SESSION: Mutex<Session> = Mutex::new(Session { options: None, made: None, refused: None, last: None });
+static SESSION: Mutex<Session> = Mutex::new(Session { options: None, made: None, refused: None, last: None, without: 0 });
 
 impl Session {
     fn stop(&mut self) {
@@ -463,12 +506,14 @@ pub(crate) unsafe fn over(
     if !wanted() {
         s.stop();
         (s.refused, s.options) = (None, None);
+        stands_now(Stands::Off);
         return None;
     }
     ngx::prepare(device);
     let options = *s.options.get_or_insert_with(options::read);
     if let Err(why) = ngx::neural() {
         once("not used", &why);
+        stands_now(Stands::Refused);
         return None;
     }
     // SAFETY: a plain question about a live texture.
@@ -476,6 +521,7 @@ pub(crate) unsafe fn over(
     let size = [desc.Width as u32, desc.Height];
     let key = Key { size, work: worked_at(size, options.neural_scale), format: desc.Format.0, hdr: white.is_some(), laid: options.neural_colour < 1.0 };
     if s.refused == Some(key) {
+        stands_now(Stands::Refused);
         return None;
     }
     let Some(inputs) = inputs else {
@@ -483,11 +529,20 @@ pub(crate) unsafe fn over(
         if s.last.is_some_and(|last| last.elapsed() > IDLE) {
             s.stop();
         }
+        stands_now(Stands::Waits);
+        // Said once where it lasts: without the frame's depth and motion it has
+        // nothing to go by.
+        s.without = s.without.saturating_add(1);
+        if s.without == 1800 {
+            once("waits", "the game's upscaler hands over no depth and motion (an upscaler has to be on, best DLSS)");
+        }
         return None;
     };
+    s.without = 0;
     let Some(seen) = seen_as(desc.Format, key.hdr).filter(|_| desc.SampleDesc.Count == 1 && desc.DepthOrArraySize == 1) else {
         s.refused = Some(key);
         once("not used", &format!("it does not take a picture of format {}", desc.Format.0));
+        stands_now(Stands::Refused);
         return None;
     };
     let made = match s.made.clone().filter(|made| made.key == key) {
@@ -511,12 +566,14 @@ pub(crate) unsafe fn over(
             if s.last.replace(Instant::now()).is_none() {
                 tracing::info!("neural rendering: works on the picture");
             }
+            stands_now(Stands::Works);
             Some((out, seen))
         }
         Err(why) => {
             s.stop();
             s.refused = Some(key);
             once("not used until it is switched off and on", &why);
+            stands_now(Stands::Refused);
             None
         }
     }

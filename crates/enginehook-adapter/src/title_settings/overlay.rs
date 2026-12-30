@@ -80,7 +80,13 @@ pub fn streamline_attach(open: &enginehook_d3d12::device::DeviceOpen) {
         switch: enginehook_settings::hub::switch_neural_rendering,
     });
     enginehook_d3d12::neural::begin(open.device());
-    model::set_no_streamline(streamline::no_dlss(), streamline::rays::missing(), streamline::no_generation(), streamline::no_reflex());
+    model::set_no_streamline(enginehook_settings::nvidia::Missing {
+        dlss: streamline::no_dlss(),
+        rays: streamline::rays::missing(),
+        generation: streamline::no_generation(),
+        reflex: streamline::no_reflex(),
+        neural: enginehook_d3d12::neural::missing(),
+    });
     crate::max_ray_tracing::change(open, &hub::settings());
 }
 
@@ -187,7 +193,13 @@ fn about(output: (u32, u32), windows: f32) -> panel::figures::About {
             // Asked for, but the last picture was plain DLSS's: a menu, a load, or the log says why.
             Upscaler::Dlss if hub::ray_reconstruction().is_some() => format!("DLSS {percent}% RR waits"),
             Upscaler::Dlss => format!("DLSS {percent}%"),
-        } + &enginehook_d3d12::streamline::generation::shown_for_one().map_or_else(String::new, |n| format!(" + {n:.1}x")),
+        } + &enginehook_d3d12::streamline::generation::shown_for_one().map_or_else(String::new, |n| format!(" + {n:.1}x"))
+            + match enginehook_d3d12::neural::stands() {
+                enginehook_d3d12::neural::Stands::Off => "",
+                enginehook_d3d12::neural::Stands::Waits => " DLSS 5 waits",
+                enginehook_d3d12::neural::Stands::Works => " + DLSS 5",
+                enginehook_d3d12::neural::Stands::Refused => " DLSS 5 refused",
+            },
         vsync: settings.present == PresentMode::Vsync,
         wanted: enginehook_settings::hud::panel_scale(output, windows, settings.counter_size),
         margin: enginehook_settings::hud::margin(output, windows),
