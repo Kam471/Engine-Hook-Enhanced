@@ -47,13 +47,13 @@ const READ_MS: u64 = 1_000;
 pub const LINE_MS: u64 = 60_000;
 /// A cause is not named again sooner than this, however often it returns.
 const AGAIN_MS: u64 = 120_000;
-/// At or above this share of the Windows video-memory budget, empty pools for
-/// GPU-written memory are given back. These are the blocks a frame reset (for
-/// example toggling the upscaler) would release; returning them on pressure
-/// avoids needing that manual reset to clear a "video memory is full" state.
-const GROOM_PERCENT: u64 = 97;
-/// How often a pressure groom may run while the process stays near the budget.
-const GROOM_RETRY_MS: u64 = 5_000;
+/// So many readings in a row (one a second) over the Windows video-memory
+/// budget, and the empty blocks of the pools for GPU-written memory are given
+/// back, as a frame reset does (for example another upscaler). A card that is
+/// merely full keeps them: the next frames make them anew, and that costs a hitch.
+const GROOM_AFTER: u32 = 10;
+/// Not again sooner than this.
+const GROOM_RETRY_MS: u64 = 120_000;
 
 const GIB: u64 = 1 << 30;
 /// Less commit left than this is close to the limit: the largest load burst
@@ -130,11 +130,9 @@ pub(crate) fn over_budget() -> bool {
     LAST[1].load(Ordering::Relaxed) > LAST[0].load(Ordering::Relaxed)
 }
 
-/// Whether local video-memory use leaves less than 3% of the Windows budget
-/// (or is already over it), in which case empty GPU-written pool blocks are
-/// given back on the next reserve pass.
-fn groom_wanted(usage: u64, budget: u64) -> bool {
-    budget != 0 && usage >= budget / 100 * GROOM_PERCENT
+/// The readings in a row over the budget, this one counted.
+fn readings_over(before: u32, usage: u64, budget: u64) -> u32 {
+    if budget != 0 && usage > budget { before.saturating_add(1) } else { 0 }
 }
 
 /// What the game held of the card's own memory and what Windows gives it,
@@ -435,7 +433,9 @@ pub(crate) struct Watch {
     warned: Warned,
     ledger: Ledger,
     late: late::Reader,
-    /// When the next pressure groom may ask for empty GPU-written blocks.
+    /// How long the game is over its budget, and when its empty GPU-written
+    /// blocks may be asked back again.
+    over: u32,
     next_groom: u64,
     governor: Option<super::governor::Governor>,
 }
@@ -455,6 +455,7 @@ impl Watch {
             warned: Warned::default(),
             ledger: Ledger::default(),
             late: late::Reader::new(),
+            over: 0,
             next_groom: 0,
         }
     }
@@ -483,14 +484,15 @@ impl Watch {
         // figures in place.
         let Ok(video) = self.budget.read() else { return };
         keep(&video, now);
-        if groom_wanted(video.local.usage, video.local.budget) && now >= self.next_groom {
+        self.over = readings_over(self.over, video.local.usage, video.local.budget);
+        if self.over >= GROOM_AFTER && now >= self.next_groom {
             self.next_groom = now + GROOM_RETRY_MS;
             if let Some(allocator) = &allocator {
                 allocator.give_back_written();
                 enginehook_contract::elog!(
                     perf,
                     info,
-                    "video memory near the Windows budget ({:.2} of {:.2} GiB): returning empty GPU-written heap blocks",
+                    "video memory over the Windows budget ({:.2} of {:.2} GiB): returning empty GPU-written heap blocks",
                     gib(video.local.usage),
                     gib(video.local.budget)
                 );

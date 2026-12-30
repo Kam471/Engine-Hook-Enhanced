@@ -2,7 +2,7 @@
 cd /d "%~dp0"
 if not exist "streamline\sl.dlss_d.dll" echo WARNING: streamline\sl.dlss_d.dll is missing, RR will stay off.
 if not exist "streamline\nvngx_dlssd.dll" echo WARNING: streamline\nvngx_dlssd.dll is missing, RR will stay off.
-set ENGINEHOOK_RR=1
+set ENGINEHOOK_RR=
 rem Adaptive 2x pacing. It only works with NVIDIA's own 2x frame generation, Reflex On and no FPS cap,
 rem and never while streamline\helper or streamline\mfg is installed.
 set EH_ADAPTIVE_2X=1

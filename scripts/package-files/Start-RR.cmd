@@ -1,12 +1,7 @@
 @echo off
+rem Ray Reconstruction is a row of the menu now: F10, Display. This file is here only to take the place of the older one,
+rem which kept it on whatever the menu said, and switched an experiment with the frame pacing on.
 cd /d "%~dp0"
-if not exist "streamline\nvngx_dlssd.dll" echo WARNING: streamline\nvngx_dlssd.dll is missing, RR will stay off. Run GET-FILES.cmd.
-set ENGINEHOOK_RR=1
-rem Adaptive 2x pacing. It only works with NVIDIA's own 2x frame generation, Reflex On and no FPS cap,
-rem and never while streamline\helper or streamline\mfg is installed.
-set EH_ADAPTIVE_2X=1
-set EH_LEAD_US=2000
-set EH_HOLD_US=2000
-if not defined EH_EXE set EH_EXE=enginehook.exe
-%EH_EXE%
-pause
+set ENGINEHOOK_RR=
+set EH_ADAPTIVE_2X=
+start "" enginehook.exe

@@ -145,29 +145,22 @@ pub(super) fn report(pad: Sony, bluetooth: bool, length: usize, out: &Out, first
             // With the haptics player driving the actuators, the title's grip
             // motors are mixed into its haptic stream as a hum instead. Leave
             // the rumble-emulation bits and bytes clear; trigger effects and
-            // the light bar still go out normally. An off trigger in this mode
-            // sends a zeroed effect and no flag, so it cannot start a trigger
-            // motor alongside the audio.
+            // the light bar still go out normally. An off trigger is said to be
+            // off, without its motor: a pad that is told nothing keeps the effect
+            // it had, and the resistance of a weapon stayed behind.
             let mut flags = if out.haptics { 0 } else { dualsense::RUMBLE };
             if !out.haptics {
                 b[dualsense::MOTORS] = high;
                 b[dualsense::MOTORS + 1] = low;
             }
-            let effect = |side: Side, level| -> Option<[u8; 11]> {
-                match (out.triggers[side as usize], out.haptics) {
-                    (Trigger::Off, true) => None,
-                    (Trigger::Off, false) => Some(encode(motor(level))),
-                    (effect, _) => Some(encode(effect)),
-                }
+            let effect = |side: Side, level| match out.triggers[side as usize] {
+                Trigger::Off if out.haptics => encode(Trigger::Off),
+                Trigger::Off => encode(motor(level)),
+                effect => encode(effect),
             };
-            if let Some(bytes) = effect(Side::Right, right) {
-                flags |= dualsense::RIGHT_TRIGGER;
-                b[dualsense::RIGHT_EFFECT..][..11].copy_from_slice(&bytes);
-            }
-            if let Some(bytes) = effect(Side::Left, left) {
-                flags |= dualsense::LEFT_TRIGGER;
-                b[dualsense::LEFT_EFFECT..][..11].copy_from_slice(&bytes);
-            }
+            flags |= dualsense::RIGHT_TRIGGER | dualsense::LEFT_TRIGGER;
+            b[dualsense::RIGHT_EFFECT..][..11].copy_from_slice(&effect(Side::Right, right));
+            b[dualsense::LEFT_EFFECT..][..11].copy_from_slice(&effect(Side::Left, left));
             if let Some(speaker) = out.speaker.filter(|_| bluetooth) {
                 flags |= dualsense::SOUND_PATH;
                 if speaker {
@@ -247,14 +240,14 @@ mod tests {
     fn the_speaker_is_opened_and_given_back_over_bluetooth_alone() {
         let out = |speaker| Out { haptics: true, speaker, light: Some([1, 2, 3]), ..Out::default() };
         let r = report(Sony::DualSense, true, 78, &out(Some(true)), false);
-        assert_eq!((r[3], r[4], r[3 + 5], r[3 + 7], r[3 + 37]), (0xA0, 0x84, 0x64, 0x30, 0x02));
+        assert_eq!((r[3], r[4], r[3 + 5], r[3 + 7], r[3 + 37]), (0xAC, 0x84, 0x64, 0x30, 0x02));
         assert_eq!(&r[74..78], &crc32(&[&[0xA2], &r[..74]]).to_le_bytes());
         let r = report(Sony::DualSense, true, 78, &out(Some(false)), false);
-        assert_eq!((r[3], r[4], r[3 + 7]), (0x80, 0x04, 0x00), "back to the jack");
+        assert_eq!((r[3], r[4], r[3 + 7]), (0x8C, 0x04, 0x00), "back to the jack");
         let r = report(Sony::DualSense, true, 78, &out(None), false);
-        assert_eq!((r[3], r[4]), (0x00, 0x04));
+        assert_eq!((r[3], r[4]), (0x0C, 0x04));
         let r = report(Sony::DualSense, false, 48, &out(Some(true)), false);
-        assert_eq!((r[1], r[2]), (0x00, 0x04), "the cable has an audio device of its own");
+        assert_eq!((r[1], r[2]), (0x0C, 0x04), "the cable has an audio device of its own");
     }
 
     #[test]
@@ -342,16 +335,16 @@ mod tests {
         };
         for (bluetooth, block) in [(false, 1), (true, 3)] {
             let r = report(Sony::DualSense, bluetooth, 78, &out, true);
-            assert_eq!(r[block], dualsense::RIGHT_TRIGGER, "no rumble bits; right trigger only");
+            assert_eq!(r[block], dualsense::RIGHT_TRIGGER | dualsense::LEFT_TRIGGER, "no rumble bits; both triggers are said");
             assert_eq!((r[block + 2], r[block + 3]), (0, 0), "grip motor bytes stay clear");
             assert_eq!(r[block + 10..][..11], encode(weapon), "right trigger effect kept");
-            assert!(r[block + 21..][..11].iter().all(|&b| b == 0), "off left trigger stays clear");
+            assert_eq!(r[block + 21..][..11], encode(Trigger::Off), "the left one is let go, and its motor rests");
             assert_eq!(r[block + 1], dualsense::LIGHT_BAR, "light bar still set");
             assert_eq!(&r[block + 44..block + 47], &[0x11, 0x22, 0x33]);
         }
         let quiet = report(Sony::DualSense, false, 48, &Out { haptics: true, ..Out::default() }, false);
-        assert_eq!(quiet[1], 0, "haptics with nothing else sends no output flags");
-        assert!(quiet[2..48].iter().all(|&b| b == 0));
+        assert_eq!(quiet[1], dualsense::RIGHT_TRIGGER | dualsense::LEFT_TRIGGER, "both triggers let go, nothing else");
+        assert_eq!((&quiet[11..22], &quiet[22..33]), (&encode(Trigger::Off)[..], &encode(Trigger::Off)[..]));
         let before = Out { haptics: true, ..Out::default() };
         let after = Out { haptics: false, ..Out::default() };
         assert!(due(&before, &after, Some(std::time::Duration::ZERO)), "leaving haptics mode goes out at once");

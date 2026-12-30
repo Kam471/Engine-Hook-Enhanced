@@ -854,12 +854,10 @@ pub(crate) fn step<T: Copy + PartialEq>(all: &[T], now: T, forward: bool) -> T {
 }
 
 impl Settings {
-    /// The model of Ray Reconstruction this run is asked for: the row's, or F
-    /// where the row is off and `ENGINEHOOK_RR=1` asks (Start-RR.cmd).
+    /// The model of Ray Reconstruction: the row's alone. (`ENGINEHOOK_RR=1` of
+    /// the older Start-RR.cmd kept it on where a player switched it off in F10.)
     pub fn rays(&self) -> Option<u32> {
-        static ASKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let asked = || *ASKED.get_or_init(|| std::env::var("ENGINEHOOK_RR").as_deref() == Ok("1"));
-        self.ray_reconstruction.model().or_else(|| asked().then_some(6))
+        self.ray_reconstruction.model()
     }
 
     /// Whether this start draws hair finer: the row, and DLSS to make the picture.

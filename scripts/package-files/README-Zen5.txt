@@ -15,7 +15,6 @@ Start
 2. For DLSS, frame generation and Ray Reconstruction: double-click GET-FILES.cmd.
    It downloads NVIDIA's files from NVIDIA's own GitHub page and checks them.
 3. Double-click enginehook.exe, choose the folder of your game and press Play.
-   Start-RR.cmd does the same with Ray Reconstruction asked for.
 4. The first start converts the game data and prepares the shaders. That takes long.
 
 Update: close the game, copy your saves, unpack over the old folder, keep "data".

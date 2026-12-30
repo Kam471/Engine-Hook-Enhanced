@@ -138,11 +138,11 @@ fn a_window_nobody_read_is_left_out() {
 }
 
 #[test]
-fn pressure_groom_starts_before_the_os_budget_and_ignores_a_zero_one() {
-    assert!(!groom_wanted(6 * GIB, 0));
-    assert!(!groom_wanted(6 * GIB, 7 * GIB), "about 86% is not pressure");
-    assert!(groom_wanted(7 * GIB, 7 * GIB), "at the budget");
-    assert!(groom_wanted(7 * GIB + 100, 7 * GIB), "over the budget");
-    assert!(groom_wanted(6790 * (1 << 20), 7000 * (1 << 20)), "97% is pressure");
-    assert!(!groom_wanted(6789 * (1 << 20), 7000 * (1 << 20)), "below 97% is not");
+fn only_a_game_that_stays_over_its_budget_gives_its_empty_blocks_back() {
+    let after = |usages: &[u64]| usages.iter().fold(0, |before, usage| readings_over(before, *usage, 7 * GIB));
+    assert_eq!(after(&[7 * GIB; 20]), 0, "full is not over");
+    assert_eq!(after(&[8 * GIB; 3]), 3);
+    assert_eq!(after(&[8 * GIB, 8 * GIB, 6 * GIB]), 0, "a peak goes by");
+    assert!(after(&[8 * GIB; 10]) >= GROOM_AFTER);
+    assert_eq!(readings_over(5, 8 * GIB, 0), 0, "no budget known");
 }

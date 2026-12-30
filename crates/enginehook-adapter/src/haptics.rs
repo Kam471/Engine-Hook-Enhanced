@@ -875,6 +875,12 @@ pub unsafe fn install(image_base: usize) {
         tracing::info!("haptics: off (ENGINEHOOK_DS_HAPTICS=0); DualSense uses ordinary rumble");
         return;
     }
+    // Without the pad nothing of the title is touched and nothing looks for one
+    // every other second, as in EngineHook itself.
+    if setting != HapticsSetting::On && !enginehook_pads::dualsense_present() {
+        tracing::info!("haptics: no DualSense at the start; ordinary rumble (one that is connected later has it from the next start)");
+        return;
+    }
     let raw = env_first(&["ENGINEHOOK_HAPTICS_GAIN_DB", "LARP_HAPTICS_GAIN_DB"]);
     let default_db = if crate::feel::installed() { PS5_GAIN_DEFAULT_DB } else { DEFAULT_GAIN_DB };
     let db = parse_gain_db(raw.as_deref(), default_db);
