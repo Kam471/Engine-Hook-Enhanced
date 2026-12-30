@@ -80,6 +80,14 @@ fn word(read: &(ID3D12Resource, D3D12_PLACED_SUBRESOURCE_FOOTPRINT), at: [u32; 2
 #[test]
 fn the_rays_of_a_picture_come_through_as_they_were() {
     let device = enginehook_contract::test_card::warp().device();
+    // The title's tables count in views of 32 bytes, as NVIDIA's cards have them;
+    // the software adapter of some Windows versions has larger ones.
+    // SAFETY: a plain query on a live device.
+    let step = unsafe { device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) };
+    if step != crate::descriptor::ENGINE_DESCRIPTOR_BYTES {
+        eprintln!("SKIPPED: the software adapter's views have {step} bytes, the title's 32");
+        return;
+    }
     let heap = identity::create(&device, 0x7_0000_0000, u64::from(VIEWS_OF_TITLE) * 32, VIEWS_OF_TITLE).expect("the view heap");
     let root = root(&device);
     assert!(picture(SIZE, 1).is_none(), "not armed");
