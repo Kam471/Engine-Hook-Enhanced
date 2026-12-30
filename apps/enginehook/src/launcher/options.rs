@@ -68,7 +68,7 @@ pub(super) fn groups(unsupported: bool) -> Vec<Group> {
     use Field::{Fsr4Model, Internal, Language, OverlayScale, PerfOverlay, Present, RenderScale, Subtitles};
     let group = |name, note: &'static str, items| Group { name, note: note.into(), warns: false, items };
     let set = |fields: &[Field]| fields.iter().map(|&f| Item::Setting(f)).collect::<Vec<_>>();
-    let mut display = set(&[Field::FpsCap, Present, Internal, Field::Upscaler, RenderScale, Fsr4Model, Field::DlssModel, Field::FrameGeneration, Field::FrameMaker, Field::RayReconstruction, Field::BeerRawReflections, Field::NeuralRendering, Field::FineHair, Field::Reflex, Field::AntiLag]);
+    let mut display = set(&[Field::FpsCap, Present, Internal, Field::Upscaler, RenderScale, Fsr4Model, Field::DlssModel, Field::FrameGeneration, Field::FrameMaker, Field::RayReconstruction, Field::RrPreset, Field::BeerRawReflections, Field::NeuralRendering, Field::FineHair, Field::Reflex, Field::AntiLag]);
     display.push(Item::Pad(&FULLSCREEN));
     let mut game = set(&[Language, Subtitles, Field::FirstPerson, Field::FirstPersonFov, PerfOverlay, Field::OverlayCorner, Field::CounterSize, OverlayScale, Field::InterfaceLanguage]);
     game.push(Item::SkipIntro);

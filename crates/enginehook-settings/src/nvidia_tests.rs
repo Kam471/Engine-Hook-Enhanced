@@ -11,7 +11,7 @@ fn dlss() -> Settings {
 #[test]
 fn every_choice_is_a_row_and_a_key_of_the_file() {
     let rows = Tab::Display.own_rows();
-    for field in [Field::DlssModel, Field::FrameGeneration, Field::FrameMaker, Field::Reflex] {
+    for field in [Field::DlssModel, Field::RrPreset, Field::FrameGeneration, Field::FrameMaker, Field::Reflex] {
         assert!(rows.contains(&field), "{field:?}");
         let about = layout::about_text(&dlss(), field);
         assert!(!about.is_empty() && about.len() <= knobs::ABOUT_MAX, "{about}");
@@ -26,7 +26,7 @@ fn every_choice_is_a_row_and_a_key_of_the_file() {
         assert_eq!(settings, dlss());
     }
     assert_eq!(file::parse("upscaler = dlss").map(|s| s.upscaler), Ok(Upscaler::Dlss));
-    for bad in ["dlss_model = z", "frame_generation = 5x", "frame_maker = both", "reflex = maybe", "streamline = 1"] {
+    for bad in ["dlss_model = z", "rr_preset = a", "frame_generation = 5x", "frame_maker = both", "reflex = maybe", "streamline = 1"] {
         assert!(file::parse(bad).is_err(), "{bad}");
     }
 }
@@ -48,6 +48,15 @@ fn frame_generation_and_reflex_change_at_once_and_the_model_with_the_picture() {
     assert_eq!(Field::DlssModel.applies(), Applies::TitleReset);
     assert_eq!(FrameGeneration::ALL.map(FrameGeneration::generated), [0, 1, 2, 3]);
     assert_eq!(Reflex::ALL.map(Reflex::number), [0, 1, 2]);
+}
+
+#[test]
+fn the_models_have_nvidias_numbers() {
+    assert_eq!(DlssModel::ALL.map(DlssModel::number), [0, 10, 11, 12, 13]);
+    assert_eq!(RrPreset::ALL.map(RrPreset::number), [6, 5, 4]);
+    assert_eq!(Settings::default().rr_preset, RrPreset::F, "NVIDIA's own default");
+    assert_eq!(file::parse("ray_reconstruction = on").map(|s| s.rr_preset), Ok(RrPreset::F), "an older file");
+    assert_eq!(Field::RrPreset.applies(), Applies::NextLaunch);
 }
 
 #[test]

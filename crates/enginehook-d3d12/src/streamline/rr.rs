@@ -3,7 +3,7 @@
 //! A request alone is never reported as active: only an accepted evaluation is.
 use std::path::Path;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed};
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
     ID3D12GraphicsCommandList,
@@ -26,8 +26,21 @@ static OPTIONS: OnceLock<abi::SlDlssdSetOptions> = OnceLock::new();
 static MADE: AtomicU64 = AtomicU64::new(0);
 static MISSED: AtomicU64 = AtomicU64::new(0);
 
+/// The model asked for, `sl::DLSSDPreset`'s number of it.
+static PRESET: AtomicU32 = AtomicU32::new(abi::DLSSD_PRESET_F);
+
+fn known(preset: u32) -> u32 {
+    if (abi::DLSSD_PRESET_D..=abi::DLSSD_PRESET_F).contains(&preset) { preset } else { abi::DLSSD_PRESET_F }
+}
+
+/// The letter NVIDIA calls it by.
+fn letter() -> char {
+    char::from(b'A' + (PRESET.load(Relaxed) - 1) as u8)
+}
+
 /// Called from the launcher's settings snapshot before Streamline starts.
-pub fn request_rr(enable: bool) {
+pub fn request_rr(enable: bool, preset: u32) {
+    PRESET.store(known(preset), Relaxed);
     if enable {
         let _ = STATUS.compare_exchange(OFF, WAITING, Relaxed, Relaxed);
     }
@@ -40,7 +53,7 @@ pub fn rr_status() -> &'static str {
         UNAVAILABLE => "RR runtime unavailable",
         CAMERA => "Waiting for camera",
         GUIDES => "Waiting for guides",
-        ACTIVE => "Active (preset E)",
+        ACTIVE => "Active",
         FAILED => "Fallback to DLSS SR",
         _ => "Off",
     }
@@ -95,7 +108,8 @@ pub(super) fn attach(sl: &Sl, supported: bool) {
             let _ = OPTIONS.set(set_options);
             STATUS.store(CAMERA, Relaxed);
             tracing::info!(
-                "ray reconstruction: preset E requested, waiting for camera and material guides"
+                preset = %letter(),
+                "ray reconstruction: requested, waiting for camera and material guides"
             );
         }
         Ok(_) => unavailable("null slDLSSDSetOptions"),
@@ -106,6 +120,13 @@ pub(super) fn attach(sl: &Sl, supported: bool) {
 /// The matching RR viewport is never used by DLSS SR or frame generation.
 pub(super) fn viewport(id: u32) -> abi::ViewportHandle {
     abi::ViewportHandle::new(id + super::dlss::VIEWPORTS)
+}
+
+#[cfg(test)]
+#[test]
+fn only_the_presets_nvidia_still_has_are_asked_for() {
+    assert_eq!([4, 5, 6].map(known), [4, 5, 6]);
+    assert_eq!([0, 3, 7, 13].map(known), [abi::DLSSD_PRESET_F; 4]);
 }
 
 #[cfg(test)]
@@ -192,7 +213,7 @@ impl Frame<'_> {
             world_to_camera_view,
             camera_view_to_world,
             alpha_upscaling_enabled: abi::FALSE,
-            presets: [abi::DLSSD_PRESET_E; 6],
+            presets: [PRESET.load(Relaxed); 6],
         };
         let viewport = viewport(self.id);
         let constants = request.constants(
@@ -265,7 +286,7 @@ impl Frame<'_> {
         STATUS.store(ACTIVE, Relaxed);
         let count = MADE.fetch_add(1, Relaxed) + 1;
         if count == 1 || count == 120 || count.is_multiple_of(120) {
-            tracing::info!(evaluated = count, missed = MISSED.load(Relaxed), distances = distance.is_some(), render = ?request.render, output = ?request.size, "ray reconstruction: preset E evaluated");
+            tracing::info!(preset = %letter(), evaluated = count, missed = MISSED.load(Relaxed), distances = distance.is_some(), render = ?request.render, output = ?request.size, "ray reconstruction: evaluated");
         }
         true
     }

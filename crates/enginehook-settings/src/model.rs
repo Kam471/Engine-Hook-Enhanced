@@ -11,7 +11,7 @@ pub use crate::cap::FpsCap;
 use crate::effects::Effect;
 use crate::hdr::HdrKnob;
 pub use crate::first_person::FirstPersonFov;
-pub use crate::nvidia::{DlssModel, FrameGeneration, FrameMaker, Reflex};
+pub use crate::nvidia::{DlssModel, FrameGeneration, FrameMaker, Reflex, RrPreset};
 pub use crate::texture_detail::TextureDetail;
 use crate::knobs::{KNOB_COUNT, KNOBS};
 use crate::profiles::Profile;
@@ -599,8 +599,10 @@ pub struct Settings {
     pub frame_generation: FrameGeneration,
     /// What makes the generated frames (next launch).
     pub frame_maker: FrameMaker,
-    /// DLSS Ray Reconstruction preset E (next launch).
+    /// DLSS Ray Reconstruction (next launch).
     pub ray_reconstruction: bool,
+    /// The model it runs (next launch).
+    pub rr_preset: RrPreset,
     /// Beer-compatible raw reflection inputs (next launch, requires RR).
     pub beer_raw_reflections: bool,
     /// NVIDIA's neural rendering on the finished picture (at once).
@@ -709,6 +711,7 @@ impl Default for Settings {
             frame_generation: FrameGeneration::Off,
             frame_maker: FrameMaker::Sm86,
             ray_reconstruction: false,
+            rr_preset: RrPreset::F,
             beer_raw_reflections: false,
             neural_rendering: false,
             fine_hair: true,
@@ -763,6 +766,7 @@ pub enum Field {
     FrameGeneration,
     FrameMaker,
     RayReconstruction,
+    RrPreset,
     BeerRawReflections,
     NeuralRendering,
     FineHair,
@@ -805,7 +809,7 @@ impl Field {
             // The title asks the locale once at boot; language and
             // subtitles go into the settings the title applies at boot
             // (`policy/profile-override`).
-          Field::Language | Field::Subtitles | Field::AntiLag | Field::FrameMaker | Field::RayReconstruction | Field::BeerRawReflections | Field::FineHair | Field::HdrOutput | Field::Effect(_) => {
+          Field::Language | Field::Subtitles | Field::AntiLag | Field::FrameMaker | Field::RayReconstruction | Field::RrPreset | Field::BeerRawReflections | Field::FineHair | Field::HdrOutput | Field::Effect(_) => {
                 Applies::NextLaunch
             }
             // One choice, taken inside the title's reset (`upscale/choice`).
@@ -914,6 +918,7 @@ impl Settings {
             Field::FrameGeneration => self.frame_generation = step(&FrameGeneration::ALL, self.frame_generation, forward),
             Field::FrameMaker => self.frame_maker = step(&FrameMaker::ALL, self.frame_maker, forward),
             Field::RayReconstruction => self.ray_reconstruction = !self.ray_reconstruction,
+            Field::RrPreset => self.rr_preset = step(&RrPreset::ALL, self.rr_preset, forward),
             Field::BeerRawReflections => self.beer_raw_reflections = !self.beer_raw_reflections,
             Field::NeuralRendering => self.neural_rendering = !self.neural_rendering,
             Field::FineHair => self.fine_hair = !self.fine_hair,
@@ -977,6 +982,7 @@ impl Settings {
             Field::FrameGeneration => FrameGeneration::ALL.iter().map(|&v| with(&|s| s.frame_generation = v)).collect(),
             Field::FrameMaker => FrameMaker::ALL.iter().map(|&v| with(&|s| s.frame_maker = v)).collect(),
             Field::RayReconstruction => [false, true].iter().map(|&v| with(&|s| s.ray_reconstruction = v)).collect(),
+            Field::RrPreset => RrPreset::ALL.iter().map(|&v| with(&|s| s.rr_preset = v)).collect(),
             Field::BeerRawReflections => [false, true].iter().map(|&v| with(&|s| s.beer_raw_reflections = v)).collect(),
             Field::NeuralRendering => [false, true].iter().map(|&v| with(&|s| s.neural_rendering = v)).collect(),
             Field::FineHair => [false, true].iter().map(|&v| with(&|s| s.fine_hair = v)).collect(),
@@ -1078,6 +1084,7 @@ impl Settings {
             Field::FrameGeneration => self.frame_generation = default.frame_generation,
             Field::FrameMaker => self.frame_maker = default.frame_maker,
             Field::RayReconstruction => self.ray_reconstruction = default.ray_reconstruction,
+            Field::RrPreset => self.rr_preset = default.rr_preset,
             Field::BeerRawReflections => self.beer_raw_reflections = default.beer_raw_reflections,
             Field::NeuralRendering => self.neural_rendering = default.neural_rendering,
             Field::FineHair => self.fine_hair = default.fine_hair,

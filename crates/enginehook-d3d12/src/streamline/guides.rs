@@ -59,7 +59,7 @@ static SIX: AtomicU64 = AtomicU64::new(0);
 static DRAWS: AtomicU64 = AtomicU64::new(0);
 static MISSES: AtomicU64 = AtomicU64::new(0);
 static SUCCESSES: AtomicU64 = AtomicU64::new(0);
-static STOOD_IN: AtomicU64 = AtomicU64::new(0);
+static LATE: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
     static PENDING: Cell<Option<(usize, Pass)>> = const { Cell::new(None) };
@@ -259,18 +259,14 @@ struct Kit {
 // SAFETY: D3D12 COM objects are free-threaded. The mutex serializes recording.
 unsafe impl Send for Kit {}
 
-/// The pictures of the last whole frame, for one that lacks its own.
-struct Last {
-    number: u64,
-    render: [u32; 2],
-    missed: u32,
-    made: Decoded,
-}
-
 struct Frame {
     pass: Option<Pass>,
     prior_binding: Option<Pass>,
-    last: Option<Last>,
+    /// The frame decoded last, and which of its copies are recorded: the title records on several
+    /// threads, and one can come to the end of its opaque pass after the upscale was recorded.
+    late: Option<(Pass, u8)>,
+    /// The last frame all three copies were recorded for, in time or late.
+    whole: u64,
     mask: u8,
     drawn: bool,
     kit: Option<Kit>,
@@ -279,7 +275,8 @@ struct Frame {
 static FRAME: Mutex<Frame> = Mutex::new(Frame {
     pass: None,
     prior_binding: None,
-    last: None,
+    late: None,
+    whole: 0,
     mask: 0,
     drawn: false,
     kit: None,
@@ -445,17 +442,18 @@ impl Kit {
         if self.sets[at].as_ref().is_none_or(|s| s.size != pass.size) {
             let input = || self.texture(pass.size, DXGI_FORMAT_R8G8B8A8_TYPELESS);
             let output = || self.texture(pass.size, DXGI_FORMAT_R16G16B16A16_FLOAT);
-            let set = Set {
-                size: pass.size,
-                snapshot: [input()?, input()?, input()?],
-                decoded: Decoded {
-                    albedo: output()?,
-                    specular: output()?,
-                    normal_roughness: output()?,
-                    distance: None,
-                },
-                distance: self.texture(pass.size, DXGI_FORMAT_R16_FLOAT)?,
+            // One group of decoded pictures for all sets: each is written and read in the same
+            // list, and the lists run one behind the other. (Four of them were 170 MiB at
+            // 1706x960, which a card of 10 GB does not have to spare.)
+            let made = self.sets.iter().flatten().find(|s| s.size == pass.size).map(|s| (s.decoded.clone(), s.distance.clone()));
+            let (decoded, distance) = match made {
+                Some(made) => made,
+                None => (
+                    Decoded { albedo: output()?, specular: output()?, normal_roughness: output()?, distance: None },
+                    self.texture(pass.size, DXGI_FORMAT_R16_FLOAT)?,
+                ),
             };
+            let set = Set { size: pass.size, snapshot: [input()?, input()?, input()?], decoded, distance };
             if let Some(old) = self.sets[at].replace(set) {
                 self.old.push((self.sequence, old));
             }
@@ -618,6 +616,7 @@ pub(crate) fn capture(list: &ID3D12GraphicsCommandList7, barriers: &[D3D12_TEXTU
         let mut frame = held(&FRAME);
         let now = super::numbers::being_drawn();
         if now == 0 {
+            capture_late(&mut frame, list, barriers, i, source);
             continue;
         }
         // A worker may record the end transition before the worker that
@@ -650,18 +649,9 @@ pub(crate) fn capture(list: &ID3D12GraphicsCommandList7, barriers: &[D3D12_TEXTU
         {
             continue;
         }
-        // SAFETY: the live resource comes from this very barrier, never
-        // reconstructed from an old descriptor's numeric identity.
-        let d = unsafe { source.GetDesc() };
-        if !shape(&d)
-            || [d.Width as u32, d.Height] != pass.size
-            || !matches!(
-                d.Format,
-                DXGI_FORMAT_R8G8B8A8_TYPELESS
-                    | DXGI_FORMAT_R8G8B8A8_UNORM
-                    | DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
-            )
-        {
+        // (The live resource comes from this very barrier, never
+        // reconstructed from an old descriptor's numeric identity.)
+        if !material(source, pass.size) {
             continue;
         }
         if frame.pass != Some(pass) {
@@ -670,7 +660,12 @@ pub(crate) fn capture(list: &ID3D12GraphicsCommandList7, barriers: &[D3D12_TEXTU
             frame.drawn = false;
         }
         match snapshot(&mut frame.kit, list, pass, index, source) {
-            Ok(()) => frame.mask |= 1 << index,
+            Ok(()) => {
+                frame.mask |= 1 << index;
+                if frame.mask == 7 {
+                    frame.whole = pass.frame;
+                }
+            }
             Err(why) => {
                 frame.mask = 0;
                 frame.pass = None;
@@ -681,6 +676,36 @@ pub(crate) fn capture(list: &ID3D12GraphicsCommandList7, barriers: &[D3D12_TEXTU
             }
         }
     }
+}
+
+/// A material of the frame decoded last whose thread came to it after the upscale was recorded.
+/// Its copy still runs before the decoding does: only what the frame lacks, each once, and only
+/// while the sets are at that frame.
+fn capture_late(frame: &mut Frame, list: &ID3D12GraphicsCommandList7, barriers: &[D3D12_TEXTURE_BARRIER], at: usize, source: &ID3D12Resource) {
+    let Some((pass, mask)) = frame.late else { return };
+    let Some(index) = pass.material.iter().position(|id| *id == source.as_raw() as usize) else { return };
+    if mask & 1 << index != 0
+        || frame.kit.as_ref().is_some_and(|kit| kit.frame > pass.frame)
+        || barriers[..at].iter().any(|prev| prev.pResource.as_ref() == Some(source))
+        || !material(source, pass.size)
+        || snapshot(&mut frame.kit, list, pass, index, source).is_err()
+    {
+        return;
+    }
+    let mask = mask | 1 << index;
+    frame.late = Some((pass, mask));
+    if mask == 7 {
+        frame.whole = frame.whole.max(pass.frame);
+    }
+}
+
+/// Whether `source` is a material target of a pass of `size`.
+fn material(source: &ID3D12Resource, size: [u32; 2]) -> bool {
+    // SAFETY: the live resource of a barrier that is being recorded.
+    let d = unsafe { source.GetDesc() };
+    shape(&d)
+        && [d.Width as u32, d.Height] == size
+        && matches!(d.Format, DXGI_FORMAT_R8G8B8A8_TYPELESS | DXGI_FORMAT_R8G8B8A8_UNORM | DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)
 }
 
 fn take_drawn(frame: &mut Frame) -> Option<Pass> {
@@ -704,12 +729,22 @@ fn follows(prior: u64, now: u64) -> bool {
     now.checked_sub(prior).is_some_and(|gap| (1..=REMEMBERED).contains(&gap))
 }
 
-/// So many frames in a row may take the pictures of the last whole one. Without that a single
-/// frame went to DLSS SR and Ray Reconstruction began again from nothing: a flash of noise.
-const STAND_INS: u32 = 2;
-fn stands_in(last: (u64, [u32; 2], u32), number: u64, render: [u32; 2], reset: bool) -> bool {
-    let (from, size, missed) = last;
-    !reset && size == render && missed < STAND_INS && follows(from, number)
+/// The pass to decode for the upscale `number`, and whether all its copies are recorded already.
+///
+/// With some still to come the frame is decoded all the same, if the last frames were whole: the
+/// card runs the title's lists in the frame's order, so a copy recorded late still lies before the
+/// decoding. A copy that never comes leaves what the set held a few frames ago, for
+/// [`REMEMBERED`] frames at most; then DLSS SR takes over. (Until then one thread that came late
+/// sent a frame to SR, and Ray Reconstruction began again from nothing: reflections that pulse.)
+fn chosen(pass: Option<Pass>, prior: Option<Pass>, whole: u64, number: u64, mask: u8, render: [u32; 2]) -> Option<(Pass, bool)> {
+    if let Some(pass) = pass.filter(|p| usable(*p, number, mask, render)) {
+        return Some((pass, true));
+    }
+    if number == 0 || !follows(whole, number) {
+        return None;
+    }
+    let pass = pass.or_else(|| prior.filter(|p| follows(p.frame, number)).map(|p| Pass { frame: number, ..p }))?;
+    usable(pass, number, 7, render).then_some((pass, false))
 }
 
 pub(super) fn decode(
@@ -727,21 +762,24 @@ pub(super) fn decode(
         frame.prior_binding = Some(known);
     }
     let mask = std::mem::take(&mut frame.mask);
-    let Some(pass) = pass.filter(|p| usable(*p, number, mask, request.render)) else {
+    let found = chosen(pass, frame.prior_binding, frame.whole, number, mask, request.render);
+    // What this frame still lacks is taken as it comes ([`capture_late`]).
+    frame.late = found.map(|(pass, _)| (pass, mask)).or(pass.map(|pass| (pass, mask)));
+    let Some((pass, in_time)) = found else {
         let missed = MISSES.fetch_add(1, Relaxed);
         if missed < 3 || missed.is_multiple_of(100) {
             tracing::info!(number, mask, render = ?request.render, source = ?pass.map(|p| (p.frame, p.size)),
                 six_targets = SIX.load(Relaxed), matching = MATCHES.load(Relaxed), stale = WRONG_FRAME.load(Relaxed), opaque_draws = DRAWS.load(Relaxed),
                 "RR guides: waiting for same-frame albedo, normal and specular captures");
         }
-        let last = frame.last.as_mut().filter(|l| view.known && stands_in((l.number, l.render, l.missed), number, request.render, request.reset))?;
-        last.missed += 1;
-        let times = STOOD_IN.fetch_add(1, Relaxed) + 1;
-        if times <= 5 || times.is_multiple_of(50) {
-            tracing::info!(number, mask, from = last.number, times, "RR guides: the last frame's stand in for this one's");
-        }
-        return Some(last.made.clone());
+        return None;
     };
+    if !in_time {
+        let times = LATE.fetch_add(1, Relaxed) + 1;
+        if times <= 3 || times.is_multiple_of(1000) {
+            tracing::info!(number, mask, whole = frame.whole, times, "RR guides: decoded with copies still to be recorded");
+        }
+    }
     if !view.known {
         return None;
     }
@@ -770,12 +808,14 @@ pub(super) fn decode(
     constants[18] = if distance.is_some() { HAS_DISTANCE } else { 0 }
         | if format.is_some() { HAS_DEPTH } else { 0 }
         | if request.depth_inverted() { DEPTH_INVERTED } else { 0 };
-    let out = frame.kit.as_ref()?.dispatch(list, pass, constants, format.map(|format| (&*depth, format)), distance)?;
+    // (The frame's set, also when none of its copies is recorded yet.)
+    let kit = frame.kit.as_mut()?;
+    kit.begin(pass).ok()?;
+    let out = kit.dispatch(list, pass, constants, format.map(|format| (&*depth, format)), distance)?;
     if SUCCESSES.fetch_add(1, Relaxed) == 0 {
         tracing::info!(number, source = ?pass.size, render = ?request.render, distances = distance.is_some(), flags = request.flags,
             "RR guides: decoded albedo, specular and packed normals/roughness from opaque pass");
     }
-    frame.last = Some(Last { number, render: request.render, missed: 0, made: out.clone() });
     Some(out)
 }
 
@@ -793,7 +833,8 @@ mod tests {
         let mut frame = Frame {
             pass: Some(pass),
             prior_binding: Some(Pass { frame: 122, ..pass }),
-            last: None,
+            late: None,
+            whole: 0,
             mask: 7,
             drawn: false,
             kit: None,
@@ -811,14 +852,21 @@ mod tests {
     }
 
     #[test]
-    fn the_last_pictures_stand_in_for_a_frame_or_two_of_the_same_view() {
+    fn copies_recorded_late_do_not_stop_a_frame() {
         let size = [1706, 960];
-        assert!(stands_in((10, size, 0), 11, size, false));
-        assert!(stands_in((10, size, 1), 12, size, false));
-        assert!(!stands_in((10, size, 2), 13, size, false), "not for a third");
-        assert!(!stands_in((10, size, 0), 11, size, true), "not over a cut");
-        assert!(!stands_in((10, size, 0), 11, [1280, 720], false));
-        assert!(!stands_in((10, size, 0), 20, size, false));
+        let pass = |frame| Pass { frame, size, material: [1, 2, 3] };
+        // All in time.
+        assert!(chosen(Some(pass(20)), None, 0, 20, 7, size) == Some((pass(20), true)));
+        // One of three still to come (a player's log: mask 3), the frame before was whole.
+        assert!(chosen(Some(pass(20)), Some(pass(20)), 19, 20, 3, size) == Some((pass(20), false)));
+        // Nothing of the pass is recorded yet: the targets of the frame before.
+        assert!(chosen(None, Some(pass(19)), 19, 20, 0, size) == Some((pass(20), false)));
+        // Never without whole frames shortly before, nor for another picture.
+        assert!(chosen(Some(pass(20)), Some(pass(20)), 0, 20, 3, size).is_none());
+        assert!(chosen(Some(pass(20)), Some(pass(20)), 15, 20, 3, size).is_none());
+        assert!(chosen(Some(pass(20)), Some(pass(20)), 19, 20, 3, [2560, 1440]).is_none());
+        assert!(chosen(None, None, 19, 20, 0, size).is_none());
+        assert!(chosen(None, Some(pass(19)), 19, 0, 0, size).is_none());
     }
 
     #[test]

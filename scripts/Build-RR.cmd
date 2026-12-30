@@ -10,6 +10,8 @@ set CARGO="%USERPROFILE%\.cargo\bin\cargo.exe"
 %CARGO% test -p enginehook-settings --lib || goto bad
 %CARGO% test -p enginehook-d3d12 --lib --features nvidia neural || goto bad
 %CARGO% test -p enginehook-cache --lib shared || goto bad
+%CARGO% test -p enginehook-text || goto bad
+%CARGO% test -p enginehook --features nvidia launcher || goto bad
 %CARGO% test -p enginehook-pads --lib || goto bad
 %CARGO% test -p enginehook-game --lib prompts || goto bad
 %CARGO% test -p enginehook-adapter --lib --features nvidia impulse || goto bad

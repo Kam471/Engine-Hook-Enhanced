@@ -372,7 +372,7 @@ pub fn reflex() -> u32 {
     u32::from(REFLEX.load(Ordering::Relaxed))
 }
 
-/// Whether this launch requested DLSS Ray Reconstruction preset E.
+/// Whether this launch requested DLSS Ray Reconstruction.
 pub fn ray_reconstruction() -> bool { RAY_RECONSTRUCTION.load(Ordering::Acquire) }
 
 /// Whether Beer-compatible raw reflection inputs were requested. The renderer

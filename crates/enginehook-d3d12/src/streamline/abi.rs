@@ -680,7 +680,10 @@ pub type SlDlssdSetOptions = unsafe extern "C" fn(*const ViewportHandle, *const 
 
 // NVIDIA Streamline 2.14.16, sl_dlss_d.h, sl::DLSSDOptions v3.
 pub const DLSSD_OPTIONS: StructType = guid(0x0ad8_7504, 0x774e, 0x4bf3, [0x96, 0x33, 0xa4, 0x4d, 0x1f, 0x7f, 0x9c, 0xb8]);
+/// `sl::DLSSDPreset`: D and E are DLSS 4's transformer models, F is DLSS 4.5's.
+pub const DLSSD_PRESET_D: u32 = 4;
 pub const DLSSD_PRESET_E: u32 = 5;
+pub const DLSSD_PRESET_F: u32 = 6;
 pub const DLSSD_NORMAL_ROUGHNESS_PACKED: u32 = 1;
 
 #[repr(C)]

@@ -23,7 +23,7 @@ use crate::knobs::{self, KNOBS};
 use crate::profiles::Profile;
 use crate::model::{
     FRAME_LOG_KEYS, Field, FirstPersonFov, FpsCap, InternalResolution, MAX_CONVERSION_THREADS, OVERLAY_SCALES, PerfOverlay, PresentMode, RENDER_SCALES, Settings, TextureDetail,
-    Upscaler, CopyRoute, DlssModel, FrameGeneration, FrameMaker, Fsr4Model, Language, Reflex,
+    Upscaler, CopyRoute, DlssModel, FrameGeneration, FrameMaker, Fsr4Model, Language, Reflex, RrPreset,
 };
 
 /// The file's name in the data folder.
@@ -157,6 +157,7 @@ pub fn parse_all(text: &str) -> Result<(Settings, Vec<Unknown>), FileError> {
                 "off" => false,
                 _ => return Err(bad()),
             },
+            "rr_preset" => settings.rr_preset = choice(&RrPreset::ALL, RrPreset::key, value).ok_or_else(bad)?,
             "beer_raw_reflections" => settings.beer_raw_reflections = match value {
                 "on" => true,
                 "off" => false,
@@ -342,13 +343,15 @@ pub fn render(settings: &Settings) -> String {
     out.push_str(&format!("upscaler = {}\n", picture(Field::Upscaler, settings.upscaler.key().to_owned())));
     out.push_str(&format!("render_scale = {}\n", picture(Field::RenderScale, settings.render_scale.to_string())));
     out.push_str(&format!("fsr4_model = {}\n", picture(Field::Fsr4Model, settings.fsr4_model.key().to_owned())));
-    out.push_str("# NVIDIA only, with the files in the folder streamline. The DLSS model: auto (K at 100 %, M below)/k/l/m\n");
+    out.push_str("# NVIDIA only, with the files in the folder streamline. The DLSS model: auto (K at 100 %, M below)/j/k/l/m\n");
     out.push_str(&format!("dlss_model = {}\n", settings.dlss_model.key()));
     out.push_str("# Frames shown for each the game draws (at once, with DLSS or FSR 4): off/2x/3x/4x. fps_cap counts the game's own\n");
     out.push_str(&format!("frame_generation = {}\n", settings.frame_generation.key()));
     out.push_str("# What makes them (next launch): sm86 (DLSSG SM86) or xemfg (MFG Unlocker with Intel XeSS frames)\n");
     out.push_str(&format!("frame_maker = {}\n", settings.frame_maker.key()));
     out.push_str(&format!("ray_reconstruction = {}\n", if settings.ray_reconstruction { "on" } else { "off" }));
+    out.push_str("# The model of Ray Reconstruction (next launch): f (DLSS 4.5)/e/d (DLSS 4). While it runs, dlss_model says nothing\n");
+    out.push_str(&format!("rr_preset = {}\n", settings.rr_preset.key()));
     out.push_str(&format!("beer_raw_reflections = {}\n", if settings.beer_raw_reflections { "on" } else { "off" }));
     out.push_str("# NVIDIA's neural rendering, DLSS 5 (at once): needs nvngx_dlssnr.dll; its strength is in neural.ini\n");
     out.push_str(&format!("neural_rendering = {}\n", if settings.neural_rendering { "on" } else { "off" }));

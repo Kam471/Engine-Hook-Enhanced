@@ -179,7 +179,7 @@ fn dlss_and_generated_frames_on_the_card() {
     let _ = tracing_to_stderr();
     let test_rr=std::env::var_os("EH_TEST_DLSSD").is_some();
     if test_rr {
-        request_rr(true);
+        request_rr(true, super::abi::DLSSD_PRESET_F);
         camera::set_source(||Some(camera::Camera {
             axes:[[1.,0.,0.,0.],[0.,1.,0.,0.],[0.,0.,1.,0.],[0.,0.,0.,1.]],
             near:0.15,far:10000.0,angle:0.8_f32.to_degrees(),aspect:16./9.
@@ -255,7 +255,7 @@ fn dlss_and_generated_frames_on_the_card() {
                 if let Some(ref tex)=images {guides::fixture(list,number,render,tex);}
                 answer = unsafe { context.enlarge(list, number, 0, &request(jitter, frame == 0)) };
             });
-            if test_rr {assert_eq!(rr_status(),"Active (preset E)");}
+            if test_rr {assert_eq!(rr_status(),"Active");}
             answer.unwrap_or_else(|why| panic!("{percent} %: {why}"));
         }
         let picture = bench.read(&output, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);

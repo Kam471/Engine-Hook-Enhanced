@@ -68,7 +68,7 @@ pub fn streamline_start() {
     // (`ENGINEHOOK_RR=1`: as the row in the F10 menu, for this run.)
     let asked = settings.ray_reconstruction || std::env::var("ENGINEHOOK_RR").as_deref() == Ok("1");
     let rr = settings.streamline && asked && settings.upscaler == enginehook_settings::model::Upscaler::Dlss;
-    enginehook_d3d12::streamline::request_rr(rr);
+    enginehook_d3d12::streamline::request_rr(rr, settings.rr_preset.number());
     enginehook_d3d12::streamline::request_raw(rr && settings.beer_raw_reflections);
     start(settings.streamline, maker);
 }
@@ -319,8 +319,8 @@ mod tests {
 #[cfg(test)]
 #[test]
 fn reconstruction_is_told_in_a_few_letters() {
-    assert_eq!(reconstruction("Active (preset E)", " / Raw opaque"), " RR+raw");
-    assert_eq!(reconstruction("Active (preset E)", " / Raw waiting"), " RR");
+    assert_eq!(reconstruction("Active", " / Raw opaque"), " RR+raw");
+    assert_eq!(reconstruction("Active", " / Raw waiting"), " RR");
     assert_eq!(reconstruction("Waiting for guides", ""), " RR waits");
     assert_eq!(reconstruction("Fallback to DLSS SR", ""), " no RR");
 }

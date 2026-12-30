@@ -60,6 +60,7 @@ impl Tab {
                 Field::FrameGeneration,
                 Field::FrameMaker,
                 Field::RayReconstruction,
+                Field::RrPreset,
                 Field::BeerRawReflections,
                 Field::NeuralRendering,
                 Field::FineHair,

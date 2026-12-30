@@ -11,17 +11,19 @@ pub enum DlssModel {
     /// K at the full size, M below it: what each is made for.
     #[default]
     Auto,
+    J,
     K,
     L,
     M,
 }
 
 impl DlssModel {
-    pub const ALL: [DlssModel; 4] = [DlssModel::Auto, DlssModel::K, DlssModel::L, DlssModel::M];
+    pub const ALL: [DlssModel; 5] = [DlssModel::Auto, DlssModel::J, DlssModel::K, DlssModel::L, DlssModel::M];
 
     pub const fn key(self) -> &'static str {
         match self {
             DlssModel::Auto => "auto",
+            DlssModel::J => "j",
             DlssModel::K => "k",
             DlssModel::L => "l",
             DlssModel::M => "m",
@@ -31,6 +33,7 @@ impl DlssModel {
     pub fn label(self) -> &'static str {
         match self {
             DlssModel::Auto => t::F10_AUTO.get(),
+            DlssModel::J => "J",
             DlssModel::K => "K",
             DlssModel::L => "L",
             DlssModel::M => "M",
@@ -41,9 +44,50 @@ impl DlssModel {
     pub const fn number(self) -> u32 {
         match self {
             DlssModel::Auto => 0,
+            DlssModel::J => 10,
             DlssModel::K => 11,
             DlssModel::L => 12,
             DlssModel::M => 13,
+        }
+    }
+}
+
+/// The model Ray Reconstruction runs (`sl::DLSSDPreset`; A to C are gone from
+/// NVIDIA's files, and what is not named here is their default).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RrPreset {
+    /// DLSS 4.5: NVIDIA's newest and own default.
+    #[default]
+    F,
+    E,
+    D,
+}
+
+impl RrPreset {
+    pub const ALL: [RrPreset; 3] = [RrPreset::F, RrPreset::E, RrPreset::D];
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            RrPreset::F => "f",
+            RrPreset::E => "e",
+            RrPreset::D => "d",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            RrPreset::F => "F (DLSS 4.5)",
+            RrPreset::E => "E (DLSS 4)",
+            RrPreset::D => "D (DLSS 4)",
+        }
+    }
+
+    /// NVIDIA's number of it.
+    pub const fn number(self) -> u32 {
+        match self {
+            RrPreset::F => 6,
+            RrPreset::E => 5,
+            RrPreset::D => 4,
         }
     }
 }
