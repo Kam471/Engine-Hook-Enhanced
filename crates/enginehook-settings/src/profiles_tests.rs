@@ -37,7 +37,6 @@ fn the_four_consoles_are_complete() {
     // Every row is named by all four, but for these that only some name.
     let partial = [
         "water_tessellation",
-        "rt_sun",
         "grass_distance",
         "motion_blur_strength",
         "rt_local",
@@ -155,4 +154,19 @@ fn ferozs_ps5_pro_is_a_choice_of_its_own() {
     settings.set_profile(Profile::Ps5Pro);
     assert_eq!(settings.profile(), Some(Profile::Ps5Pro));
     assert_eq!(settings.title[index("motion_blur")], None);
+}
+
+/// Its rays of the sun do not read the leaves' texture: trees threw squares.
+#[test]
+fn the_ps5_pro_leaves_the_suns_shadows_to_the_map_in_older_files_too() {
+    let [sun, cascades] = ["rt_sun", "sun_cascades"].map(index);
+    let mut settings = Settings::default();
+    settings.set_profile(Profile::Ps5Pro);
+    assert_eq!((settings.title[sun], settings.title[cascades]), (None, Some(2)));
+    let new = settings.clone();
+    (settings.title[sun], settings.title[cascades]) = (Some(2), Some(0));
+    assert_eq!(file::parse(&file::render(&settings)), Ok(new), "as update 3 wrote it");
+    // Chosen by hand it stays.
+    (settings.title[sun], settings.title[cascades]) = (Some(2), Some(2));
+    assert_eq!(file::parse(&file::render(&settings)), Ok(settings.clone()));
 }

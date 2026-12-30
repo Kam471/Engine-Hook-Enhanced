@@ -1,0 +1,43 @@
+name: Something is wrong
+description: A crash, a wrong picture, a setting that does nothing
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens?
+      description: One problem per issue. Add a screenshot or a video if it is something you see.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: F10 > Display > Performance display on full, then the text in the corner (for example "Enhanced 3.1"). If it does not say "Enhanced", you have an older zip. Please try the newest one first.
+    validations:
+      required: true
+  - type: input
+    id: card
+    attributes:
+      label: Graphics card and its memory
+      placeholder: RTX 3080, 10 GB
+    validations:
+      required: true
+  - type: input
+    id: settings
+    attributes:
+      label: Settings that matter
+      placeholder: 1440p, DLSS 67 %, Ray Reconstruction F, Max Ray Tracing off, frame generation off, PS5 Pro profile
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Drag the newest file from the folder data\logs in here. Look into it first, it can hold your Windows name and folder names. No game files and no NVIDIA files, please.
+  - type: checkboxes
+    id: other
+    attributes:
+      label: Does it also happen without this fork?
+      options:
+        - label: I tried it in the official EngineHook 3.2 and it is there too

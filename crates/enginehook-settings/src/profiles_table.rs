@@ -28,7 +28,10 @@ const fn real(value: f32) -> Option<u32> {
 
 pub(super) const ROWS: &[Row] = &[
     ("ambient_lighting", [MEDIUM, MEDIUM, MEDIUM, MEDIUM]),
-    ("sun_cascades", [MEDIUM, HIGH, HIGH, LOW]),
+    // (The PS5 Pro has the sun's shadows ray traced, `rt_sun` high over cascades at
+    // low. The Xbox version's rays do not read the leaves' texture, and trees throw
+    // squares; so the map stands here as on the other consoles.)
+    ("sun_cascades", [MEDIUM, HIGH, HIGH, HIGH]),
     ("global_illumination", [MEDIUM, MEDIUM, MEDIUM, HIGH]),
     ("hair", [MEDIUM, HIGH, HIGH, HIGH]),
     ("lighting", [MEDIUM, MEDIUM, MEDIUM, MEDIUM]),
@@ -52,7 +55,6 @@ pub(super) const ROWS: &[Row] = &[
     ("water_simulation", [MEDIUM, HIGH, HIGH, HIGH]),
     ("water_tessellation", [LOW, NONE, NONE, NONE]),
     ("rt_structure", [LOW, HIGH, HIGH, ULTRA]),
-    ("rt_sun", [NONE, NONE, NONE, HIGH]),
     ("hair_simulation", [LOW, HIGH, HIGH, HIGH]),
     ("texture_streaming", [LOW, MEDIUM, MEDIUM, MEDIUM]),
     ("grass_sun_occlusion", [LOW, MEDIUM, MEDIUM, MEDIUM]),

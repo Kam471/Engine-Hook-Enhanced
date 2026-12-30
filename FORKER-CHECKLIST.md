@@ -56,6 +56,8 @@ support. It does **not** itself provide path tracing or Ray Reconstruction (RR: 
 | Hair sun shadow | Already here | `fix_hair_sun_shadow`, at the same place in the title as Tequila's and Cobalt's. |
 | Finer hair (LarpSandwich Native) | Added, not yet built or seen in the game | F10 > Display > **Finer hair**, on by default, only with DLSS, next launch. File key `fine_hair`; `ENGINEHOOK_HAIR=game` turns it off for one run. Strands can be one drawn pixel wide instead of two; hair near the camera gets no blur, hair far away half a pixel so that no slanted lines show. Two shaders change (`crates/enginehook-shader-tuning/src/fine_hair.rs`); all other stored shaders stay valid. |
 | PS5 Pro preset (Feroz) | Added, tests pass; not seen in game | F10 > Graphics > **Console profile** > **PS5 Pro (Feroz)**, beside Series S/X, PS5 and the title's own PS5 Pro. 32 graphics values of his `preset.txt`; part of them at the next start. Not taken: resolution, frame cap, DLSS, Ray Reconstruction, screen effects. |
+| Square leaf shadows | Fixed for the PS5 Pro profile on 30 December, not yet seen in the game | The PS5 Pro profile had the sun's shadows ray traced (`rt_sun` high); the Xbox version's rays do not read the leaves' texture. The profile now uses the shadow map, in older settings files too. Still open: whoever sets F10 > Ray tracing > **RT sun quality** above Low by hand gets the squares; that needs the leaves' texture in the rays' program (Tequila v1.0.0 has it, after VODKA PRO and Fidelity by 808squigg). |
+| DLSS on 8 GB cards | Fixed on 30 December, not yet confirmed | Streamline's "out of VRAM (39)" is a warning; the game no longer stops with `dlss-call-failed`. |
 
 ## DualSense haptics and pad speaker options
 

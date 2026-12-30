@@ -423,7 +423,7 @@ f10-knob-rt-structure = RT structure (BVH)
 f10-knob-rt-structure-about = Experimental: ray-tracing structure detail (RT stays on)
 
 f10-knob-rt-sun = RT sun quality
-f10-knob-rt-sun-about = Above Low the sun's shadows are ray traced; RT stays on
+f10-knob-rt-sun-about = Above Low: ray-traced sun; leaves then cast square shadows
 f10-knob-rt-sun-risk = Experimental; ray-traced sun shadows cost GPU time
 
 f10-knob-alpha-transmission = Light through foliage
