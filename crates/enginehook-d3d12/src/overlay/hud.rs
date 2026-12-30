@@ -117,8 +117,8 @@ pub(super) fn present(
 }
 
 /// Draws the picture [`present`] answered into the bound render target.
-pub(super) fn paint(list: &windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList, picture: usize, inv: [f32; 2]) {
-    FRONT.draw(list, picture, inv);
+pub(super) fn paint(list: &windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList, picture: usize, inv: [f32; 2], onto: super::Onto) {
+    FRONT.draw(list, picture, inv, onto);
 }
 
 fn work(source: Source, device: &ID3D12Device, format: DXGI_FORMAT) -> Result<(), &'static str> {

@@ -72,7 +72,7 @@ pub(super) fn groups(unsupported: bool) -> Vec<Group> {
     use Field::{Fsr4Model, Internal, Language, OverlayScale, PerfOverlay, Present, RenderScale, Subtitles};
     let group = |name, note: &'static str, items| Group { name, note: note.into(), warns: false, items };
     let set = |fields: &[Field]| fields.iter().map(|&f| Item::Setting(f)).collect::<Vec<_>>();
-    let mut display = set(&[Field::FpsCap, Present, Internal, Field::Upscaler, RenderScale, Fsr4Model, Field::DlssModel, Field::RayReconstruction, Field::MaxRayTracing, Field::FrameGeneration, Field::FrameMaker, Field::NeuralRendering, Field::Neural(NeuralKnob::Intensity), Field::Neural(NeuralKnob::Structure), Field::Neural(NeuralKnob::Tone), Field::Neural(NeuralKnob::Colour), Field::Neural(NeuralKnob::Scale), Field::FineHair, Field::Reflex, Field::AntiLag]);
+    let mut display = set(&[Field::FpsCap, Present, Internal, Field::Upscaler, RenderScale, Fsr4Model, Field::DlssModel, Field::RayReconstruction, Field::MaxRayTracing, Field::FrameGeneration, Field::FrameMaker, Field::SharpHud, Field::NeuralRendering, Field::Neural(NeuralKnob::Intensity), Field::Neural(NeuralKnob::Structure), Field::Neural(NeuralKnob::Tone), Field::Neural(NeuralKnob::Colour), Field::Neural(NeuralKnob::Scale), Field::FineHair, Field::Reflex, Field::AntiLag]);
     display.push(Item::Pad(&FULLSCREEN));
     let mut game = set(&[Language, Subtitles, Field::FirstPerson, Field::FirstPersonFov, Field::SpeedLimiter, PerfOverlay, Field::OverlayCorner, Field::CounterSize, OverlayScale, Field::InterfaceLanguage]);
     game.push(Item::SkipIntro);
@@ -184,7 +184,7 @@ fn without_files(field: Field) -> Option<&'static str> {
     use Field::{DlssModel, FineHair, FrameGeneration, FrameMaker, MaxRayTracing, NeuralRendering, RayReconstruction, Reflex};
     let reconstruction = match field {
         RayReconstruction | MaxRayTracing => true,
-        DlssModel | FrameGeneration | FrameMaker | FineHair | NeuralRendering | Field::Neural(_) | Reflex => false,
+        DlssModel | FrameGeneration | FrameMaker | FineHair | Field::SharpHud | NeuralRendering | Field::Neural(_) | Reflex => false,
         _ => return None,
     };
     // (The tests' program has none beside it.)

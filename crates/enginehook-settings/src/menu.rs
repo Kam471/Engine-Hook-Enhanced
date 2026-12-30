@@ -62,6 +62,7 @@ impl Tab {
                 Field::MaxRayTracing,
                 Field::FrameGeneration,
                 Field::FrameMaker,
+                Field::SharpHud,
                 Field::NeuralRendering,
                 Field::Neural(NeuralKnob::Intensity),
                 Field::Neural(NeuralKnob::Structure),

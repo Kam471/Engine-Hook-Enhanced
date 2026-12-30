@@ -30,3 +30,6 @@ float4 ps_hdr10(V v) : SV_Target {
     float a = saturate(c.a);
     return float4(hdr10(c.rgb / max(a, 1e-4), white_nits) * a, a);
 }
+
+// How much of the picture it covers alone, for frame generation (src/overlay.rs, `cover`).
+float4 ps_cover(V v) : SV_Target { return saturate(colour(v).a).xxxx; }

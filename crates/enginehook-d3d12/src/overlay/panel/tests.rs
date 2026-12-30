@@ -5,6 +5,7 @@ use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC};
 
+use super::super::Onto;
 use super::figures::{Figures, Frames, Memory, Pipelines, limit};
 use super::times::{Minute, Ring};
 use super::{canvas, draw, parts, samples_tests, show, system};
@@ -299,7 +300,16 @@ fn the_picture_lands_pixel_for_pixel() {
     assert!(shelf.show(&picture, (10, 20), 7).expect("written"));
     let slot = FRONT.take(0).expect("shown");
     assert_eq!(FRONT.tag(slot), 7, "whose it is");
-    let bytes = draw_alone(&device, SIZE, &FRONT, slot);
+    // What it covers: its own alpha, nothing beside it.
+    let covers = draw_alone(&device, SIZE, &FRONT, slot, Onto::Cover);
+    for y in 0..SIZE.1 as usize {
+        for x in 0..SIZE.0 as usize {
+            let inside = (10..26).contains(&x) && (20..28).contains(&y) && (x, y) != (10, 20);
+            let at = y * 256 + x;
+            assert_eq!(covers[at / 4].to_le_bytes()[at % 4], if inside { 255 } else { 0 }, "cover at {x}, {y}");
+        }
+    }
+    let bytes = draw_alone(&device, SIZE, &FRONT, slot, Onto::Picture);
     for y in 0..SIZE.1 as usize {
         for x in 0..SIZE.0 as usize {
             let got = bytes[y * 64 + x];
@@ -323,14 +333,15 @@ fn the_picture_lands_pixel_for_pixel() {
 }
 
 /// Picture `slot` over a red target of `size` (64 wide: rows of 256 bytes).
-fn draw_alone(device: &ID3D12Device, size: (u32, u32), front: &show::Front, slot: usize) -> Vec<u32> {
+fn draw_alone(device: &ID3D12Device, size: (u32, u32), front: &show::Front, slot: usize, onto: Onto) -> Vec<u32> {
+    let cover = onto == Onto::Cover;
     let texture = D3D12_RESOURCE_DESC {
         Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
         Width: u64::from(size.0),
         Height: size.1,
         DepthOrArraySize: 1,
         MipLevels: 1,
-        Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+        Format: if cover { crate::present::compose::COVER_FORMAT } else { DXGI_FORMAT_R8G8B8A8_UNORM },
         SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
         Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
         ..Default::default()
@@ -366,12 +377,12 @@ fn draw_alone(device: &ID3D12Device, size: (u32, u32), front: &show::Front, slot
         let allocator: ID3D12CommandAllocator = device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).expect("an allocator");
         let list: ID3D12GraphicsCommandList =
             device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None).expect("a list");
-        list.ClearRenderTargetView(rtv, &[1.0, 0.0, 0.0, 1.0], None);
+        list.ClearRenderTargetView(rtv, &if cover { [0.0; 4] } else { [1.0, 0.0, 0.0, 1.0] }, None);
         list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
         list.RSSetViewports(&[D3D12_VIEWPORT { Width: size.0 as f32, Height: size.1 as f32, MaxDepth: 1.0, ..Default::default() }]);
         list.RSSetScissorRects(&[windows::Win32::Foundation::RECT { left: 0, top: 0, right: size.0 as i32, bottom: size.1 as i32 }]);
         list.OMSetRenderTargets(1, Some(&rtv), false, None);
-        front.draw(&list, slot, [2.0 / size.0 as f32, 2.0 / size.1 as f32]);
+        front.draw(&list, slot, [2.0 / size.0 as f32, 2.0 / size.1 as f32], onto);
         list.ResourceBarrier(&[crate::present::transition(&target, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE)]);
         let from = D3D12_TEXTURE_COPY_LOCATION {
             pResource: std::mem::transmute_copy(&target),
@@ -380,7 +391,7 @@ fn draw_alone(device: &ID3D12Device, size: (u32, u32), front: &show::Front, slot
         };
         let mut footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default();
         device.GetCopyableFootprints(&texture, 0, 1, 0, Some(&mut footprint), None, None, None);
-        assert_eq!(footprint.Footprint.RowPitch, size.0 * 4);
+        assert_eq!(footprint.Footprint.RowPitch, 256);
         let to = D3D12_TEXTURE_COPY_LOCATION {
             pResource: std::mem::transmute_copy(&back),
             Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,

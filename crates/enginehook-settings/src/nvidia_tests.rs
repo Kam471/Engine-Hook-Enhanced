@@ -11,7 +11,7 @@ fn dlss() -> Settings {
 #[test]
 fn every_choice_is_a_row_and_a_key_of_the_file() {
     let rows = Tab::Display.own_rows();
-    for field in [Field::DlssModel, Field::RayReconstruction, Field::MaxRayTracing, Field::FrameGeneration, Field::FrameMaker, Field::Reflex] {
+    for field in [Field::DlssModel, Field::RayReconstruction, Field::MaxRayTracing, Field::FrameGeneration, Field::FrameMaker, Field::SharpHud, Field::Reflex] {
         assert!(rows.contains(&field), "{field:?}");
         let about = layout::about_text(&dlss(), field);
         assert!(!about.is_empty() && about.len() <= knobs::ABOUT_MAX, "{about}");
@@ -26,7 +26,7 @@ fn every_choice_is_a_row_and_a_key_of_the_file() {
         assert_eq!(settings, dlss());
     }
     assert_eq!(file::parse("upscaler = dlss").map(|s| s.upscaler), Ok(Upscaler::Dlss));
-    for bad in ["dlss_model = z", "ray_reconstruction = g", "max_ray_tracing = 1", "frame_generation = 5x", "frame_maker = both", "reflex = maybe", "streamline = 1"] {
+    for bad in ["dlss_model = z", "ray_reconstruction = g", "max_ray_tracing = 1", "frame_generation = 5x", "frame_maker = both", "sharp_hud = maybe", "reflex = maybe", "streamline = 1"] {
         assert!(file::parse(bad).is_err(), "{bad}");
     }
 }
@@ -43,6 +43,9 @@ fn an_older_file_has_no_generated_frames_and_reflex_on() {
 #[test]
 fn frame_generation_and_reflex_change_at_once_and_the_model_with_the_picture() {
     assert_eq!(Field::FrameGeneration.applies(), Applies::Now);
+    assert_eq!(Field::SharpHud.applies(), Applies::Now);
+    assert!(Settings::default().sharp_hud && file::parse("").unwrap().sharp_hud, "older files too");
+    assert!(!file::parse("sharp_hud = off").unwrap().sharp_hud);
     assert_eq!(Field::Reflex.applies(), Applies::Now);
     assert_eq!(Field::FrameMaker.applies(), Applies::NextLaunch, "a tool is loaded once");
     assert_eq!(Field::DlssModel.applies(), Applies::TitleReset);

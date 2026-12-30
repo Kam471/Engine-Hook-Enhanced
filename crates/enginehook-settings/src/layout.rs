@@ -38,6 +38,7 @@ pub fn value_text(settings: &Settings, field: Field) -> &'static str {
         Field::DlssModel => settings.dlss_model.label(),
         Field::RayReconstruction => settings.ray_reconstruction.label(),
         Field::FrameGeneration => settings.frame_generation.label(),
+        Field::SharpHud => switch(settings.sharp_hud),
         Field::FrameMaker => settings.frame_maker.label(),
         Field::NeuralRendering => switch(settings.neural_rendering),
         Field::FineHair => switch(settings.fine_hair),
@@ -96,6 +97,7 @@ pub fn label_text(field: Field) -> &'static str {
         Field::RayReconstruction => "Ray Reconstruction",
         Field::FrameGeneration => t::F10_FRAME_GENERATION.get(),
         // A product's name.
+        Field::SharpHud => "Sharper HUD",
         Field::FrameMaker => t::F10_FRAME_MAKER.get(),
         Field::NeuralRendering => "Neural Rendering",
         Field::FineHair => "Finer hair",
@@ -143,6 +145,7 @@ pub fn about_text(settings: &Settings, field: Field) -> &'static str {
         Field::DlssModel => t::F10_DLSS_MODEL_ABOUT.get(),
         Field::RayReconstruction => t::F10_RAY_RECONSTRUCTION_ABOUT.get(),
         Field::FrameGeneration => t::F10_FRAME_GENERATION_ABOUT.get(),
+        Field::SharpHud => "Keeps prompts and HUD sharp in the extra frames.",
         Field::FrameMaker => t::F10_FRAME_MAKER_ABOUT.get(),
         Field::NeuralRendering => "DLSS 5. Needs nvngx_dlssnr.dll. Costs FPS. Ctrl+F3.",
         Field::FineHair => "Thinner, sharper strands. Needs DLSS. Restart to apply.",

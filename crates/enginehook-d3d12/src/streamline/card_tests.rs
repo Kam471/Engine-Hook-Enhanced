@@ -177,8 +177,8 @@ because "DLSS, Reflex and frame generation run on NVIDIA's cards only";
 /// not it does, no call is refused and the device stays.
 fn dlss_and_generated_frames_on_the_card() {
     let _ = tracing_to_stderr();
-    set_choice(Choice { generated: || 2, reflex: || 2, rays: || None });
-    start(true, if std::env::var("ENGINEHOOK_TEST_MAKER").is_ok_and(|v| v == "xemfg") { Maker::XeMfg } else { Maker::Sm86 });
+    set_choice(Choice { generated: || 2, cover: || true, reflex: || 2, rays: || None });
+    start(true, if std::env::var("ENGINEHOOK_TEST_MAKER").is_ok_and(|v| v == "xemfg") { Maker::XeMfg } else { Maker::Sm86 }, true);
     let open = crate::device::open(AdapterRequest::Default, DeviceRequirements::NATIVE).expect("the card");
     attach(open.device());
     eprintln!("missing: dlss {:?}, generation {:?}, reflex {:?}", no_dlss(), no_generation(), no_reflex());
@@ -265,6 +265,7 @@ fn dlss_and_generated_frames_on_the_card() {
     if no_generation().is_none() {
         assert!(chain.by_fence() && chain_ready() && wanted() == 2);
         let bare = bench.texture(WINDOW, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, super::generation::BARE_REST);
+        let cover = bench.texture(WINDOW, crate::present::compose::COVER_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, super::generation::BARE_REST);
         let (_color, _depth, _motion, request) = last.expect("a request");
         for id in 0..240u64 {
             if id == 160 {
@@ -287,9 +288,15 @@ fn dlss_and_generated_frames_on_the_card() {
             let inputs = inputs::take(of);
             assert_eq!(inputs.is_some(), id % 40 != 39);
             chain.chain().current_index();
-            let showing = Showing { number: of, bare: inputs.is_some().then(|| bare.clone()), inputs, size: WINDOW, buffers: 3 };
+            // Told where the interface is, then no more, then again.
+            let cover = (inputs.is_some() && !(100..130).contains(&id)).then(|| cover.clone());
+            let showing = Showing { number: of, cover, bare: inputs.is_some().then(|| bare.clone()), inputs, size: WINDOW, buffers: 3 };
             chain.call(0, chain.tearing_supported()).unwrap().with(Some(showing)).make().expect("a present");
             std::thread::sleep(Duration::from_millis(8));
+            if id % 50 == 45 {
+                // As a loading frame: nothing is said of it.
+                chain.call(0, chain.tearing_supported()).unwrap().make().expect("a present of its own");
+            }
             if id % 30 == 29 {
                 eprintln!("after frame {id}: shown for one {:?}", generation::shown_for_one());
             }
@@ -299,6 +306,124 @@ fn dlss_and_generated_frames_on_the_card() {
         // SAFETY: a live device.
         unsafe { open.device().GetDeviceRemovedReason() }.expect("the device is still there");
     }
+    drop(chain);
+    // SAFETY: the window made above.
+    unsafe { DestroyWindow(hwnd) }.unwrap();
+}
+}
+
+/// Pixels the scene moves to the right from one frame to the next.
+const STEP: u32 = 16;
+/// Where the interface of [`interface`] is: left, top, right, bottom.
+const BOX: [u32; 4] = [400, 300, 880, 420];
+
+/// A scene of blocks of any colour, moved `at` pixels to the right.
+fn moving(x: u32, y: u32, at: u32) -> [u8; 4] {
+    let block = |x: u32, y: u32| (x.wrapping_mul(0x9E37_79B1) ^ y.wrapping_mul(0x85EB_CA77)).wrapping_mul(0xC2B2_AE3D) >> 8;
+    let hash = block((x + 100_000 - at) / 24, y / 24).to_le_bytes();
+    [hash[0], hash[1], hash[2], 255]
+}
+
+/// A prompt that stays where it is: lines of white two pixels wide on a dark plate
+/// that lets half of the scene through. Its colour, premultiplied, and its cover.
+fn interface(x: u32, y: u32) -> ([u8; 3], u8) {
+    if x < BOX[0] || y < BOX[1] || x >= BOX[2] || y >= BOX[3] {
+        ([0; 3], 0)
+    } else if (BOX[1] + 30..BOX[3] - 30).contains(&y) && (BOX[0] + 30..BOX[2] - 30).contains(&x) && x / 2 % 3 == 0 {
+        ([255; 3], 255)
+    } else {
+        ([10; 3], 128)
+    }
+}
+
+enginehook_contract::test_card::card_test! {
+because "frames are generated on NVIDIA's cards only";
+/// A still prompt over a moving scene, for the tool's own recording of the frames
+/// it makes (`ENGINEHOOK_TEST_APART=0`: without telling it where the prompt is).
+fn a_still_prompt_over_a_moving_scene_on_the_card() {
+    let _ = tracing_to_stderr();
+    let apart = std::env::var("ENGINEHOOK_TEST_APART").map_or(true, |v| v != "0");
+    set_choice(if apart {
+        Choice { generated: || 1, cover: || true, reflex: || 2, rays: || None }
+    } else {
+        Choice { generated: || 1, cover: || false, reflex: || 2, rays: || None }
+    });
+    start(true, Maker::Sm86, apart);
+    let open = crate::device::open(AdapterRequest::Default, DeviceRequirements::NATIVE).expect("the card");
+    attach(open.device());
+    assert_eq!(no_generation(), None, "frames can be made here");
+    let queue = match take_queue() {
+        Some(queue) => DirectQueue::from_raw(queue).unwrap(),
+        None => DirectQueue::create(open.device()).unwrap(),
+    };
+    let bench = Bench::new(open.device(), queue.raw());
+    const SIZE: [u32; 2] = [1280, 720];
+    let read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    let given = |texture: &ID3D12Resource| Given { resource: texture.as_raw(), state: read.0 as u32 };
+    let color = bench.texture(SIZE, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D12_RESOURCE_FLAG_NONE, read);
+    let depth = bench.texture(SIZE, DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_FLAG_NONE, read);
+    let motion = bench.texture(SIZE, DXGI_FORMAT_R16G16_FLOAT, D3D12_RESOURCE_FLAG_NONE, read);
+    bench.fill(&depth, read, |_, _| 0.01f32.to_le_bytes());
+    // From this frame to the one before, in shares of the picture.
+    let back = half(-(STEP as f32) / SIZE[0] as f32).to_le_bytes();
+    bench.fill(&motion, read, |_, _| [back[0], back[1], 0, 0]);
+    let request = |reset| Request {
+        color: given(&color),
+        depth: given(&depth),
+        motion: given(&motion),
+        exposure: None,
+        output: given(&color),
+        flags: 1 | 8 | 0x20,
+        render: SIZE,
+        size: SIZE,
+        jitter: [0.0; 2],
+        vector_scale: SIZE.map(|side| side as f32),
+        pre_exposure: 1.0,
+        frame_ms: 16.0,
+        reactive: None,
+        transparency: None,
+        reset,
+        planes: [10000.0, 0.15],
+        fov: 0.8,
+    };
+    let target = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    let bares: Vec<_> = (0..4).map(|_| bench.texture(SIZE, DXGI_FORMAT_R8G8B8A8_UNORM, target, super::generation::BARE_REST)).collect();
+    let cover = bench.texture(SIZE, crate::present::compose::COVER_FORMAT, target, super::generation::BARE_REST);
+    bench.fill(&cover, super::generation::BARE_REST, |x, y| [interface(x, y).1]);
+    // A window that is never shown.
+    // SAFETY: the system's own class, destroyed below.
+    let hwnd: HWND = unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("enginehook test"), WS_POPUP, 0, 0, SIZE[0] as i32, SIZE[1] as i32, None, None, None, None) }.unwrap();
+    let mut chain = WindowChain::create_sized(&open, &queue, hwnd, (SIZE[0], SIZE[1])).expect("a swap chain");
+    for id in 0..60u64 {
+        numbers::begins(id);
+        numbers::simulated(id);
+        numbers::draws(id);
+        let number = numbers::drawing();
+        // SAFETY: a recording list and live textures.
+        bench.run(|list| unsafe { inputs::keep(list, number, &request(id == 0)) });
+        let at = id as u32 * STEP;
+        let bare = &bares[id as usize % bares.len()];
+        bench.fill(bare, super::generation::BARE_REST, |x, y| moving(x, y, at));
+        let index = chain.chain().current_index();
+        let image = chain.chain().back_buffer_at(index).unwrap();
+        bench.fill(&image, D3D12_RESOURCE_STATE_PRESENT, |x, y| {
+            let (scene, (colour, covers)) = (moving(x, y, at), interface(x, y));
+            let over = |i: usize| (u32::from(colour[i]) + (u32::from(scene[i]) * u32::from(255 - covers) + 127) / 255).min(255) as u8;
+            [over(0), over(1), over(2), 255]
+        });
+        drop(image);
+        numbers::presents(id);
+        let of = numbers::presenting();
+        let inputs = inputs::take(of);
+        assert!(inputs.is_some(), "frame {id}");
+        let showing = Showing { number: of, inputs, bare: Some(bare.clone()), cover: apart.then(|| cover.clone()), size: SIZE, buffers: 3 };
+        chain.call(0, chain.tearing_supported()).unwrap().with(Some(showing)).make().expect("a present");
+    }
+    assert!(generation::generating());
+    // The tool's recording is written beside the frames.
+    std::thread::sleep(Duration::from_secs(5));
+    // SAFETY: a live device.
+    unsafe { open.device().GetDeviceRemovedReason() }.expect("the device is still there");
     drop(chain);
     // SAFETY: the window made above.
     unsafe { DestroyWindow(hwnd) }.unwrap();

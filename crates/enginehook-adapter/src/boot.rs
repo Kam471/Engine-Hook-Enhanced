@@ -125,6 +125,7 @@ pub fn install(image_base: usize, observed: &ImageIdentity, cache: &std::path::P
     crate::frame_camera::install(image_base, observed);
     enginehook_d3d12::streamline::set_choice(enginehook_d3d12::streamline::Choice {
         generated: enginehook_settings::hub::generated_frames,
+        cover: enginehook_settings::hub::sharp_hud,
         reflex: enginehook_settings::hub::reflex,
         rays: enginehook_settings::hub::ray_reconstruction,
     });

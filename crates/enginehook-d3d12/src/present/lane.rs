@@ -55,7 +55,7 @@ use windows::Win32::Graphics::Direct3D12::{
     ID3D12CommandAllocator, ID3D12CommandList, ID3D12Device, ID3D12GraphicsCommandList, ID3D12GraphicsCommandList7,
     ID3D12Resource, D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_RESOURCE_DESC,
     D3D12_RESOURCE_STATE_COPY_DEST,
-    D3D12_RESOURCE_STATE_PRESENT,
+    D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_R10G10B10A2_TYPELESS,
@@ -274,6 +274,9 @@ impl LaneState {
 struct Bare {
     of: (u32, u32),
     targets: Vec<ID3D12Resource>,
+    /// Beside each, how much of the shown picture an interface covers; made when
+    /// first wanted.
+    covers: Vec<ID3D12Resource>,
     /// Per target the fence value of the list that last wrote it.
     last: [u64; BARES],
     next: usize,
@@ -283,6 +286,8 @@ struct Bare {
 const BARES: usize = 4;
 /// The composer slots of [`Bare`] (after the screen sample's).
 const BARE_SLOT: u32 = SAMPLE_SLOT + 1;
+/// Those of the covers beside them.
+const COVER_SLOT: u32 = BARE_SLOT + BARES as u32;
 
 /// The one present lane of the process (module doc).
 pub struct PresentLane {
@@ -354,7 +359,7 @@ impl PresentLane {
         let format = colour.chain_format();
         let hdr10_white = enginehook_contract::hdr::output().map(|screen| screen.white_nits);
         let by_fence = chain.by_fence();
-        let slots = if by_fence { BARE_SLOT + BARES as u32 } else { BARE_SLOT };
+        let slots = if by_fence { COVER_SLOT + BARES as u32 } else { BARE_SLOT };
         let composer = Composer::create_for(device.device(), format, slots, hdr10_white)?;
         let sample = ScreenSample::create(device.device(), format)?;
         composer.write_target(SAMPLE_SLOT, sample.target())?;
@@ -621,11 +626,28 @@ impl PresentLane {
             }
             false => None,
         };
+        // What of the picture lies under the title's interface, then under ours:
+        // generated frames keep it apart.
+        let cover = match bare.filter(|_| crate::streamline::wants_cover()) {
+            Some(slot) => match self.open_cover(&pair.list, &state.composer, &mut state.bare, slot, index as u32, output, picture, overlay.is_some()) {
+                Ok(cover) => Some(cover),
+                Err(why) => {
+                    // SAFETY: a recording list (closed, never executed).
+                    let _ = unsafe { pair.list.Close() };
+                    return Err(why);
+                }
+            },
+            None => None,
+        };
         // The settings overlay over the composed image (one load when off).
-        if let Err(why) = crate::overlay::record(&pair.list, index as u32, image, output) {
+        if let Err(why) = crate::overlay::record(&pair.list, index as u32, image, output, cover.as_ref()) {
             // SAFETY: a recording list (closed, never executed, as above).
             let _ = unsafe { pair.list.Close() };
             return Err(why);
+        }
+        if let Some(cover) = &cover {
+            // SAFETY: a recording list and a live target, borrowed for the call.
+            unsafe { pair.list.ResourceBarrier(&[transition(cover, D3D12_RESOURCE_STATE_RENDER_TARGET, crate::streamline::generation::BARE_REST)]) };
         }
         // The screen sample, only when one was asked for (one load otherwise).
         let sampled = self.sample.record(
@@ -693,7 +715,7 @@ impl PresentLane {
         // Generated frames are paced by the driver: no V-sync of ours with them.
         let sync = if bare.is_some() { PresentSync::Tearing } else { (self.sync)() };
         let (interval, tearing) = present_args(sync, self.tearing);
-        let showing = (number != 0).then(|| Showing { number, inputs, bare, size: [output.0, output.1], buffers: IMAGES as u32 });
+        let showing = (number != 0).then(|| Showing { number, inputs, bare, cover, size: [output.0, output.1], buffers: IMAGES as u32 });
         super::record::handed();
         // `None`: the frame before it still waits on the CPU. The answer then
         // comes to the next present.
@@ -733,6 +755,30 @@ impl PresentLane {
         // SAFETY: as above.
         unsafe { list.ResourceBarrier(&[transition(target, D3D12_RESOURCE_STATE_PRESENT, BARE_REST)]) };
         Ok(slot)
+    }
+
+    /// Begins the cover beside picture `slot` of `bare`, whose last list completed:
+    /// the title's interface as `image` was composed with. The answer is left in
+    /// `RENDER_TARGET`.
+    #[allow(clippy::too_many_arguments)]
+    fn open_cover(&self, list: &ID3D12GraphicsCommandList, composer: &Composer, bare: &mut Bare, slot: usize, image: u32, output: (u32, u32), picture: Picture, interface: bool) -> Result<ID3D12Resource> {
+        use crate::streamline::generation::BARE_REST;
+        if bare.covers.len() != BARES {
+            let mut device: Option<ID3D12Device> = None;
+            // SAFETY: a live list; `GetDevice` adds the reference returned.
+            hr(Step::CommittedResource, unsafe { list.GetDevice(&mut device) })?;
+            let device = device.ok_or(refuse("present-bare-device"))?;
+            let made = (0..BARES).map(|_| super::sample::target(&device, output, super::compose::COVER_FORMAT, BARE_REST)).collect::<Result<Vec<_>>>()?;
+            for (slot, target) in made.iter().enumerate() {
+                composer.write_target(COVER_SLOT + slot as u32, target)?;
+            }
+            bare.covers = made;
+        }
+        let cover = bare.covers[slot].clone();
+        // SAFETY: a recording list and a live target, borrowed for the call.
+        unsafe { list.ResourceBarrier(&[transition(&cover, BARE_REST, D3D12_RESOURCE_STATE_RENDER_TARGET)]) };
+        composer.record_cover(list, image, COVER_SLOT + slot as u32, output, picture, interface)?;
+        Ok(cover)
     }
 
     /// Waits until the present before this frame was made: only then may the

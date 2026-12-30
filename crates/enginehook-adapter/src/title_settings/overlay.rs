@@ -66,7 +66,7 @@ pub fn streamline_start() {
         enginehook_settings::model::FrameMaker::Sm86 => Maker::Sm86,
         enginehook_settings::model::FrameMaker::XeMfg => Maker::XeMfg,
     };
-    start(settings.streamline, maker);
+    start(settings.streamline, maker, settings.sharp_hud);
 }
 
 /// Gives it the device the boot opened, and tells the settings what of it

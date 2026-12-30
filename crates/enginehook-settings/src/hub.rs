@@ -56,6 +56,7 @@ static PRESENT_VSYNC: AtomicBool = AtomicBool::new(false);
 static FPS_CAP: AtomicU32 = AtomicU32::new(FpsCap::Uncapped.word());
 /// Frames to generate to each of the title's (one relaxed load per present).
 static GENERATED: AtomicU8 = AtomicU8::new(0);
+static SHARP_HUD: AtomicBool = AtomicBool::new(true);
 /// NVIDIA Reflex: 0 off, 1 on, 2 with boost (one relaxed load per frame).
 static REFLEX: AtomicU8 = AtomicU8::new(0);
 /// Ray Reconstruction: 0 off, else one more than its model's number.
@@ -154,6 +155,7 @@ impl Hub {
         // Without the depth and motion an upscaler is handed none can be made.
         let generated = if self.settings.upscaler.uses_render_scale() { self.settings.frame_generation.generated() } else { 0 };
         GENERATED.store(generated as u8, Ordering::Release);
+        SHARP_HUD.store(self.settings.sharp_hud, Ordering::Release);
         REFLEX.store(self.settings.reflex.number() as u8, Ordering::Release);
         RAYS.store(self.settings.rays().map_or(0, |model| model as u8 + 1), Ordering::Release);
         SPEED_LIMITER.store(self.settings.speed_limiter, Ordering::Release);
@@ -370,6 +372,12 @@ pub fn frame_period_ns() -> Option<i64> {
 #[inline]
 pub fn generated_frames() -> u32 {
     u32::from(GENERATED.load(Ordering::Relaxed))
+}
+
+/// Whether the generated frames are told where the interface is.
+#[inline]
+pub fn sharp_hud() -> bool {
+    SHARP_HUD.load(Ordering::Relaxed)
 }
 
 /// NVIDIA Reflex: 0 off, 1 on, 2 on with boost.

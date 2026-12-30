@@ -18,7 +18,7 @@ use windows::Win32::Graphics::Direct3D12::{
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
 
-use super::super::{MAX_IMAGES, mapped_buffer, pipeline, root_signature};
+use super::super::{MAX_IMAGES, Onto, mapped_buffer, pipeline, root_signature};
 use super::canvas::Canvas;
 use crate::error::Result;
 
@@ -26,6 +26,7 @@ use crate::error::Result;
 static VERTEX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/overlay_panel_vertex.dxil"));
 static PIXEL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/overlay_panel_pixel.dxil"));
 static PIXEL_HDR10: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/overlay_panel_hdr10.dxil"));
+static PIXEL_COVER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/overlay_panel_cover.dxil"));
 
 const SLOTS: usize = 3;
 const NONE: u32 = u32::MAX;
@@ -55,6 +56,8 @@ static DRAWER: OnceLock<Drawer> = OnceLock::new();
 struct Drawer {
     root: ID3D12RootSignature,
     pso: ID3D12PipelineState,
+    /// For [`Onto::Cover`].
+    cover: ID3D12PipelineState,
     /// SDR white of an HDR10 back buffer, in nits; 0 for an SDR one, whose stage
     /// does not read it.
     white_nits: f32,
@@ -91,7 +94,7 @@ impl Front {
     }
 
     /// Draws picture `slot` ([`Front::take`]) into the bound render target.
-    pub fn draw(&self, list: &ID3D12GraphicsCommandList, slot: usize, inv: [f32; 2]) {
+    pub fn draw(&self, list: &ID3D12GraphicsCommandList, slot: usize, inv: [f32; 2], onto: Onto) {
         let Some(drawer) = DRAWER.get() else { return };
         let slot = &self.slots[slot];
         let load = |v: &AtomicU32| v.load(Ordering::Relaxed);
@@ -100,7 +103,7 @@ impl Front {
         // the buffer behind the address stays while the back buffer names it.
         unsafe {
             list.SetGraphicsRootSignature(&drawer.root);
-            list.SetPipelineState(&drawer.pso);
+            list.SetPipelineState(if onto == Onto::Cover { &drawer.cover } else { &drawer.pso });
             list.SetGraphicsRoot32BitConstants(0, 5, constants.as_ptr().cast(), 0);
             list.SetGraphicsRootShaderResourceView(2, slot.address.load(Ordering::Relaxed));
             list.DrawInstanced(4, 1, 0, 0);
@@ -137,7 +140,8 @@ impl Shelf {
             let pixel = if white.is_some() { PIXEL_HDR10 } else { PIXEL };
             let root = root_signature(device)?;
             let pso = pipeline(device, &root, VERTEX, pixel, format, D3D12_BLEND_ONE)?;
-            let _ = DRAWER.set(Drawer { root, pso, white_nits: white.unwrap_or_default() });
+            let cover = pipeline(device, &root, VERTEX, PIXEL_COVER, crate::present::compose::COVER_FORMAT, D3D12_BLEND_ONE)?;
+            let _ = DRAWER.set(Drawer { root, pso, cover, white_nits: white.unwrap_or_default() });
         }
         Ok(Shelf { front, device: device.clone(), buffers: [const { None }; SLOTS] })
     }

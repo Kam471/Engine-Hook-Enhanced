@@ -605,6 +605,8 @@ pub struct Settings {
     pub frame_generation: FrameGeneration,
     /// What makes the generated frames (next launch).
     pub frame_maker: FrameMaker,
+    /// Generated frames make the interface apart from the scene (at once).
+    pub sharp_hud: bool,
     /// NVIDIA's neural rendering on the finished picture (at once).
     pub neural_rendering: bool,
     /// How strongly it works (at once).
@@ -720,6 +722,7 @@ impl Default for Settings {
             max_ray_tracing: false,
             frame_generation: FrameGeneration::Off,
             frame_maker: FrameMaker::Sm86,
+            sharp_hud: true,
             neural_rendering: false,
             neural_look: crate::neural::NeuralLook::default(),
             fine_hair: true,
@@ -778,6 +781,7 @@ pub enum Field {
     MaxRayTracing,
     FrameGeneration,
     FrameMaker,
+    SharpHud,
     NeuralRendering,
     FineHair,
     Reflex,
@@ -833,7 +837,7 @@ impl Field {
             Field::Title(index) => KNOBS.get(index).map_or(Applies::Now, |k| k.applies),
             // The limiter asks for the cap every frame, the present lane for the
             // present mode every present.
-            Field::FpsCap | Field::Present | Field::RayReconstruction | Field::FrameGeneration | Field::Reflex | Field::PerfOverlay | Field::OverlayCorner | Field::CounterSize | Field::OverlayScale | Field::InterfaceLanguage | Field::FirstPerson | Field::FirstPersonFov | Field::TextureDetail | Field::SpeedLimiter | Field::Rumble | Field::TriggerRumble | Field::NeuralRendering | Field::Neural(_) | Field::Hdr(_) => {
+            Field::FpsCap | Field::Present | Field::RayReconstruction | Field::FrameGeneration | Field::SharpHud | Field::Reflex | Field::PerfOverlay | Field::OverlayCorner | Field::CounterSize | Field::OverlayScale | Field::InterfaceLanguage | Field::FirstPerson | Field::FirstPersonFov | Field::TextureDetail | Field::SpeedLimiter | Field::Rumble | Field::TriggerRumble | Field::NeuralRendering | Field::Neural(_) | Field::Hdr(_) => {
                 Applies::Now
             }
             // Many members at once: the latest of them, the others come before.
@@ -939,6 +943,7 @@ impl Settings {
             Field::DlssModel => self.dlss_model = step(&DlssModel::ALL, self.dlss_model, forward),
             Field::RayReconstruction => self.ray_reconstruction = step(&RayReconstruction::ALL, self.ray_reconstruction, forward),
             Field::FrameGeneration => self.frame_generation = step(&FrameGeneration::ALL, self.frame_generation, forward),
+            Field::SharpHud => self.sharp_hud = !self.sharp_hud,
             Field::FrameMaker => self.frame_maker = step(&FrameMaker::ALL, self.frame_maker, forward),
             Field::NeuralRendering => self.neural_rendering = !self.neural_rendering,
             Field::FineHair => self.fine_hair = !self.fine_hair,
@@ -1006,6 +1011,7 @@ impl Settings {
             Field::DlssModel => DlssModel::ALL.iter().map(|&v| with(&|s| s.dlss_model = v)).collect(),
             Field::RayReconstruction => RayReconstruction::ALL.iter().map(|&v| with(&|s| s.ray_reconstruction = v)).collect(),
             Field::FrameGeneration => FrameGeneration::ALL.iter().map(|&v| with(&|s| s.frame_generation = v)).collect(),
+            Field::SharpHud => [false, true].iter().map(|&v| with(&|s| s.sharp_hud = v)).collect(),
             Field::FrameMaker => FrameMaker::ALL.iter().map(|&v| with(&|s| s.frame_maker = v)).collect(),
             Field::NeuralRendering => [false, true].iter().map(|&v| with(&|s| s.neural_rendering = v)).collect(),
             Field::FineHair => [false, true].iter().map(|&v| with(&|s| s.fine_hair = v)).collect(),
@@ -1111,6 +1117,7 @@ impl Settings {
             Field::DlssModel => self.dlss_model = default.dlss_model,
             Field::RayReconstruction => self.ray_reconstruction = default.ray_reconstruction,
             Field::FrameGeneration => self.frame_generation = default.frame_generation,
+            Field::SharpHud => self.sharp_hud = default.sharp_hud,
             Field::FrameMaker => self.frame_maker = default.frame_maker,
             Field::NeuralRendering => self.neural_rendering = default.neural_rendering,
             Field::FineHair => self.fine_hair = default.fine_hair,

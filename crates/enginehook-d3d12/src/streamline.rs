@@ -55,6 +55,7 @@ pub const FOLDER: &str = "streamline";
 /// In it, a library of the player's own that has to be loaded first (such as
 /// one that lets a card generate more than one frame); optional.
 pub const HELPER: &str = "helper/version.dll";
+const HELPER_SETTINGS: &str = "helper/dlssg_sm86.ini";
 /// The other tool, the MFG Unlocker, and Intel's two files it makes frames with.
 pub const UNLOCKER: &str = "mfg/MFGUnlocker.dll";
 const UNLOCKER_XESS: [&str; 2] = ["mfg/RTXMFG-XeSS/libxess_fg.dll", "mfg/RTXMFG-XeSS/libxell.dll"];
@@ -187,6 +188,8 @@ fn none(why: &'static str) {
 pub struct Choice {
     /// Frames to generate to each of the title's (0: none, 1: 2x, ...).
     pub generated: fn() -> u32,
+    /// Whether the generated frames are told where the interface is.
+    pub cover: fn() -> bool,
     /// Reflex: 0 off, 1 on, 2 on with boost.
     pub reflex: fn() -> u32,
     /// Ray Reconstruction: none, or its model's number (0: by the size).
@@ -206,6 +209,11 @@ pub(crate) fn wanted() -> u32 {
         return 0;
     }
     CHOICE.get().map_or(0, |choice| (choice.generated)().min(5))
+}
+
+/// Whether the generated frames are told what the interface covers.
+pub(crate) fn wants_cover() -> bool {
+    CHOICE.get().is_some_and(|choice| (choice.cover)())
 }
 
 /// Ray Reconstruction's model, if it is wanted.
@@ -245,8 +253,9 @@ fn lacks(dir: &Path, wanted: &[&str]) -> bool {
 }
 
 /// Loads Streamline, before the title's device is made; `asked`: the settings
-/// file does not switch it off. What is not there is logged and left out.
-pub fn start(asked: bool, maker: Maker) {
+/// file does not switch it off. What is not there is logged and left out. With
+/// `apart` the tool is told to make the interface apart from the scene.
+pub fn start(asked: bool, maker: Maker, apart: bool) {
     if !crate::gpu_build::NVIDIA {
         return none(OTHER_CARD);
     }
@@ -258,7 +267,11 @@ pub fn start(asked: bool, maker: Maker) {
         return none(NO_FILES);
     };
     adaptive::native(!dir.join(HELPER).exists() && !dir.join(UNLOCKER).exists() && std::env::var_os("EH_TEST_REFLEX_US").is_none());
-    helper(&dir, tool(&dir, maker));
+    let tool = tool(&dir, maker);
+    if tool == HELPER {
+        set_apart(&dir.join(HELPER_SETTINGS), apart);
+    }
+    helper(&dir, tool);
     if let Err(why) = load_and_init(&dir) {
         tracing::warn!("streamline: {why}: no DLSS, no frame generation, no Reflex");
         none(NOT_HERE);
@@ -275,6 +288,45 @@ fn tool(dir: &Path, maker: Maker) -> &'static str {
         }),
         Maker::Sm86 if dir.join(HELPER).is_file() => HELPER,
         Maker::Sm86 => unlocker(dir).unwrap_or(HELPER),
+    }
+}
+
+/// DLSSG SM86's settings with the interface made apart from the scene, or not:
+/// its own values otherwise leave the interface in the picture both its engines
+/// work on, whatever the title gives, and the camera's motion smears it. Only its
+/// standard values and the ones written here are changed; `None`: nothing to do.
+fn with_apart(text: &str, apart: bool) -> Option<String> {
+    let mut section = "";
+    let mut changed = false;
+    let lines: Vec<String> = text
+        .split_inclusive('\n')
+        .map(|line| {
+            let bare = line.trim();
+            if bare.starts_with('[') {
+                section = bare;
+            }
+            let Some((key, value)) = bare.split_once('=').map(|(key, value)| (key.trim(), value.trim())) else { return line.to_owned() };
+            let (standard, ours) = match (section, key) {
+                ("[XeSSFG]", "UseHudless") => ("Auto", "1"),
+                ("[DLSSG]", "Preset") => ("A", "B"),
+                _ => return line.to_owned(),
+            };
+            let (from, to) = if apart { (standard, ours) } else { (ours, standard) };
+            if value != from {
+                return line.to_owned();
+            }
+            changed = true;
+            format!("{key}={to}{}", &line[line.trim_end().len()..])
+        })
+        .collect();
+    changed.then(|| lines.concat())
+}
+
+fn set_apart(file: &Path, apart: bool) {
+    let Some(text) = std::fs::read_to_string(file).ok().and_then(|text| with_apart(&text, apart)) else { return };
+    match std::fs::write(file, text) {
+        Ok(()) => tracing::info!(apart, "streamline: the interface in {HELPER_SETTINGS}"),
+        Err(why) => tracing::warn!(%why, "streamline: {HELPER_SETTINGS} could not be written: the interface stays as it was"),
     }
 }
 

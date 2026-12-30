@@ -82,6 +82,8 @@ pub const BUFFER_EXPOSURE: u32 = 13;
 pub const BUFFER_UI_COLOR_AND_ALPHA: u32 = 23;
 pub const BUFFER_BIAS_CURRENT_COLOR_HINT: u32 = 29;
 pub const BUFFER_BACKBUFFER: u32 = 53;
+/// One channel: how much of the picture the interface covers.
+pub const BUFFER_UI_ALPHA: u32 = 69;
 
 // `sl::ResourceType` (a char).
 pub const RESOURCE_TEX2D: u8 = 0;

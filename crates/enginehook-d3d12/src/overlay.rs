@@ -84,6 +84,15 @@ pub(crate) fn hdr10_white(format: DXGI_FORMAT) -> Option<f32> {
         .map(|screen| screen.white_nits)
 }
 
+/// What a finished picture is drawn onto.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Onto {
+    /// The back buffer.
+    Picture,
+    /// What says how much of it an interface covers (`COVER_FORMAT`).
+    Cover,
+}
+
 struct Renderer {
     device: ID3D12Device,
     format: DXGI_FORMAT,
@@ -101,9 +110,16 @@ static RENDERER: Mutex<Option<std::result::Result<Renderer, &'static str>>> = Mu
 /// Draws the overlay into back buffer `image` (`target`, in `PRESENT`, of
 /// `extent`) on `list`, after the compose or copy recorded its own work.
 /// Nothing is recorded when nothing shows. The caller proved `image`'s last
-/// list completed.
-pub fn record(list: &ID3D12GraphicsCommandList, image: u32, target: &ID3D12Resource, extent: (u32, u32)) -> Result<()> {
-    record_frame(list, image, target, extent, false)
+/// list completed. With `cover` (of the same extent, in `RENDER_TARGET`) what is
+/// drawn is added to it: how much of the picture lies under an interface.
+pub fn record(
+    list: &ID3D12GraphicsCommandList,
+    image: u32,
+    target: &ID3D12Resource,
+    extent: (u32, u32),
+    cover: Option<&ID3D12Resource>,
+) -> Result<()> {
+    record_frame(list, image, target, extent, cover, false)
 }
 
 thread_local! {
@@ -134,7 +150,7 @@ pub fn record_stalled(
     quiet_ms: u32,
 ) -> Result<()> {
     STALLED_MS.set(quiet_ms.max(1));
-    let answer = record_frame(list, image, target, extent, true);
+    let answer = record_frame(list, image, target, extent, None, true);
     STALLED_MS.set(0);
     answer
 }
@@ -144,6 +160,7 @@ fn record_frame(
     image: u32,
     target: &ID3D12Resource,
     extent: (u32, u32),
+    cover: Option<&ID3D12Resource>,
     stalled: bool,
 ) -> Result<()> {
     let Some(source) = SOURCE.get() else { return Ok(()) };
@@ -168,7 +185,7 @@ fn record_frame(
     if renderer.format != format {
         return Err(refuse("overlay-format-changed"));
     }
-    renderer.draw(list, image, target, extent, source, stalled)
+    renderer.draw(list, image, target, extent, cover, source, stalled)
 }
 
 fn shape_of(error: Error) -> &'static str {
@@ -186,7 +203,8 @@ impl Renderer {
         let device = device.ok_or_else(|| refuse("overlay-device"))?;
         let desc = D3D12_DESCRIPTOR_HEAP_DESC {
             Type: D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
-            NumDescriptors: MAX_IMAGES,
+            // Per image its own view and one of the cover drawn with it.
+            NumDescriptors: MAX_IMAGES * 2,
             Flags: D3D12_DESCRIPTOR_HEAP_FLAG_NONE,
             NodeMask: 0,
         };
@@ -204,6 +222,7 @@ impl Renderer {
         image: u32,
         target: &ID3D12Resource,
         extent: (u32, u32),
+        cover: Option<&ID3D12Resource>,
         source: &Source,
         stalled: bool,
     ) -> Result<()> {
@@ -260,16 +279,25 @@ impl Renderer {
             }]);
             list.RSSetScissorRects(&[RECT { left: 0, top: 0, right: extent.0 as i32, bottom: extent.1 as i32 }]);
             list.OMSetRenderTargets(1, Some(&rtv), false, None);
-            if let Some(picture) = panel {
-                panel::paint(list, picture, inv);
-            }
-            if let Some(picture) = hud {
-                hud::paint(list, picture, inv);
-            }
-            if let Some(picture) = menu {
-                menu::FRONT.draw(list, picture, inv);
-            }
+            let paint = |onto| {
+                if let Some(picture) = panel {
+                    panel::paint(list, picture, inv, onto);
+                }
+                if let Some(picture) = hud {
+                    hud::paint(list, picture, inv, onto);
+                }
+                if let Some(picture) = menu {
+                    menu::FRONT.draw(list, picture, inv, onto);
+                }
+            };
+            paint(Onto::Picture);
             list.ResourceBarrier(&close);
+            if let Some(cover) = cover {
+                let rtv = D3D12_CPU_DESCRIPTOR_HANDLE { ptr: start.ptr + ((MAX_IMAGES + image) * self.rtv_step) as usize };
+                self.device.CreateRenderTargetView(cover, None, rtv);
+                list.OMSetRenderTargets(1, Some(&rtv), false, None);
+                paint(Onto::Cover);
+            }
         }
         Ok(())
     }

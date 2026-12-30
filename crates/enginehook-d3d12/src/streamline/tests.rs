@@ -134,3 +134,14 @@ fn a_changed_file_is_told_from_one_without_a_signature() {
     std::fs::write(&file, b"no library").unwrap();
     assert!(signature_of(&file).unwrap_err().starts_with("some.dll is not validly signed: "));
 }
+
+#[test]
+fn the_tool_makes_the_interface_apart_where_its_settings_are_its_own() {
+    let own = "; Preset=A\r\n[DLSSG]\r\nPreset=A\r\n[XeSSFG]\r\nFlowResolution=Coarse\r\nUseHudless=Auto\r\n[Other]\r\nPreset=A";
+    let ours = with_apart(own, true).expect("changed");
+    assert_eq!(ours, "; Preset=A\r\n[DLSSG]\r\nPreset=B\r\n[XeSSFG]\r\nFlowResolution=Coarse\r\nUseHudless=1\r\n[Other]\r\nPreset=A");
+    assert_eq!(with_apart(&ours, true), None, "once");
+    assert_eq!(with_apart(&ours, false).as_deref(), Some(own), "and back");
+    let chosen = "[DLSSG]\nPreset=C\n[XeSSFG]\nUseHudless=0\n";
+    assert_eq!((with_apart(chosen, true), with_apart(chosen, false)), (None, None), "the player's own values stay");
+}

@@ -180,6 +180,11 @@ pub fn parse_all(text: &str) -> Result<(Settings, Vec<Unknown>), FileError> {
                 "off" => false,
                 _ => return Err(bad()),
             },
+            "sharp_hud" => settings.sharp_hud = match value {
+                "on" => true,
+                "off" => false,
+                _ => return Err(bad()),
+            },
             "reflex" => settings.reflex = choice(&Reflex::ALL, Reflex::key, value).ok_or_else(bad)?,
             "streamline" => {
                 settings.streamline = match value {
@@ -399,6 +404,8 @@ pub fn render(settings: &Settings) -> String {
     out.push_str(&format!("frame_generation = {}\n", settings.frame_generation.key()));
     out.push_str("# What makes them (next launch): sm86 (DLSSG SM86) or xemfg (MFG Unlocker with Intel XeSS frames)\n");
     out.push_str(&format!("frame_maker = {}\n", settings.frame_maker.key()));
+    out.push_str("# Prompts and HUD kept sharp in the extra frames (at once): on/off\n");
+    out.push_str(&format!("sharp_hud = {}\n", if settings.sharp_hud { "on" } else { "off" }));
     out.push_str("# NVIDIA's neural rendering, DLSS 5 (at once): needs nvngx_dlssnr.dll\n");
     out.push_str(&format!("neural_rendering = {}\n", if settings.neural_rendering { "on" } else { "off" }));
     out.push_str("# How strongly it works (at once), in percent, 100 is NVIDIA's own: all of it, clarity, local contrast,\n");

@@ -277,6 +277,7 @@ pub fn refused_now(settings: &crate::model::Settings, field: Field) -> Option<&'
         Field::RayReconstruction | Field::MaxRayTracing => missing.dlss.or(missing.rays).or((settings.upscaler != Upscaler::Dlss).then(|| t::F10_ONLY_WITH_DLSS.get())),
         Field::FrameGeneration => missing.generation.or((!scales).then(|| t::F10_ONLY_WITH_SCALE.get())),
         Field::FrameMaker => missing.generation,
+        Field::SharpHud => missing.generation.or((settings.frame_generation.generated() == 0).then_some("Only with Frame generation on")),
         Field::NeuralRendering => missing.dlss.or(missing.neural),
         Field::Neural(_) => missing.dlss.or(missing.neural).or((!settings.neural_rendering).then_some("Only with Neural Rendering on")),
         Field::Hdr(_) if !settings.hdr => Some("Only with HDR output on"),

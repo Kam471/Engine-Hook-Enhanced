@@ -4,7 +4,9 @@
 //! given its depth, its motion and its picture without the interface; the call
 //! then shows the generated frames and the title's own. The interface is on a
 //! plane of its own in this title, so the picture without it is exact and the
-//! interface stays still in the generated frames.
+//! interface stays still in the generated frames. With it goes how much of the
+//! picture the interface covers, so that it is made apart from the scene (the
+//! player's choice): without that a prompt the camera moves is smeared.
 //!
 //! A frame without inputs (the title skips its upscaler now and then) is shown
 //! alone. Frame generation stays on through [`GRACE`] of them: switched off and
@@ -38,15 +40,21 @@ pub(crate) struct Showing {
     pub inputs: Option<Inputs>,
     /// The picture without the interface, in [`BARE_REST`].
     pub bare: Option<ID3D12Resource>,
+    /// How much of the shown picture an interface covers, in [`BARE_REST`].
+    pub cover: Option<ID3D12Resource>,
     pub size: [u32; 2],
     pub buffers: u32,
 }
 
-type Given = (Option<Arc<Set>>, Option<ID3D12Resource>);
+type Given = (Option<Arc<Set>>, [Option<ID3D12Resource>; 2]);
 
 struct State {
     /// Frames asked to each of the title's in the options last taken; 0: off.
     on: u32,
+    /// The options last taken make the interface apart from the scene.
+    apart: bool,
+    /// Such options were refused once: not asked for again.
+    refused: bool,
     /// Frames in a row without inputs.
     alone: u32,
     /// The view and the sizes of the last frame that had them.
@@ -61,7 +69,7 @@ struct State {
 // SAFETY: D3D12 resources are free-threaded.
 unsafe impl Send for State {}
 
-static STATE: Mutex<State> = Mutex::new(State { on: 0, alone: 0, before: None, sizes: None, last: None, given: VecDeque::new(), told: None });
+static STATE: Mutex<State> = Mutex::new(State { on: 0, apart: false, refused: false, alone: 0, before: None, sizes: None, last: None, given: VecDeque::new(), told: None });
 
 /// The most frames the driver makes to each of the title's; 0: not said yet.
 static MOST: AtomicU32 = AtomicU32::new(0);
@@ -112,7 +120,9 @@ impl Showing {
         let (Some(sl), Some(token)) = (SL.get(), token(self.number)) else { return };
         let mut state = state();
         let wanted = wanted();
-        let inputs = self.inputs.take().filter(|_| wanted > 0);
+        // A maker that works on the picture without the interface needs it with
+        // every frame it is asked for.
+        let inputs = self.inputs.take().filter(|_| wanted > 0 && self.bare.is_some());
         let viewport = abi::ViewportHandle::new(VIEWPORT);
         let tagged = match &inputs {
             Some(inputs) => match self.tag(sl, token, &viewport, inputs, &mut state) {
@@ -136,18 +146,20 @@ impl Showing {
                     unsafe { (sl.set_constants)(&last, token, &viewport) };
                 }
                 // What was tagged before may no longer hold what it did.
-                let tags = [abi::BUFFER_DEPTH, abi::BUFFER_MOTION_VECTORS, abi::BUFFER_HUDLESS_COLOR]
+                let tags = [abi::BUFFER_DEPTH, abi::BUFFER_MOTION_VECTORS, abi::BUFFER_HUDLESS_COLOR, abi::BUFFER_UI_ALPHA]
                     .map(|kind| abi::ResourceTag::new(std::ptr::null_mut(), kind, abi::VALID_UNTIL_PRESENT, abi::Extent::sized([0, 0])));
                 // SAFETY: tags of nothing.
-                unsafe { (sl.set_tag_for_frame)(token, &viewport, tags.as_ptr(), tags.len() as u32, std::ptr::null_mut()) };
+                unsafe { (sl.set_tag_for_frame)(token, &viewport, tags.as_ptr(), if state.apart { 4 } else { 3 }, std::ptr::null_mut()) };
             }
         }
         let next = next(state.on, state.alone, tagged, wanted);
         state.alone = next.alone;
-        if next.on != state.on {
-            self.switch(&viewport, next.on, &mut state);
+        // A frame without inputs changes nothing: its cover is not there either.
+        let apart = if tagged { self.cover.is_some() && !state.refused } else { state.apart };
+        if next.on != state.on || (next.on != 0 && apart != state.apart) {
+            self.switch(&viewport, next.on, apart, &mut state);
         }
-        state.given.push_back((inputs.map(|inputs| inputs.set), self.bare.take()));
+        state.given.push_back((inputs.map(|inputs| inputs.set), [self.bare.take(), self.cover.take()]));
         while state.given.len() > KEPT {
             state.given.pop_front();
         }
@@ -167,26 +179,32 @@ impl Showing {
         let mut motion = abi::Resource::texture(inputs.set.motion.as_raw(), inputs::REST.0 as u32);
         let mut bare = self.bare.as_ref().map(|bare| abi::Resource::texture(bare.as_raw(), BARE_REST.0 as u32));
         let bare = bare.as_mut().map_or(std::ptr::null_mut(), std::ptr::from_mut);
+        let mut cover = self.cover.as_ref().map(|cover| abi::Resource::texture(cover.as_raw(), BARE_REST.0 as u32));
+        let cover = cover.as_mut().map_or(std::ptr::null_mut(), std::ptr::from_mut);
+        // Nothing is said of a cover that is not there, nor was before.
+        let count = if cover.is_null() && !state.apart { 3 } else { 4 };
         let tags = [
             abi::ResourceTag::new(&mut depth, abi::BUFFER_DEPTH, abi::VALID_UNTIL_PRESENT, abi::Extent::sized(sizes[0])),
             abi::ResourceTag::new(&mut motion, abi::BUFFER_MOTION_VECTORS, abi::VALID_UNTIL_PRESENT, abi::Extent::sized(sizes[1])),
             abi::ResourceTag::new(bare, abi::BUFFER_HUDLESS_COLOR, abi::VALID_UNTIL_PRESENT, abi::Extent::sized(sizes[2])),
+            abi::ResourceTag::new(cover, abi::BUFFER_UI_ALPHA, abi::VALID_UNTIL_PRESENT, abi::Extent::sized(sizes[2])),
         ];
         // SAFETY: live textures, in the states named when the present comes:
         // the lists that wrote them went to the queue before it.
-        said("slSetTagForFrame", unsafe { (sl.set_tag_for_frame)(token, viewport, tags.as_ptr(), tags.len() as u32, std::ptr::null_mut()) })?;
+        said("slSetTagForFrame", unsafe { (sl.set_tag_for_frame)(token, viewport, tags.as_ptr(), count, std::ptr::null_mut()) })?;
         enginehook_telemetry::once! {
-            tracing::info!(render = ?sizes[0], motion = ?sizes[1], picture = ?sizes[2], camera = inputs.view.known, without_interface = !bare.is_null(), "frame generation: the first frame with everything it needs");
+            tracing::info!(render = ?sizes[0], motion = ?sizes[1], picture = ?sizes[2], camera = inputs.view.known, without_interface = !bare.is_null(), interface_cover = !cover.is_null(), "frame generation: the first frame with everything it needs");
         }
         (state.before, state.sizes, state.last) = (Some(inputs.view), Some(sizes), Some(constants));
         Ok(())
     }
 
-    fn switch(&self, viewport: &abi::ViewportHandle, count: u32, state: &mut State) {
+    fn switch(&self, viewport: &abi::ViewportHandle, count: u32, mut apart: bool, state: &mut State) {
         let Some(generation) = GENERATION.get() else { return };
         let mut options = abi::DlssgOptions::new(if count > 0 { abi::DLSSG_ON } else { abi::DLSSG_OFF });
         options.flags = abi::DLSSG_RETAIN_RESOURCES_WHEN_OFF;
         options.num_back_buffers = self.buffers;
+        options.enable_user_interface_recomposition = if count > 0 && apart { abi::TRUE } else { abi::FALSE };
         (options.color_width, options.color_height) = (self.size[0], self.size[1]);
         if count > 0 {
             let mut answer = abi::DlssgState::default();
@@ -197,11 +215,19 @@ impl Showing {
             options.num_frames_to_generate = count.min(most);
         }
         // SAFETY: filled options, on the thread that presents.
-        let code = unsafe { (generation.set_options)(viewport, &options) };
+        let mut code = unsafe { (generation.set_options)(viewport, &options) };
+        if count > 0 && apart && !super::done(code) {
+            tracing::warn!(answer = abi::result_name(code), "frame generation: the interface cannot be made apart from the scene: as before");
+            (state.refused, apart) = (true, false);
+            options.enable_user_interface_recomposition = abi::FALSE;
+            // SAFETY: as above.
+            code = unsafe { (generation.set_options)(viewport, &options) };
+        }
         let each = if count > 0 { options.num_frames_to_generate } else { 0 };
-        tracing::info!(asked = count, generated_to_each = each, most = MOST.load(Relaxed), answer = abi::result_name(code), "frame generation: switched");
+        tracing::info!(asked = count, generated_to_each = each, most = MOST.load(Relaxed), interface_apart = apart, answer = abi::result_name(code), "frame generation: switched");
         if super::done(code) {
             state.on = count;
+            state.apart = apart;
         }
     }
 

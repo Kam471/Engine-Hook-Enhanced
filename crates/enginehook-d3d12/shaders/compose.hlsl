@@ -47,6 +47,12 @@ float4 ps_base(V v) : SV_Target {
     return float4(base_plane.SampleLevel(linear_clamp, v.uv, 0).rgb, 1);
 }
 
+// How much of the picture the interface covers, for frame generation: the weight the
+// two-plane stages lay plane 1 over plane 0 with.
+float4 ps_cover(V v) : SV_Target {
+    return saturate(ui_plane.SampleLevel(linear_clamp, v.uv, 0).a).xxxx;
+}
+
 // Inverse of the ST 2084 code in `hdr10.hlsli`: PQ-coded BT.2020 RGB to
 // linear nits (BT.2020 primaries).
 float3 pq_to_nits(float3 pq) {

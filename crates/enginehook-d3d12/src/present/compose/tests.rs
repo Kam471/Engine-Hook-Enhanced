@@ -134,6 +134,18 @@ fn compose_for_grade(
     hdr10_white: Option<f32>,
     grade: Option<HdrGrade>,
 ) -> [[u8; 4]; 4] {
+    compose_read(ui_case, picture, hdr10_white, grade, false)
+}
+
+/// [`compose_for_grade`]; with `cover` the pixels are those of the interface's cover,
+/// one byte of each.
+fn compose_read(
+    ui_case: UiCase,
+    picture: Picture,
+    hdr10_white: Option<f32>,
+    grade: Option<HdrGrade>,
+    cover: bool,
+) -> [[u8; 4]; 4] {
     let device = open(AdapterRequest::Software, DeviceRequirements::NATIVE).expect("the software adapter");
     let queue = Arc::new(DirectQueue::create(device.device()).expect("a direct queue"));
     let frame = FrameHost::new(device.device(), &queue).expect("a frame host");
@@ -168,9 +180,9 @@ fn compose_for_grade(
 
     // The grade is given, so neither the environment nor the F10 rows count.
     let hdr10 = hdr10_white.map(|white| Hdr10 { white, peak: 0.0, fixed: Some(grade.unwrap_or_default()) });
-    let composer = Composer::create_for_grade(dev, DXGI_FORMAT_R8G8B8A8_UNORM, 1, hdr10).expect("a composer");
+    let composer = Composer::create_for_grade(dev, DXGI_FORMAT_R8G8B8A8_UNORM, 2, hdr10).expect("a composer");
     composer.write_target(0, &output).unwrap();
-    assert_eq!(shape(composer.write_target(1, &output).unwrap_err()), "present-back-buffer");
+    assert_eq!(shape(composer.write_target(2, &output).unwrap_err()), "present-back-buffer");
 
     // SAFETY: a live device; objects owned here.
     let allocator: ID3D12CommandAllocator =
@@ -205,6 +217,17 @@ fn compose_for_grade(
             ui.as_ref().zip(ui_desc.as_ref()).map(|(resource, desc)| ComposePlane { resource, desc }),
         )
         .expect("the compose records");
+    let format = if cover { COVER_FORMAT } else { DXGI_FORMAT_R8G8B8A8_UNORM };
+    let output = if cover {
+        let covers = committed(dev, D3D12_HEAP_TYPE_DEFAULT, &D3D12_RESOURCE_DESC { Format: format, ..texture_desc(8, 4) }, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        composer.write_target(1, &covers).unwrap();
+        composer.record_cover(&list, 0, 1, (OUT_W, OUT_H), picture, ui.is_some()).expect("the cover records");
+        // SAFETY: a recording list and a live target.
+        unsafe { list.ResourceBarrier(&[transition(&covers, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT)]) };
+        covers
+    } else {
+        output
+    };
     let source = D3D12_TEXTURE_COPY_LOCATION {
         // SAFETY: borrowed, never released (`ManuallyDrop`).
         pResource: unsafe { std::mem::transmute_copy(&output) },
@@ -219,7 +242,7 @@ fn compose_for_grade(
             PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
                 Offset: 0,
                 Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
-                    Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                    Format: format,
                     Width: OUT_W,
                     Height: OUT_H,
                     Depth: 1,
@@ -246,6 +269,10 @@ fn compose_for_grade(
     unsafe { readback.Map(0, Some(&D3D12_RANGE { Begin: 0, End: (PITCH * OUT_H) as usize }), Some(&mut mapped)) }
         .unwrap();
     let pixel = |x: u32, y: u32| -> [u8; 4] {
+        if cover {
+            // SAFETY: inside the mapped buffer.
+            return [unsafe { std::ptr::read(mapped.cast::<u8>().add((y * PITCH + x) as usize)) }, 0, 0, 0];
+        }
         let at = (y * PITCH + x * 4) as usize;
         // SAFETY: inside the mapped buffer.
         unsafe { std::ptr::read(mapped.cast::<u8>().add(at).cast::<[u8; 4]>()) }
@@ -338,6 +365,22 @@ fn a_ui_plane_larger_than_the_output_is_downsampled_in_the_same_draw() {
     let pixels = compose_case(Some((12, 6)));
     assert_base_scaled(pixels);
     assert!(near(pixels[3], [128, 128, 0, 255]), "left low {:?}", pixels[3]);
+}
+
+/// What frame generation is told lies under the interface: its own weight in the
+/// picture, nothing beside the picture, and nothing without an interface.
+#[test]
+fn the_cover_is_the_weight_the_interface_is_laid_with() {
+    let whole = Picture::whole((OUT_W, OUT_H));
+    let covers = |ui, picture, white| compose_read(ui, picture, white, None, true).map(|pixel| pixel[0]);
+    for white in [None, Some(240.0)] {
+        let [a, b, c, low] = covers(Some((8, 4)), whole, white);
+        assert_eq!([a, b, c], [0; 3], "clear above");
+        assert!((127..=128).contains(&low), "half below: {low}");
+        assert_eq!(covers(None, whole, white), [0; 4]);
+        let beside = Picture { left: 2, top: 0, width: 4, height: 4 };
+        assert_eq!(covers(Some((8, 4)), beside, white), [0; 4], "column 0 is a bar");
+    }
 }
 
 /// Picture in columns 2 to 5 of 8: black beside it, the planes inside it.

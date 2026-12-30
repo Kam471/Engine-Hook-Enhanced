@@ -68,7 +68,7 @@ use windows::Win32::Graphics::Direct3D12::{
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT, DXGI_FORMAT_R10G10B10A2_TYPELESS, DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_FORMAT_R8G8B8A8_TYPELESS,
     DXGI_FORMAT_R8G8B8A8_UNORM,
-    DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_SAMPLE_DESC,
+    DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_FORMAT_R8_UNORM, DXGI_SAMPLE_DESC,
 };
 
 use super::transition;
@@ -85,6 +85,10 @@ static BASE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/compose_base.dxil
 static PLANES_HDR10: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/compose_hdr10.dxil"));
 /// Plane 0 alone of an HDR10 output, with the same grade.
 static BASE_HDR10: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/compose_base_hdr10.dxil"));
+/// How much of the picture plane 1 covers, for frame generation.
+static COVER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/compose_cover.dxil"));
+/// The format of a target of [`Composer::record_cover`].
+pub(crate) const COVER_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R8_UNORM;
 
 fn refuse(shape: &'static str) -> Error {
     Error::Unsupported { step: Step::Present, shape }
@@ -144,6 +148,8 @@ pub struct Composer {
     pso: ID3D12PipelineState,
     /// The plane-0-only stage (one plane of another size).
     pso_base: ID3D12PipelineState,
+    /// The stage of [`Composer::record_cover`].
+    pso_cover: ID3D12PipelineState,
     /// The HDR10 stage's numbers, when the output is HDR10.
     hdr10: Option<Hdr10>,
     /// Owned for the handles below; bound through `heaps`.
@@ -198,6 +204,7 @@ impl Composer {
         let (two_planes, one_plane) = if hdr10.is_some() { (PLANES_HDR10, BASE_HDR10) } else { (PLANES, BASE) };
         let pso = pipeline(device, &root, VERTEX, two_planes, format)?;
         let pso_base = pipeline(device, &root, VERTEX, one_plane, format)?;
+        let pso_cover = pipeline(device, &root, VERTEX, COVER, COVER_FORMAT)?;
         let srv = heap(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, images * 2, true)?;
         let rtv = heap(device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, images, false)?;
         // SAFETY: a live device.
@@ -221,6 +228,7 @@ impl Composer {
             root,
             pso,
             pso_base,
+            pso_cover,
             hdr10,
             heaps: [Some(srv.clone())],
             _srv: srv,
@@ -339,6 +347,58 @@ impl Composer {
             list.OMSetRenderTargets(1, Some(&rtv), false, None);
             list.DrawInstanced(3, 1, 0, 0);
             list.ResourceBarrier(&close);
+        }
+        Ok(())
+    }
+
+    /// Records how much of the picture the interface covers (0 none, 1 all) into
+    /// target `cover` of the composer's, of [`COVER_FORMAT`] and `extent`, in
+    /// `RENDER_TARGET`. With `interface`, this list composed plane 1 into `image`
+    /// before: the planes' views are read again.
+    pub fn record_cover(
+        &self,
+        list: &ID3D12GraphicsCommandList,
+        image: u32,
+        cover: u32,
+        extent: (u32, u32),
+        picture: Picture,
+        interface: bool,
+    ) -> Result<()> {
+        if image >= self.images || cover >= self.images {
+            return Err(refuse("present-back-buffer"));
+        }
+        let rtv = self.rtv_at(cover);
+        let _event = own::scope(list, &own::COMPOSE);
+        // SAFETY: a recording list; the target is live and in `RENDER_TARGET`, the
+        // caller's word; the views of `image` were written for this list.
+        unsafe {
+            if !interface || !picture.fills(extent) {
+                list.ClearRenderTargetView(rtv, &[0.0; 4], None);
+            }
+            if !interface {
+                return Ok(());
+            }
+            list.SetDescriptorHeaps(&self.heaps);
+            list.SetGraphicsRootSignature(&self.root);
+            list.SetPipelineState(&self.pso_cover);
+            list.SetGraphicsRootDescriptorTable(0, self.srv_table(image));
+            list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            list.RSSetViewports(&[D3D12_VIEWPORT {
+                TopLeftX: picture.left as f32,
+                TopLeftY: picture.top as f32,
+                Width: picture.width as f32,
+                Height: picture.height as f32,
+                MinDepth: 0.0,
+                MaxDepth: 1.0,
+            }]);
+            list.RSSetScissorRects(&[RECT {
+                left: picture.left as i32,
+                top: picture.top as i32,
+                right: (picture.left + picture.width) as i32,
+                bottom: (picture.top + picture.height) as i32,
+            }]);
+            list.OMSetRenderTargets(1, Some(&rtv), false, None);
+            list.DrawInstanced(3, 1, 0, 0);
         }
         Ok(())
     }

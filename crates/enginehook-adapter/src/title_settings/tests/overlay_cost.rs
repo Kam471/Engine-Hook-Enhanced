@@ -21,7 +21,7 @@ fn cost(list: &ID3D12GraphicsCommandList, allocator: &ID3D12CommandAllocator, ta
     for _ in 0..BATCHES {
         let started = Instant::now();
         for _ in 0..BATCH {
-            overlay::record(list, 0, target, OUTPUT).expect("recorded");
+            overlay::record(list, 0, target, OUTPUT, None).expect("recorded");
         }
         batches.push(started.elapsed().as_nanos() as u64 / BATCH as u64);
         // Never executed: the list's memory is taken back as it is.
@@ -74,7 +74,7 @@ fn overlay_cost() {
         // Whatever is drawn apart has the time to be there.
         let until = Instant::now() + Duration::from_millis(1500);
         while Instant::now() < until {
-            overlay::record(&list, 0, &target, OUTPUT).expect("recorded");
+            overlay::record(&list, 0, &target, OUTPUT, None).expect("recorded");
             std::thread::sleep(Duration::from_millis(5));
         }
         // SAFETY: as in `cost`.

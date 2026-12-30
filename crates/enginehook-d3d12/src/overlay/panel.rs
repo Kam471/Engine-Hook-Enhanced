@@ -90,8 +90,8 @@ pub(super) fn present(
 }
 
 /// Draws the picture [`present`] answered into the bound render target.
-pub(super) fn paint(list: &ID3D12GraphicsCommandList, picture: usize, inv: [f32; 2]) {
-    FRONT.draw(list, picture, inv);
+pub(super) fn paint(list: &ID3D12GraphicsCommandList, picture: usize, inv: [f32; 2], onto: super::Onto) {
+    FRONT.draw(list, picture, inv, onto);
 }
 
 /// The build as the panel's corner names it.
