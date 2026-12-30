@@ -515,6 +515,18 @@ pub fn fsr4_render(display: (u32, u32), percent: u8) -> (u32, u32) {
     render_at_scale(display, fsr4_scale(percent))
 }
 
+/// `scale`, or the next one below it at which both sides of the scene are even,
+/// as the title's reflections at half its size need them. At most 1/100 less;
+/// where none is near, `scale` itself.
+fn even_scale(display: (u32, u32), scale: f32) -> f32 {
+    let step = 0.25 / display.0.max(display.1) as f32;
+    let even = |scale: &f32| {
+        let (w, h) = render_at_scale(display, *scale);
+        w % 2 == 0 && h % 2 == 0
+    };
+    (0..).map(|n| scale - n as f32 * step).take_while(|s| *s > scale - 0.01).find(even).unwrap_or(scale)
+}
+
 fn render_at_scale(display: (u32, u32), scale: f32) -> (u32, u32) {
     ((scale * display.0 as f32) as u32, (scale * display.1 as f32) as u32)
 }
@@ -1188,8 +1200,22 @@ impl Settings {
     pub fn render_factor(&self) -> f32 {
         match (self.upscaler, self.output_size(), self.render_percent()) {
             (Upscaler::Dlss, (3840, 2160), 77) => 2952.0 / 3840.0,
+            (Upscaler::Dlss, size, percent) if self.wide.size().is_some() => even_scale(size, fsr4_scale(percent)),
             (_, _, percent) => fsr4_scale(percent),
         }
+    }
+
+    /// These settings with the ultrawide output `wide`, drawn through an upscaler
+    /// where its scene is wider than the title lights ([`Settings::drawable`]): the
+    /// one in use at its next scale, else the title's own.
+    pub fn with_wide(&self, wide: crate::wide::WideOutput) -> Settings {
+        let mut settings = Settings { wide, ..self.clone() };
+        settings.undecided.remove(Field::Internal);
+        if !settings.drawable() && settings.upscaler.uses_render_scale() {
+            settings.render_scale = 77;
+        }
+        settings.keep_drawable();
+        settings
     }
 
     /// The size the title renders at: the output under native, the output

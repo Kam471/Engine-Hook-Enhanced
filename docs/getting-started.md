@@ -348,13 +348,13 @@ from the next start on, until you delete the file `held-off` in `data/mods/.engi
 
 ### HDR and wide screens
 
-Both are unfinished, off, and only in `data/enginehook-settings.ini`. They work from the next
-start:
+Both are unfinished and off until you choose them. They work from the next start:
 
 - `hdr = on` asks for the game's own HDR picture, while HDR is on in Windows for the main
   monitor.
-- `wide_output = 3440x1440` draws for a screen wider than 16:9. The file lists the other
-  sizes. Title cards and videos are not adapted. A picture wider than 4096 needs an upscaler.
+- On an ultrawide monitor the launcher has its sizes at the end of **Output resolution**.
+  `wide_output = 3440x1440` in `data/enginehook-settings.ini` does the same; the file lists the
+  sizes, and takes one of your own. Title cards and videos are not adapted. A picture wider than 4096 needs an upscaler.
 
 ### Other folders
 

@@ -173,6 +173,20 @@ mod tests {
     }
 
     #[test]
+    fn dlss_draws_an_even_scene_at_every_wide_size() {
+        for wide in WideOutput::ALL.into_iter().filter(|v| v.size().is_some()) {
+            for render_scale in crate::model::RENDER_SCALES {
+                let at = |upscaler| Settings { wide, upscaler, render_scale, ..Settings::default() }.render_size();
+                let ((w, h), (full_w, full_h)) = (at(Upscaler::Dlss), at(Upscaler::Temporal));
+                assert!(w % 2 == 0 && h % 2 == 0, "{} at {render_scale} %: {w}x{h}", wide.key());
+                assert!(full_w - w <= full_w / 50 && full_h - h <= full_h / 50, "{}: {w}x{h} of {full_w}x{full_h}", wide.key());
+            }
+        }
+        let quality = Settings { wide: WideOutput::W3440x1440, upscaler: Upscaler::Dlss, render_scale: 67, ..Settings::default() };
+        eprintln!("3440x1440 at 67 %: {:?}", quality.render_size());
+    }
+
+    #[test]
     fn a_size_of_the_players_own_is_taken_as_it_is() {
         for (text, size) in [("2560x1600", (2560, 1600)), ("1920X1200", (1920, 1200)), ("3000x1000", (3000, 1000)), ("1280x720", (1280, 720))] {
             let read = file::parse(&format!("wide_output = {text}")).expect(text);

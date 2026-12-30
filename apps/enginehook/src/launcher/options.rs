@@ -6,6 +6,7 @@
 use std::borrow::Cow;
 
 use enginehook_host::config::file::Folder;
+use enginehook_settings::wide::WideOutput;
 use enginehook_settings::first_start::Undecided;
 use enginehook_settings::fixes::Fix;
 use enginehook_settings::group::{Page, State};
@@ -159,18 +160,36 @@ fn resolutions(monitor: Option<(u32, u32)>, now: Option<InternalResolution>) -> 
     InternalResolution::ALL.into_iter().filter(|v| offered.contains(v) || Some(*v) == now).collect()
 }
 
+/// The ultrawide sizes after them: those that fit a main monitor wider than
+/// 16:9, and the one in force, which the player may have written by hand.
+fn wide_sizes(monitor: Option<(u32, u32)>, now: WideOutput) -> Vec<WideOutput> {
+    let mut sizes = WideOutput::offered(monitor);
+    if !sizes.contains(&now) {
+        sizes.push(now);
+    }
+    sizes.retain(|v| v.size().is_some());
+    sizes
+}
+
 /// The settings once with each value of `field` that the list offers: those
 /// the title can draw (5120x2880 only with an upscaler). A row of the picture
 /// starts with the game's own choice.
 fn offered(settings: &Settings, field: Field, monitor: Option<(u32, u32)>) -> Vec<Settings> {
     let mut all = settings.choices(field);
-    all.retain(Settings::drawable);
     if field == Field::Internal {
         let sizes = resolutions(monitor, (!settings.undecided.has(field)).then_some(settings.internal));
         all.retain(|s| sizes.contains(&s.internal));
+        all.iter_mut().for_each(|s| s.wide = WideOutput::Off);
+    }
+    all.retain(Settings::drawable);
+    if field == Field::Internal {
+        all.extend(wide_sizes(monitor, settings.wide).into_iter().map(|wide| settings.with_wide(wide)));
     }
     if Undecided::covers(field) {
         let mut open = settings.clone();
+        if field == Field::Internal {
+            open.wide = WideOutput::Off;
+        }
         open.leave_to_first_start(field);
         all.insert(0, open);
     }
@@ -200,6 +219,7 @@ fn shown(settings: &Settings, field: Field) -> &'static str {
 fn resolution_help(settings: &Settings, monitor: Option<(u32, u32)>) -> String {
     let about = about_text(settings, Field::Internal);
     match monitor {
+        Some((w, h)) if WideOutput::offered(monitor).len() > 1 => format!("{about}. Your main monitor: {w} x {h}. Ultrawide sizes are last in the list"),
         Some((w, h)) => format!("{about}. Your main monitor: {w} x {h}"),
         None => about.to_owned(),
     }
@@ -394,7 +414,10 @@ impl Item {
                 }
                 // The lists have one order whatever the other settings are.
                 let at = default.choices(field).iter().position(|s| s == default)?;
-                let wanted = now.choices(field).into_iter().nth(at)?;
+                let mut wanted = now.choices(field).into_iter().nth(at)?;
+                if field == Field::Internal {
+                    wanted.wide = WideOutput::Off;
+                }
                 offered(now, field, app.monitor).iter().position(|s| *s == wanted)
             }
             Item::Threads => threads(processors(), now.conversion_threads).iter().position(|n| *n == default.conversion_threads),
@@ -444,6 +467,35 @@ mod tests {
         assert!(!names(&app, Field::Upscaler).contains(&Upscaler::Native.label().to_owned()));
         assert_eq!(names(&app, Field::RenderScale).len(), 5, "the game's choice and four scales");
         assert!(Item::Setting(Field::Internal).current(&app).is_some());
+    }
+
+    #[test]
+    fn an_ultrawide_monitor_has_its_sizes_in_the_list() {
+        use enginehook_settings::model::Upscaler;
+        let item = Item::Setting(Field::Internal);
+        let mut app = App::for_test();
+        app.settings = Ok(Settings { upscaler: Upscaler::Dlss, render_scale: 100, ..Settings::default() });
+        app.monitor = Some((2560, 1440));
+        assert!(!item.choices(&app).contains(&"3440 x 1440".to_owned()), "16:9 has none");
+        app.monitor = Some((5120, 1440));
+        let names = item.choices(&app);
+        assert_eq!(names.last().map(String::as_str), Some("5120 x 1440"));
+        assert!(item.help(&app).contains("5120 x 1440. Ultrawide"));
+        for (at, name) in names.iter().enumerate().skip(1) {
+            let chosen = item.chosen(&app, at).unwrap();
+            assert!(chosen.drawable(), "{name}");
+            app.settings = Ok(chosen);
+            assert_eq!((item.current(&app), item.value(&app)), (Some(at), name.clone()));
+            assert_eq!(item.choices(&app), names, "the same list whichever holds");
+            // Back to where it was: a size that needs an upscaler may have lowered the scale.
+            app.settings = Ok(Settings { upscaler: Upscaler::Dlss, render_scale: 100, ..Settings::default() });
+        }
+        // 5120 wide at 100 % is more than the title lights: it goes to 77 %, still DLSS.
+        let five = item.chosen(&app, names.len() - 1).unwrap();
+        assert_eq!((five.upscaler, five.render_scale, five.output_size()), (Upscaler::Dlss, 77, (5120, 1440)));
+        app.settings = Ok(five);
+        let back = item.chosen(&app, item.default_choice(&app).unwrap()).unwrap();
+        assert_eq!(back.wide, WideOutput::Off);
     }
 
     #[test]

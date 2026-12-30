@@ -204,7 +204,8 @@ Our test PC. All results in this section come from it:
 | Display settings | Frame cap, V-sync, resolution and upscaler are in the launcher and the F10 menu, and change while you play. Tested at 2560x1440, and at 4K output with FSR 4 |
 | Graphics settings | Every graphics setting of the game is in the launcher and the F10 menu. Values other than the default are marked experimental, and the launcher asks before it starts the game with them |
 | Upscalers | AMD FSR 4 and the game's own upscaler both run. FSR 4 INT8 Lite is the default; a card that cannot run it starts with the game's own. You can add [your own upscaler](docs/upscaler.md), such as OptiScaler |
-| HDR, screens wider than 16:9 | Unfinished and off. They can be [turned on in the settings file](docs/getting-started.md#hdr-and-wide-screens) |
+| HDR | Unfinished and off, see [HDR and wide screens](docs/getting-started.md#hdr-and-wide-screens) |
+| Screens wider than 16:9 | On an ultrawide monitor, pick the size in the launcher under Output resolution. Title cards and videos are not adapted |
 | Mods | The game's data files can be replaced from a folder of your own. Release zips bundle ViceHook, Kerosene and DLC/account plugins in `mods\`; use `--no-mods` or `ENGINEHOOK_VICEHOOK=0` to leave them out |
 | Sound, controllers, keyboard and mouse | Work, through a compatibility layer inherited from earlier projects |
 | Online play | Not supported. The game runs with a local offline user |

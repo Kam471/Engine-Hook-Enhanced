@@ -18,12 +18,12 @@ const ASKED: &str = "developer-mode-asked.txt";
 const TITLE: PCWSTR = w!("Engine Hook Enhanced");
 const QUESTION: PCWSTR = w!(
     "Windows Developer Mode is off on this PC.\n\n\
-     With it on, the game can tell the graphics driver to stop rebuilding shaders in the background. \
-     That can cause stutter in the first minutes after a start.\n\n\
+     You need it to force the D3D background threads off. They can take up to 1/4 of your CPU. \
+     With them off, that CPU time is free for more FPS.\n\n\
      Good to know:\n\
-     - You do not need it to play.\n\
+     - You can play without it.\n\
      - It is a Windows setting for the whole PC. It also lets Windows install apps from outside the Microsoft Store.\n\
-     - Some PCs may lose a little FPS. Then just turn it off again.\n\n\
+     - If your FPS gets worse, just turn it off again.\n\n\
      Open the Windows setting now? You turn it on there yourself, then start the game.\n\n\
      This is asked only once."
 );

@@ -387,7 +387,7 @@ pub fn render(settings: &Settings) -> String {
         out.push_str(&format!("# {FIRST_START} = the game chooses at its next start, by the monitor and the graphics card\n"));
     }
     out.push_str(&format!("internal_resolution = {}\n", picture(Field::Internal, settings.internal.key().to_owned())));
-    out.push_str("# Unfinished: a screen wider than 16:9, at the next start: off/2560x1080/3440x1440/5120x2160/3840x1600/3840x1080/5120x1440,\n");
+    out.push_str("# A screen wider than 16:9 (also in the launcher, Output resolution), at the next start: off/2560x1080/3440x1440/5120x2160/3840x1600/3840x1080/5120x1440,\n");
     out.push_str("# or a size of your own, WIDTHxHEIGHT in even numbers from 640x360 to 7680x2880 (2560x1600, 1920x1200, ...)\n");
     out.push_str(&format!("wide_output = {}\n", settings.wide.key()));
     out.push_str(&format!("upscaler = {}\n", picture(Field::Upscaler, settings.upscaler.key().to_owned())));
