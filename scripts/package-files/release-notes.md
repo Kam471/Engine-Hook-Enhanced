@@ -1,5 +1,10 @@
-> **Update 3.2, new files from 30 December, noon.** Please download again, also if you already have 3.2. You have the new files when F10 > Game > **Xbox trigger rumble** says **Off** without you changing it.
-> - **Fixed: Xbox pads whose motors run wild.** This fork added vibration in the triggers, and for that it drove all four motors of the pad another way than EngineHook does. The files from this morning only made it weaker. Now it is **off** unless you turn it on, and the pad is driven as in the original EngineHook. Not confirmed on a pad yet: please say if it still shakes. If you turn it on and it runs wild, Off brings the old way back at once.
+> **Update 3.2, new files from 30 December, afternoon.** Please download again, also if you already have 3.2. You have the new files when F10 > Graphics says **"Xbox Series X is the safe choice"** below the console profiles.
+>
+> **Warning: be careful with the graphics settings.** The game was made for the Xbox Series X here, and most other values were never tested. They can cost a lot of FPS or make the game look wrong. If something looks bad or runs badly, first set F10 > Graphics > **Console profile** to **Xbox Series X** and start the game again. Max Ray Tracing, Ray Reconstruction and DLSS at 100 % also cost many FPS: turn them on one at a time.
+>
+> - **Fixed: flicker and uneven motion with the HDR tone mapper** (RenoDX PhotopicDRT). Frame generation was given the picture without the HDR look, so generated frames and real ones did not match. Frames without a HUD missed it too. Not confirmed by a player yet. If it still flickers, set F10 > HDR > **Tone mapper** to the game's own.
+> - **Changed: lamps in the PS5 Pro profile.** A player had grey hair and washed-out rooms with it. It ray traced the shadows of lamps; now they come from the shadow maps, as in the other profiles. **PS5 Pro (Feroz)** never used them, and a player reports that it runs fine. Start the game again after a change.
+> - **Xbox pads whose motors run wild: not solved yet for everyone.** This fork's extra vibration in the triggers is **off** now unless you turn it on, and the pad is driven as in the original EngineHook. One player still has a motor that does not stop. If you have it too: set F10 > Game > **Controller rumble** to Off, and please send the log, which now says what the game asks of the pad.
 > - **Rumble strength** is in F10 > Game and changes while you play: **Controller rumble** (0 to 150 %) for the grips, **Xbox trigger rumble** for the extra above.
 > - **New: DLSS 5 sliders** in F10 > Display, under Neural Rendering: strength, **clarity**, contrast, colours and working size, while you play. They replace `neural.ini`: values you wrote there have to be set again in F10.
 > - **Fixed: low frame rates with Max Ray Tracing (Beer RR) on 8 and 10 GB cards.** It cannot run there, but the game traced every ray for it all the same and nothing used them. F10 now says that it needs a card with more than 10 GB.
@@ -35,10 +40,10 @@ This is a pre-release: everything below is built and unit/logic-tested, but most
 
 | Zip | Processor | SHA-256 |
 |---|---|---|
-| `Engine-Hook-Enhanced-AVX2.zip` | Any AMD Ryzen, Intel from 2013 or newer | `9664f46e7a071e0fee03e6d6000a65e70f9decc04f83de4cf40f77386376ad8b` |
-| `Engine-Hook-Enhanced-Zen3.zip` | AMD Zen 3 or newer | `3a9ad3d43c9a547c846c5140d6cc297c5367b6930cdf0195565b1eeafbeceb8f` |
-| `Engine-Hook-Enhanced-Zen4.zip` | AMD Zen 4 or newer (ROG Ally Z1 Extreme) | `40492038f30433292a6538bd7f5a0d3cff9d6ae72ac814672a9792e2f14883c0` |
-| `Engine-Hook-Enhanced-Zen5.zip` | AMD Zen 5 | `63648e30c05710cd83632e3e964a26201cf998ff7df19e6214f19c1c4c116e27` |
+| `Engine-Hook-Enhanced-AVX2.zip` | Any AMD Ryzen, Intel from 2013 or newer | `1a7acdd4a76f61955916991e751fc7ea094ffdadcbbc8a841d37bb2b725cd9e9` |
+| `Engine-Hook-Enhanced-Zen3.zip` | AMD Zen 3 or newer | `019e8574bd350162e0b6bcc3bd8695b20a741568545fd2d50ee19af283ff4b32` |
+| `Engine-Hook-Enhanced-Zen4.zip` | AMD Zen 4 or newer (ROG Ally Z1 Extreme) | `4d22c7b573f65b7dc6f28179462fe428c27f529498d039c90c4922d04697e66c` |
+| `Engine-Hook-Enhanced-Zen5.zip` | AMD Zen 5 | `a389074b63dcc1c15b573f4276db1efb23ab18e7a68ea485ad6ded73dc31201e` |
 
 Not sure? Take AVX2. A build for a newer processor than yours closes without a message.
 
@@ -102,4 +107,4 @@ The shaders may be prepared again once after the update; the converted game data
 
 ## Verification
 
-Built and unit-tested: **768 tests passed, 5 failed, 23 skipped** (they need the graphics card or a pad). The five failures are the known launcher tests: they expect the window from before the HDR page or stumble over a short Windows folder name, and are not faults of the program. The test that sends rays through all Max Ray Tracing passes could not run on the build PC's software graphics card. Nothing of update 3 has been confirmed in a running game yet; new hooks skip themselves when the game's bytes or an audio endpoint do not match.
+Built and unit-tested: **769 tests passed, 5 failed, 23 skipped** (they need the graphics card or a pad). The five failures are the known launcher tests: they expect the window from before the HDR page or stumble over a short Windows folder name, and are not faults of the program. The test that sends rays through all Max Ray Tracing passes could not run on the build PC's software graphics card. Nothing of update 3 has been confirmed in a running game yet; new hooks skip themselves when the game's bytes or an audio endpoint do not match.
