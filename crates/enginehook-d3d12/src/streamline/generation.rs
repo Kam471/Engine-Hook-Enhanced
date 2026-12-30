@@ -192,7 +192,7 @@ impl Showing {
             let mut answer = abi::DlssgState::default();
             // SAFETY: a structure to fill, with the options it reads.
             let code = unsafe { (generation.state)(viewport, &mut answer, &options) };
-            let most = if code == abi::RESULT_OK { answer.num_frames_to_generate_max.max(1) } else { 1 };
+            let most = if super::done(code) { answer.num_frames_to_generate_max.max(1) } else { 1 };
             MOST.store(most, Relaxed);
             options.num_frames_to_generate = count.min(most);
         }
@@ -200,7 +200,7 @@ impl Showing {
         let code = unsafe { (generation.set_options)(viewport, &options) };
         let each = if count > 0 { options.num_frames_to_generate } else { 0 };
         tracing::info!(asked = count, generated_to_each = each, most = MOST.load(Relaxed), answer = abi::result_name(code), "frame generation: switched");
-        if code == abi::RESULT_OK || code == abi::RESULT_WARN_OUT_OF_VRAM {
+        if super::done(code) {
             state.on = count;
         }
     }
@@ -212,7 +212,7 @@ impl Showing {
         let Some(generation) = GENERATION.get().filter(|_| state.on != 0) else { super::adaptive::healthy(false); return };
         let mut answer = abi::DlssgState::default();
         // SAFETY: a structure to fill, no options.
-        if unsafe { (generation.state)(&abi::ViewportHandle::new(VIEWPORT), &mut answer, std::ptr::null()) } != abi::RESULT_OK {
+        if !super::done(unsafe { (generation.state)(&abi::ViewportHandle::new(VIEWPORT), &mut answer, std::ptr::null()) }) {
             super::adaptive::healthy(false);
             return;
         }

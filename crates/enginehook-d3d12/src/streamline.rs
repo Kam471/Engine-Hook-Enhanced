@@ -349,9 +349,24 @@ fn load_and_init(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// `Err` with the call and Streamline's word for any answer but OK.
+/// Whether Streamline did what it was asked. "Out of VRAM" is a warning: the
+/// call is done, and the game holds more of the card's memory than Windows
+/// gives it (sl.common, `slEvaluateFeatureInternal`). Cards with 8 GB answer
+/// it picture after picture.
+fn done(code: i32) -> bool {
+    if code == abi::RESULT_WARN_OUT_OF_VRAM {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| {
+            tracing::warn!("NVIDIA's files say the video memory is full. The picture is still made, but frames can stutter: a lower DLSS mode, less texture detail, or Ray Reconstruction and frame generation off give room");
+        });
+        return true;
+    }
+    code == abi::RESULT_OK
+}
+
+/// `Err` with the call and Streamline's word for an answer that is a failure.
 fn said(call: &str, code: i32) -> Result<(), String> {
-    if code == abi::RESULT_OK { Ok(()) } else { Err(format!("{call}: {} ({code})", abi::result_name(code))) }
+    if done(code) { Ok(()) } else { Err(format!("{call}: {} ({code})", abi::result_name(code))) }
 }
 
 fn load(path: &Path) -> Result<Sl, String> {

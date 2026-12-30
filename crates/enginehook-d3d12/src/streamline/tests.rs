@@ -117,3 +117,11 @@ fn the_only_tool_there_is_used_whatever_is_chosen() {
     std::fs::remove_file(dir.join(UNLOCKER)).unwrap();
     assert_eq!(both(&dir), (HELPER, HELPER));
 }
+
+#[test]
+fn a_full_card_is_a_warning_and_no_failed_picture() {
+    assert!(said("slEvaluateFeature", abi::RESULT_OK).is_ok());
+    assert!(said("slEvaluateFeature", abi::RESULT_WARN_OUT_OF_VRAM).is_ok());
+    let why = said("slEvaluateFeature", abi::RESULT_FEATURE_NOT_SUPPORTED).unwrap_err();
+    assert!(why.starts_with("slEvaluateFeature: ") && why.ends_with("(32)"), "{why}");
+}
