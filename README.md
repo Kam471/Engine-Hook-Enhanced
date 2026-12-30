@@ -4,6 +4,42 @@ A fork of EngineHook 3.2. **Downloads** (AVX2, Zen 3, Zen 4, Zen 5) are on the
 [`v3.2-enhanced-1` release page](https://github.com/codyrainy1/Engine-Hook-Enhanced/releases/tag/v3.2-enhanced-1).
 What is added is in [FORKER-CHECKLIST.md](FORKER-CHECKLIST.md). The original README follows.
 
+## Install
+
+1. Download the zip for your processor from the release page. Not sure? Take **AVX2**.
+2. Extract the **whole** zip, outside the game folder. Do not take only the exe.
+3. For DLSS, frame generation and Ray Reconstruction, run `GET-FILES.cmd`.
+4. Open `enginehook.exe`, choose the folder with `game_scarlett_master.exe` in it and press **Play**.
+
+The first start converts the game data. That can take 45 minutes or more and needs about
+190 GB of free space on top of the game. You can stop it: the next start goes on from there.
+
+## Already have the game or an older EngineHook?
+
+You do not need to download or convert everything again.
+
+**You already used EngineHook 3.x** and want to keep its converted data:
+
+1. Close the game and EngineHook.
+2. Back up `data\saves` from your old EngineHook folder.
+3. Open the new zip, go into its `Engine-Hook-Enhanced-...` folder and copy everything in it.
+4. Paste it into your **old EngineHook folder**, the one with `enginehook.exe` and `data` in it,
+   and replace the files.
+5. **Do not delete the `data` folder.** It holds the converted game data and your saves.
+6. Run `GET-FILES.cmd` if you want DLSS, then open `enginehook.exe` and press **Play**.
+
+The shaders may be prepared again once after the update; the converted game data stays.
+Coming from version 2.1, part of the game data is converted again.
+
+**You only have the unpacked game:** leave it where it is and follow [Install](#install).
+EngineHook reads the game from its own folder and changes nothing there. The first start still
+has to convert it.
+
+## `gdeflate-unavailable` or `storage-unavailable`
+
+Files are missing beside `enginehook.exe`. The first downloads did not have them. Download the
+zip again from the release page and extract the whole folder.
+
 ---
 
 # EngineHook
