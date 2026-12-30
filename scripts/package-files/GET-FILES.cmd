@@ -27,7 +27,7 @@ set "TMPD="
 for %%i in ("%~dp0.") do set "BASE=%%~fi"
 set "TO=%BASE%\streamline"
 if not exist "%BASE%\enginehook.exe" goto nobase
-if not exist "%BASE%\dstorage.dll" goto nobase
+if not exist "%BASE%\dstorage.dll" call :incomplete
 "%PS%" -NoProfile -Command "if (Get-Process enginehook -ErrorAction SilentlyContinue) { exit 1 }"
 if errorlevel 1 goto running
 
@@ -128,6 +128,7 @@ if exist "%TO%\helper\version.dll" if exist "%TO%\mfg\MFGUnlocker.dll" echo Both
 if /i "%TOOL%"=="n" if exist "%TO%\helper\version.dll" echo SM86 from an earlier time is still there. To remove it, delete the folder streamline\helper.
 if /i "%TOOL%"=="n" if exist "%TO%\mfg\MFGUnlocker.dll" echo XeMFG from an earlier time is still there. To remove it, delete the folder streamline\mfg.
 if /i "%MODS%"=="y" echo Mods go into the folder "vise", see README.txt.
+if not exist "%BASE%\dstorage.dll" call :incomplete
 if "%~1"=="" pause
 exit /b 0
 
@@ -145,9 +146,21 @@ exit /b %errorlevel%
 echo Not understood. Double-click this file, or: GET-FILES.cmd [n, x or s] [y or n]. Nothing was changed.
 exit /b 4
 :nobase
-echo This file belongs beside enginehook.exe in the folder of EngineHook for NVIDIA. That was not found in "%BASE%". Nothing was changed.
+echo enginehook.exe is not beside this file. Nothing was changed.
+echo This file is running from:
+echo    "%BASE%"
+echo.
+echo - Did you open it inside the zip? Unpack the WHOLE zip into a normal folder first, then run it there.
+echo - The program has to be called exactly enginehook.exe, in the same folder as this file.
 if "%~1"=="" pause
 exit /b 2
+rem The program needs it, this download does not.
+:incomplete
+echo.
+echo WARNING: dstorage.dll is missing beside enginehook.exe, so the game will not start from this folder.
+echo Unpack the WHOLE newest zip over this folder and keep the folder "data". The first zips lacked that file.
+echo.
+exit /b 0
 :running
 echo EngineHook is running. Close the game and the launcher and run this again. Nothing was changed.
 if "%~1"=="" pause
