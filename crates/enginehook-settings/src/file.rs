@@ -225,6 +225,13 @@ pub fn parse_all(text: &str) -> Result<(Settings, Vec<Unknown>), FileError> {
                     _ => return Err(bad()),
                 }
             }
+            "rumble" => {
+                let percent: u8 = value.trim_end_matches('%').trim().parse().map_err(|_| bad())?;
+                if !crate::trigger_rumble::RUMBLES.contains(&percent) {
+                    return Err(bad());
+                }
+                settings.rumble = percent;
+            }
             "trigger_rumble" => settings.trigger_rumble = choice(&TriggerRumble::ALL, TriggerRumble::key, value).ok_or_else(bad)?,
             "first_person" => {
                 settings.first_person = match value {
@@ -420,6 +427,8 @@ pub fn render(settings: &Settings) -> String {
     out.push_str(&format!("first_person_fov = {}\n", settings.first_person_fov.key()));
     out.push_str("# DualSense in a car: R2 has a notch, held there the car keeps the road's speed limit, pulled through it goes faster (at once): on/off\n");
     out.push_str(&format!("speed_limiter = {}\n", if settings.speed_limiter { "on" } else { "off" }));
+    out.push_str("# How hard a controller's grips shake, in percent of the game's own (at once): 0/25/50/75/100/125/150\n");
+    out.push_str(&format!("rumble = {}\n", settings.rumble));
     out.push_str("# How hard the trigger motors of an Xbox pad tell of the car: brakes, wheelspin, crashes (at once): off/low/medium/high\n");
     out.push_str(&format!("trigger_rumble = {}\n", settings.trigger_rumble.key()));
     out.push_str("# Detail of all streamed textures, in percent of the game's own (at once): 100/90/80/70/60/50. Lower takes less VRAM\n");

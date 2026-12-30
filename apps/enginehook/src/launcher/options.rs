@@ -74,15 +74,17 @@ pub(super) fn groups(unsupported: bool) -> Vec<Group> {
     let set = |fields: &[Field]| fields.iter().map(|&f| Item::Setting(f)).collect::<Vec<_>>();
     let mut display = set(&[Field::FpsCap, Present, Internal, Field::Upscaler, RenderScale, Fsr4Model, Field::DlssModel, Field::RayReconstruction, Field::MaxRayTracing, Field::FrameGeneration, Field::FrameMaker, Field::NeuralRendering, Field::Neural(NeuralKnob::Intensity), Field::Neural(NeuralKnob::Structure), Field::Neural(NeuralKnob::Tone), Field::Neural(NeuralKnob::Colour), Field::Neural(NeuralKnob::Scale), Field::FineHair, Field::Reflex, Field::AntiLag]);
     display.push(Item::Pad(&FULLSCREEN));
-    let mut game = set(&[Language, Subtitles, Field::FirstPerson, Field::FirstPersonFov, Field::SpeedLimiter, Field::TriggerRumble, PerfOverlay, Field::OverlayCorner, Field::CounterSize, OverlayScale, Field::InterfaceLanguage]);
+    let mut game = set(&[Language, Subtitles, Field::FirstPerson, Field::FirstPersonFov, Field::SpeedLimiter, PerfOverlay, Field::OverlayCorner, Field::CounterSize, OverlayScale, Field::InterfaceLanguage]);
     game.push(Item::SkipIntro);
+    let mut controls: Vec<Item> = CONTROLS.iter().map(Item::Pad).collect();
+    controls.splice(0..0, set(&[Field::Rumble, Field::TriggerRumble]));
     vec![
         group("Display", "The picture and how it reaches the screen", display),
         group("Graphics", "\"Default\" leaves the choice to the game; the other values are experimental", of_the_menu(Tab::Graphics, false)),
         Group { warns: true, ..group("Advanced", WARNING, of_the_menu(Tab::Advanced, unsupported)) },
         group("HDR", "Needs a screen with HDR on in Windows. The RenoDX rows work on the game's own HDR picture", of_the_menu(Tab::Hdr, false)),
         group("Game", "Language and subtitles win over what a save remembers", game),
-        group("Controls", "Used when the game is started from this window", CONTROLS.iter().map(Item::Pad).collect()),
+        group("Controls", "Used when started from this window. The two rumble rows can be changed with F10 too", controls),
         group("Keys", "Choose a row, then press the new key or mouse button. It replaces the first one", ACTIONS.iter().map(|a| Item::Key(a.action)).collect()),
         group("Preparation", "The work done before the game starts", vec![Item::Threads, Item::OldShaders]),
         group("Fixes", "Corrections of faults of the game itself", Fix::ALL.into_iter().map(Item::Fix).collect()),

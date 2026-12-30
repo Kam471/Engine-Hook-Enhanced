@@ -184,7 +184,15 @@ pub fn pad_settings() {
     }
 }
 
+/// Once rows of the launcher, now live settings ([`enginehook_settings`]'
+/// `rumble` and `trigger_rumble`): a line an older version left in the file
+/// must not weaken them unseen.
+const GONE: [&str; 2] = ["ENGINEHOOK_PAD_RUMBLE_GAIN", "ENGINEHOOK_PAD_TRIGGER_RUMBLE_GAIN"];
+
 pub(crate) fn is_pad_setting(k: &str) -> bool {
+    if GONE.contains(&k) {
+        return false;
+    }
     k.starts_with("ENGINEHOOK_PAD_") || k == "ENGINEHOOK_GENERIC_PADS" || k == "ENGINEHOOK_DUALSENSE"
 }
 

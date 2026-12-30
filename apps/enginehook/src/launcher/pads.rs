@@ -78,34 +78,6 @@ pub(super) const CONTROLS: &[PadOption] = &[
         "Extra push above the game's own trigger effect on a DualSense. Strong keeps the game's own effect",
         &[("Off", None), ("Few steps", Some("3")), ("Half way", Some("5")), ("Full", Some("max"))],
     ),
-    // Read by `enginehook_pads::settings::rumble_gain`.
-    option(
-        "ENGINEHOOK_PAD_RUMBLE_GAIN",
-        "Rumble strength",
-        "How strong the grip motors shake, in percent of the game's own levels",
-        &[
-            ("Game's own", None),
-            ("Off", Some("0")),
-            ("50%", Some("0.5")),
-            ("75%", Some("0.75")),
-            ("125%", Some("1.25")),
-            ("150%", Some("1.5")),
-        ],
-    ),
-    // Read by `enginehook_pads::settings::trigger_rumble_gain`.
-    option(
-        "ENGINEHOOK_PAD_TRIGGER_RUMBLE_GAIN",
-        "Trigger rumble strength",
-        "How strong the Xbox trigger motors shake, in percent of the game's own levels",
-        &[
-            ("Game's own", None),
-            ("Off", Some("0")),
-            ("50%", Some("0.5")),
-            ("75%", Some("0.75")),
-            ("125%", Some("1.25")),
-            ("150%", Some("1.5")),
-        ],
-    ),
     KEYBOARD,
     // Read by `gameinput::mouse_config`: from 0.00005 to 0.05, 0.0015 unset.
     PadOption {

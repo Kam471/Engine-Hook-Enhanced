@@ -137,7 +137,7 @@ impl Pads {
         if let Some(id) = seat.filter(|_| can.light || can.trigger_effects) {
             playstation::order(id, orders);
         }
-        let shake = if can.trigger_motors { orders.triggers.map(Trigger::shake) } else { [0; 2] };
+        let shake = if can.trigger_motors { orders.triggers.map(|trigger| crate::impulse::softened(trigger.shake())) } else { [0; 2] };
         if std::mem::replace(&mut self.shake[slot], shake) != shake && xinput {
             self.motors(slot, self.asked[slot], xinput);
         }

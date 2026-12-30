@@ -1,5 +1,21 @@
-//! How hard the motors in an Xbox pad's triggers tell of the vehicle
-//! (`enginehook_pads::impulse`): a row of the F10 menu, live.
+//! How hard the pads shake: rows of the F10 menu, live. The grips, in percent
+//! of the title's own levels, and the motors in an Xbox pad's triggers, which
+//! tell of the vehicle (`enginehook_pads::impulse`).
+
+/// The grips, in percent; above 100 what is strong already stays at its most.
+pub const RUMBLES: &[u8] = &[0, 25, 50, 75, 100, 125, 150];
+
+pub fn rumble_label(percent: u8) -> &'static str {
+    match percent {
+        0 => "Off",
+        25 => "25 %",
+        50 => "50 %",
+        75 => "75 %",
+        100 => "100 %",
+        125 => "125 %",
+        _ => "150 %",
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TriggerRumble {
@@ -59,5 +75,12 @@ mod tests {
             assert_eq!(layout::value_text(&settings, Field::TriggerRumble), trigger_rumble.label());
         }
         assert!(file::parse("trigger_rumble = loud").is_err());
+        assert_eq!((Settings::default().rumble, Field::Rumble.applies()), (100, Applies::Now));
+        for &rumble in RUMBLES {
+            let settings = Settings { rumble, ..Settings::default() };
+            assert_eq!(file::parse(&file::render(&settings)).expect("parsed"), settings);
+            assert!(layout::value_text(&settings, Field::Rumble).starts_with(if rumble == 0 { "Off".into() } else { rumble.to_string() }.as_str()));
+        }
+        assert!(file::parse("rumble = 60").is_err());
     }
 }

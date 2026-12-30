@@ -48,7 +48,7 @@ impl NeuralKnob {
         match self {
             NeuralKnob::Intensity => "DLSS 5 strength",
             NeuralKnob::Structure => "DLSS 5 clarity",
-            NeuralKnob::Tone => "DLSS 5 local contrast",
+            NeuralKnob::Tone => "DLSS 5 contrast",
             NeuralKnob::Colour => "DLSS 5 colours",
             NeuralKnob::Scale => "DLSS 5 working size",
         }

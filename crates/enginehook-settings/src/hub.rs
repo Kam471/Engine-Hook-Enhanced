@@ -157,6 +157,7 @@ impl Hub {
         REFLEX.store(self.settings.reflex.number() as u8, Ordering::Release);
         RAYS.store(self.settings.rays().map_or(0, |model| model as u8 + 1), Ordering::Release);
         SPEED_LIMITER.store(self.settings.speed_limiter, Ordering::Release);
+        RUMBLE.store(self.settings.rumble, Ordering::Release);
         TRIGGER_RUMBLE.store(self.settings.trigger_rumble.percent(), Ordering::Release);
         NEURAL_RENDERING.store(self.settings.neural_rendering, Ordering::Release);
         for (at, value) in NEURAL_LOOK.iter().zip(self.settings.neural_look.values()) {
@@ -438,6 +439,14 @@ pub fn first_person() -> bool {
 
 static SPEED_LIMITER: AtomicBool = AtomicBool::new(false);
 static TRIGGER_RUMBLE: AtomicU8 = AtomicU8::new(crate::trigger_rumble::TriggerRumble::Low.percent());
+
+static RUMBLE: AtomicU8 = AtomicU8::new(100);
+
+/// How hard the pads' grips shake, in percent of the title's own levels.
+#[inline]
+pub fn rumble() -> u8 {
+    RUMBLE.load(Ordering::Relaxed)
+}
 
 /// How hard an Xbox pad's trigger motors tell of the vehicle, in percent.
 #[inline]

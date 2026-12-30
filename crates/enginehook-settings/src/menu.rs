@@ -89,7 +89,7 @@ impl Tab {
                 Field::Hdr(HdrKnob::RollOff),
             ],
             Tab::Overlay => &[Field::PerfOverlay, Field::OverlayCorner, Field::CounterSize, Field::OverlayScale, Field::InterfaceLanguage],
-            Tab::Game => &[Field::Language, Field::Subtitles, Field::FirstPerson, Field::FirstPersonFov, Field::SpeedLimiter, Field::TriggerRumble],
+            Tab::Game => &[Field::Language, Field::Subtitles, Field::FirstPerson, Field::FirstPersonFov, Field::SpeedLimiter, Field::Rumble, Field::TriggerRumble],
         }
     }
 

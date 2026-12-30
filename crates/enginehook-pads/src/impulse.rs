@@ -78,6 +78,11 @@ fn gain() -> f32 {
     f32::from(STRENGTH.load(Ordering::Relaxed)) / 100.0 * crate::settings::trigger_rumble_gain() * own_gain()
 }
 
+/// A trigger motor's level by the title's own effects, at the player's strength.
+pub(crate) fn softened(level: u16) -> u16 {
+    (f32::from(level) * f32::from(STRENGTH.load(Ordering::Relaxed)) / 100.0 * crate::settings::trigger_rumble_gain()).min(f32::from(u16::MAX)) as u16
+}
+
 fn own_gain() -> f32 {
     static GAIN: LazyLock<f32> = LazyLock::new(|| gain_of(asked(["ENGINEHOOK_IMPULSE_GAIN", "LARP_IMPULSE_GAIN"]).as_deref()));
     *GAIN
