@@ -427,13 +427,9 @@ pub(super) extern "system" fn create_pipeline_stream(
         .with_limited(limited)
         .with_bias(bias)
         .with_programs(pipeline_probe::programs(plan.stages));
-    let object = if crate::streamline::raw_wanted() {
-        let mut object = object;
-        object.behind_rays = behind_rays(plan.stages);
-        object
-    } else {
-        object
-    };
+    if let Some(pixel) = plan.stages.iter().find(|stage| stage.stage == ShaderStage::Pixel) {
+        crate::streamline::raw::note_pipeline(device.device(), pixel.bytes, root_object.host(), object.host());
+    }
     #[cfg(feature = "telemetry")]
     let object = match crate::pipeline::measure::tuned_twin::of_graphics(device.device(), &plan) {
         Ok(twin) => object.with_twin(twin),
@@ -618,11 +614,7 @@ pub(super) extern "system" fn create_compute_pipeline_x(
     let inputs = pipeline.inputs();
     let object = PipelineObject::new(pipeline)
         .with_programs(crate::measure::gpu_trail::Programs::compute(pipeline_probe::stage_name(plan.stage.bytes)));
-    let object = if crate::streamline::rr_ready() || crate::streamline::raw_wanted() {
-        let mut object = object;
-        object.reflection_pass = digest(plan.stage.bytes);
-        object
-    } else {object};
+    crate::streamline::raw::note_pipeline(device.device(), plan.stage.bytes, root_object.host(), object.host());
     #[cfg(feature = "telemetry")]
     let object = match crate::pipeline::measure::tuned_twin::of(device.device(), &plan) {
         Ok(twin) => object.with_twin(twin),
@@ -648,20 +640,6 @@ pub(super) extern "system" fn create_compute_pipeline_x(
         count_refused();
     }
     published
-}
-
-/// The first eight bytes of the BLAKE3 of a program's container.
-fn digest(bytes: &[u8]) -> u64 {
-    let digest = blake3::hash(bytes);
-    u64::from_be_bytes(digest.as_bytes()[..8].try_into().expect("eight bytes"))
-}
-
-/// Whether these stages are the draw that reads the rays of raw reflections.
-fn behind_rays(stages: &[crate::pipeline::ShaderBytecode<'_>]) -> bool {
-    let of = |wanted: fn(&crate::pipeline::ShaderStage) -> bool| stages.iter().find(|s| wanted(&s.stage)).map(|s| digest(s.bytes));
-    let vertex = of(|s| matches!(s, crate::pipeline::ShaderStage::Vertex));
-    let pixel = of(|s| matches!(s, crate::pipeline::ShaderStage::Pixel));
-    vertex.zip(pixel).is_some_and(|(vertex, pixel)| crate::streamline::hit::behind(vertex, pixel))
 }
 
 /// The compute stage blob cap: the book's stage blobs are shader-container

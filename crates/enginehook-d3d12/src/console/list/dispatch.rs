@@ -276,10 +276,9 @@ pub(super) extern "system" fn draw_instanced(
         super::unset_args::check(this, false);
         #[cfg(feature = "diagnostics")]
         super::traced_work::check(this, false, "draw");
-        crate::streamline::guides::drawn(this as usize);
         super::pass_time::work(this, list.raw(), crate::measure::gpu_time::Work::Draw);
         list.draw_instanced(vertex_count, instance_count, start_vertex, start_instance);
-        super::rr_hit::after_draw(this, list.raw());
+        super::work::follow_raw(this, list.raw(), &|_| {});
     }
 }
 
@@ -309,7 +308,6 @@ pub(super) extern "system" fn draw_indexed_instanced(
         super::unset_args::check(this, false);
         #[cfg(feature = "diagnostics")]
         super::traced_work::check(this, false, "draw");
-        crate::streamline::guides::drawn(this as usize);
         super::pass_time::work(this, list.raw(), crate::measure::gpu_time::Work::Draw);
         list.draw_indexed_instanced(
             index_count,
@@ -318,7 +316,7 @@ pub(super) extern "system" fn draw_indexed_instanced(
             base_vertex,
             start_instance,
         );
-        super::rr_hit::after_draw(this, list.raw());
+        super::work::follow_raw(this, list.raw(), &|_| {});
     }
 }
 

@@ -19,8 +19,8 @@ use crate::present::swapchain::WindowChain;
 use crate::present::transition;
 use crate::queue::DirectQueue;
 
-pub(super) struct Bench {
-    pub(super) device: ID3D12Device,
+struct Bench {
+    device: ID3D12Device,
     queue: ID3D12CommandQueue,
     allocator: ID3D12CommandAllocator,
     list: ID3D12GraphicsCommandList,
@@ -29,7 +29,7 @@ pub(super) struct Bench {
 }
 
 impl Bench {
-    pub(super) fn new(device: &ID3D12Device, queue: &ID3D12CommandQueue) -> Bench {
+    fn new(device: &ID3D12Device, queue: &ID3D12CommandQueue) -> Bench {
         // SAFETY: plain creations on a live device.
         unsafe {
             let allocator: ID3D12CommandAllocator = device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).unwrap();
@@ -41,7 +41,7 @@ impl Bench {
     }
 
     /// Records with `f`, runs it and waits.
-    pub(super) fn run(&self, f: impl FnOnce(&ID3D12GraphicsCommandList)) {
+    fn run(&self, f: impl FnOnce(&ID3D12GraphicsCommandList)) {
         // SAFETY: the last list completed (this waits every time).
         unsafe {
             self.allocator.Reset().unwrap();
@@ -62,7 +62,7 @@ impl Bench {
         }
     }
 
-    pub(super) fn texture(&self, size: [u32; 2], format: DXGI_FORMAT, flags: D3D12_RESOURCE_FLAGS, state: D3D12_RESOURCE_STATES) -> ID3D12Resource {
+    fn texture(&self, size: [u32; 2], format: DXGI_FORMAT, flags: D3D12_RESOURCE_FLAGS, state: D3D12_RESOURCE_STATES) -> ID3D12Resource {
         let desc = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
             Width: size[0].into(),
@@ -77,7 +77,7 @@ impl Bench {
         self.made(D3D12_HEAP_TYPE_DEFAULT, &desc, state)
     }
 
-    pub(super) fn buffer(&self, bytes: u64, heap: D3D12_HEAP_TYPE, state: D3D12_RESOURCE_STATES) -> ID3D12Resource {
+    fn buffer(&self, bytes: u64, heap: D3D12_HEAP_TYPE, state: D3D12_RESOURCE_STATES) -> ID3D12Resource {
         let desc = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
             Width: bytes,
@@ -91,7 +91,7 @@ impl Bench {
         self.made(heap, &desc, state)
     }
 
-    pub(super) fn made(&self, kind: D3D12_HEAP_TYPE, desc: &D3D12_RESOURCE_DESC, state: D3D12_RESOURCE_STATES) -> ID3D12Resource {
+    fn made(&self, kind: D3D12_HEAP_TYPE, desc: &D3D12_RESOURCE_DESC, state: D3D12_RESOURCE_STATES) -> ID3D12Resource {
         let heap = D3D12_HEAP_PROPERTIES { Type: kind, ..Default::default() };
         let mut made = None;
         // SAFETY: complete descriptions.
@@ -99,7 +99,7 @@ impl Bench {
         made.unwrap()
     }
 
-    pub(super) fn footprint(&self, texture: &ID3D12Resource) -> (D3D12_PLACED_SUBRESOURCE_FOOTPRINT, u64) {
+    fn footprint(&self, texture: &ID3D12Resource) -> (D3D12_PLACED_SUBRESOURCE_FOOTPRINT, u64) {
         let (mut footprint, mut total) = (D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default(), 0);
         // SAFETY: a live texture and out values.
         unsafe { self.device.GetCopyableFootprints(&texture.GetDesc(), 0, 1, 0, Some(&mut footprint), None, None, Some(&mut total)) };
@@ -107,7 +107,7 @@ impl Bench {
     }
 
     /// Fills `texture` (in `state`) with the texels `f` answers.
-    pub(super) fn fill<const N: usize>(&self, texture: &ID3D12Resource, state: D3D12_RESOURCE_STATES, f: impl Fn(u32, u32) -> [u8; N]) {
+    fn fill<const N: usize>(&self, texture: &ID3D12Resource, state: D3D12_RESOURCE_STATES, f: impl Fn(u32, u32) -> [u8; N]) {
         let (footprint, total) = self.footprint(texture);
         let upload = self.buffer(total, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
         // SAFETY: a mapped upload buffer of `total` bytes, written inside.
@@ -125,7 +125,7 @@ impl Bench {
         self.run(|list| self.copy(list, texture, &upload, footprint, state, true));
     }
 
-    pub(super) fn copy(&self, list: &ID3D12GraphicsCommandList, texture: &ID3D12Resource, buffer: &ID3D12Resource, footprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT, state: D3D12_RESOURCE_STATES, up: bool) {
+    fn copy(&self, list: &ID3D12GraphicsCommandList, texture: &ID3D12Resource, buffer: &ID3D12Resource, footprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT, state: D3D12_RESOURCE_STATES, up: bool) {
         // SAFETY: borrows the descriptions never release.
         let borrowed = |of: &ID3D12Resource| std::mem::ManuallyDrop::new(Some(unsafe { ID3D12Resource::from_raw(of.as_raw()) }));
         let image = D3D12_TEXTURE_COPY_LOCATION { pResource: borrowed(texture), Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 } };
@@ -133,73 +133,9 @@ impl Bench {
         let there = if up { D3D12_RESOURCE_STATE_COPY_DEST } else { D3D12_RESOURCE_STATE_COPY_SOURCE };
         // SAFETY: a recording list and live resources.
         unsafe {
-            if state != there { list.ResourceBarrier(&[transition(texture, state, there)]) };
+            list.ResourceBarrier(&[transition(texture, state, there)]);
             if up { list.CopyTextureRegion(&image, 0, 0, 0, &bytes, None) } else { list.CopyTextureRegion(&bytes, 0, 0, 0, &image, None) };
-            if state != there { list.ResourceBarrier(&[transition(texture, there, state)]) };
-        }
-    }
-
-    /// On the software card, for passes any card can run.
-    pub(super) fn software() -> Bench {
-        let device = crate::resource::tests::ring_test_device();
-        let desc = D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() };
-        // SAFETY: a complete description.
-        let queue = unsafe { device.CreateCommandQueue(&desc) }.unwrap();
-        Bench::new(&device, &queue)
-    }
-
-    /// The `N` bytes of each texel of `texture`.
-    pub(super) fn texels<const N: usize>(&self, texture: &ID3D12Resource, state: D3D12_RESOURCE_STATES) -> Vec<[u8; N]> {
-        let (footprint, total) = self.footprint(texture);
-        let back = self.buffer(total, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
-        self.run(|list| self.copy(list, texture, &back, footprint, state, false));
-        let f = footprint.Footprint;
-        // SAFETY: a mapped readback buffer, read inside.
-        unsafe {
-            let mut at = std::ptr::null_mut();
-            back.Map(0, None, Some(&mut at)).unwrap();
-            (0..f.Height).flat_map(|y| (0..f.Width).map(move |x| (y * f.RowPitch) as usize + x as usize * N)).map(|o| at.cast::<u8>().add(o).cast::<[u8; N]>().read_unaligned()).collect()
-        }
-    }
-
-    /// A buffer the card can write, with `words` in it.
-    pub(super) fn storage(&self, words: &[u32]) -> ID3D12Resource {
-        let bytes = 4 * words.len() as u64;
-        let upload = self.buffer(bytes, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
-        // SAFETY: a mapped upload buffer as long as the words.
-        unsafe {
-            let mut at = std::ptr::null_mut();
-            upload.Map(0, None, Some(&mut at)).unwrap();
-            std::ptr::copy_nonoverlapping(words.as_ptr(), at.cast(), words.len());
-            upload.Unmap(0, None);
-        }
-        let desc = D3D12_RESOURCE_DESC {
-            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
-            Width: bytes,
-            Height: 1,
-            DepthOrArraySize: 1,
-            MipLevels: 1,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
-            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-            ..Default::default()
-        };
-        let made = self.made(D3D12_HEAP_TYPE_DEFAULT, &desc, D3D12_RESOURCE_STATE_COMMON);
-        // SAFETY: a recording list and live buffers of one size.
-        self.run(|list| unsafe { list.CopyBufferRegion(&made, 0, &upload, 0, bytes) });
-        made
-    }
-
-    /// The words of a buffer.
-    pub(super) fn words(&self, buffer: &ID3D12Resource, count: usize) -> Vec<u32> {
-        let bytes = 4 * count as u64;
-        let back = self.buffer(bytes, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
-        // SAFETY: as above; the words are inside.
-        unsafe {
-            self.run(|list| list.CopyBufferRegion(&back, 0, buffer, 0, bytes));
-            let mut at = std::ptr::null_mut();
-            back.Map(0, None, Some(&mut at)).unwrap();
-            std::slice::from_raw_parts(at.cast::<u32>(), count).to_vec()
+            list.ResourceBarrier(&[transition(texture, there, state)]);
         }
     }
 
@@ -241,15 +177,7 @@ because "DLSS, Reflex and frame generation run on NVIDIA's cards only";
 /// not it does, no call is refused and the device stays.
 fn dlss_and_generated_frames_on_the_card() {
     let _ = tracing_to_stderr();
-    let test_rr=std::env::var_os("EH_TEST_DLSSD").is_some();
-    if test_rr {
-        request_rr(true, super::abi::DLSSD_PRESET_F);
-        camera::set_source(||Some(camera::Camera {
-            axes:[[1.,0.,0.,0.],[0.,1.,0.,0.],[0.,0.,1.,0.],[0.,0.,0.,1.]],
-            near:0.15,far:10000.0,angle:0.8_f32.to_degrees(),aspect:16./9.
-        }));
-    }
-    set_choice(Choice { generated: || 2, reflex: || 2 });
+    set_choice(Choice { generated: || 2, reflex: || 2, rays: || None });
     start(true, if std::env::var("ENGINEHOOK_TEST_MAKER").is_ok_and(|v| v == "xemfg") { Maker::XeMfg } else { Maker::Sm86 });
     let open = crate::device::open(AdapterRequest::Default, DeviceRequirements::NATIVE).expect("the card");
     attach(open.device());
@@ -275,15 +203,6 @@ fn dlss_and_generated_frames_on_the_card() {
         let motion = bench.texture(render, DXGI_FORMAT_R16G16_FLOAT, D3D12_RESOURCE_FLAG_NONE, read);
         bench.fill(&depth, read, |_, _| 0.01f32.to_le_bytes());
         bench.fill(&motion, read, |_, _| [0u8; 4]);
-        let images=test_rr.then(||{
-            assert!(rr_ready(),"RR plugin unavailable: {}",rr_status());
-            let make=|value:[u8;4]|{
-                let tex=bench.texture(render,DXGI_FORMAT_R8G8B8A8_UNORM,D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,D3D12_RESOURCE_STATE_RENDER_TARGET);
-                bench.fill(&tex,D3D12_RESOURCE_STATE_RENDER_TARGET,|_,_|value);
-                tex
-            };
-            [make([160,160,160,255]),make([48,0,8,128]),make([37,37,37,255])]
-        });
         let context = Context::new();
         let phases = super::dlss::phase_count(render[0], SIZE[0]);
         let request = |jitter: [f32; 2], reset: bool| Request {
@@ -298,6 +217,9 @@ fn dlss_and_generated_frames_on_the_card() {
             jitter,
             vector_scale: render.map(|side| side as f32),
             pre_exposure: 1.0,
+            frame_ms: 16.0,
+            reactive: None,
+            transparency: None,
             reset,
             planes: [10000.0, 0.15],
             fov: 0.8,
@@ -314,12 +236,7 @@ fn dlss_and_generated_frames_on_the_card() {
             });
             let mut answer = Ok(());
             // SAFETY: a recording list, live textures in the states named.
-            bench.run(|list| {
-                let number=numbers::drawing();
-                if let Some(ref tex)=images {guides::fixture(list,number,render,tex);}
-                answer = unsafe { context.enlarge(list, number, 0, &request(jitter, frame == 0)) };
-            });
-            if test_rr {assert_eq!(rr_status(),"Active");}
+            bench.run(|list| answer = unsafe { context.enlarge(list, numbers::drawing(), 0, &request(jitter, frame == 0)) });
             answer.unwrap_or_else(|why| panic!("{percent} %: {why}"));
         }
         let picture = bench.read(&output, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);

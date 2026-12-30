@@ -623,7 +623,7 @@ fn language_maps_windows_locales_and_round_trips_the_file() {
     assert_eq!(Settings::default().language, Language::Auto);
     assert!(matches!(file::parse("language = klingon"), Err(FileError::BadValue { .. })));
     assert_eq!(Field::Language.applies(), Applies::NextLaunch);
-    assert_eq!(Tab::Game.own_rows(), &[Field::Language, Field::Subtitles, Field::FirstPerson, Field::FirstPersonFov]);
+    assert_eq!(Tab::Game.own_rows(), &[Field::Language, Field::Subtitles, Field::FirstPerson, Field::FirstPersonFov, Field::SpeedLimiter]);
     let mut settings = Settings::default();
     settings.step(Field::Language, true);
     assert_eq!(layout::value_text(&settings, Field::Language), "English");
@@ -1197,10 +1197,9 @@ fn the_texture_detail_is_the_titles_own_by_default_and_changes_at_once() {
 #[test]
 fn beer_rr_uses_real_settings_roundtrip() {
     let settings = Settings::default();
-    assert!(!settings.ray_reconstruction && !settings.beer_raw_reflections && !settings.neural_rendering);
-    let enabled = Settings {ray_reconstruction:true,beer_raw_reflections:true,neural_rendering:true,..settings};
-    let round = file::parse(&file::render(&enabled)).unwrap();
-    assert!(round.ray_reconstruction && round.beer_raw_reflections && round.neural_rendering);
+    assert!(settings.ray_reconstruction == crate::nvidia::RayReconstruction::Off && !settings.max_ray_tracing && !settings.neural_rendering);
+    let enabled = Settings { ray_reconstruction: crate::nvidia::RayReconstruction::F, max_ray_tracing: true, neural_rendering: true, ..settings };
+    assert_eq!(file::parse(&file::render(&enabled)), Ok(enabled));
     assert!(file::parse("beer_raw_reflections = invalid").is_err());
 }
 

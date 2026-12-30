@@ -23,7 +23,7 @@ use crate::knobs::{self, KNOBS};
 use crate::profiles::Profile;
 use crate::model::{
     FRAME_LOG_KEYS, Field, FirstPersonFov, FpsCap, InternalResolution, MAX_CONVERSION_THREADS, OVERLAY_SCALES, PerfOverlay, PresentMode, RENDER_SCALES, Settings, TextureDetail,
-    Upscaler, CopyRoute, DlssModel, FrameGeneration, FrameMaker, Fsr4Model, Language, Reflex, RrPreset,
+    Upscaler, CopyRoute, DlssModel, FrameGeneration, FrameMaker, Fsr4Model, Language, RayReconstruction, Reflex,
 };
 
 /// The file's name in the data folder.
@@ -148,19 +148,24 @@ pub fn parse_all(text: &str) -> Result<(Settings, Vec<Unknown>), FileError> {
             "render_scale" => settings.render_scale = percent(&RENDER_SCALES, value).ok_or_else(bad)?,
             "fsr4_model" => settings.fsr4_model = choice(&Fsr4Model::ALL, Fsr4Model::key, value).ok_or_else(bad)?,
             "dlss_model" => settings.dlss_model = choice(&DlssModel::ALL, DlssModel::key, value).ok_or_else(bad)?,
+            "ray_reconstruction" if value == "on" => settings.ray_reconstruction = RayReconstruction::F,
+            "ray_reconstruction" => {
+                settings.ray_reconstruction = choice(&RayReconstruction::ALL, RayReconstruction::key, value).ok_or_else(bad)?
+            }
             "frame_generation" => {
                 settings.frame_generation = choice(&FrameGeneration::ALL, FrameGeneration::key, value).ok_or_else(bad)?
             }
             "frame_maker" => settings.frame_maker = choice(&FrameMaker::ALL, FrameMaker::key, value).ok_or_else(bad)?,
-            "ray_reconstruction" => settings.ray_reconstruction = match value {
-                "on" => true,
-                "off" => false,
+            // What versions before had: the model in a row of its own, and raw
+            // reflections by another name.
+            "rr_preset" => match (value, settings.ray_reconstruction) {
+                ("d" | "e" | "f", RayReconstruction::Off) => {}
+                ("d" | "e" | "f", _) => settings.ray_reconstruction = choice(&RayReconstruction::ALL, RayReconstruction::key, value).ok_or_else(bad)?,
                 _ => return Err(bad()),
             },
-            "rr_preset" => settings.rr_preset = choice(&RrPreset::ALL, RrPreset::key, value).ok_or_else(bad)?,
-            "beer_raw_reflections" => settings.beer_raw_reflections = match value {
-                "on" => true,
-                "off" => false,
+            "beer_raw_reflections" => match value {
+                "on" => settings.max_ray_tracing = true,
+                "off" => {}
                 _ => return Err(bad()),
             },
             "neural_rendering" => settings.neural_rendering = match value {
@@ -190,6 +195,13 @@ pub fn parse_all(text: &str) -> Result<(Settings, Vec<Unknown>), FileError> {
                     _ => return Err(bad()),
                 }
             }
+            "max_ray_tracing" => {
+                settings.max_ray_tracing = match value {
+                    "on" => true,
+                    "off" => false,
+                    _ => return Err(bad()),
+                }
+            }
             "anti_lag" => {
                 settings.anti_lag = match value {
                     "on" => true,
@@ -199,6 +211,13 @@ pub fn parse_all(text: &str) -> Result<(Settings, Vec<Unknown>), FileError> {
             }
             "hdr" => {
                 settings.hdr = match value {
+                    "on" => true,
+                    "off" => false,
+                    _ => return Err(bad()),
+                }
+            }
+            "speed_limiter" => {
+                settings.speed_limiter = match value {
                     "on" => true,
                     "off" => false,
                     _ => return Err(bad()),
@@ -345,14 +364,15 @@ pub fn render(settings: &Settings) -> String {
     out.push_str(&format!("fsr4_model = {}\n", picture(Field::Fsr4Model, settings.fsr4_model.key().to_owned())));
     out.push_str("# NVIDIA only, with the files in the folder streamline. The DLSS model: auto (K at 100 %, M below)/j/k/l/m\n");
     out.push_str(&format!("dlss_model = {}\n", settings.dlss_model.key()));
+    out.push_str("# DLSS Ray Reconstruction (at once, with DLSS): off or its model: f (DLSS 4.5)/e/d (DLSS 4)\n");
+    out.push_str(&format!("ray_reconstruction = {}\n", settings.ray_reconstruction.key()));
+    out.push_str("# Ray Reconstruction gets every reflected ray raw, none smoothed by the game (from the next start;\n");
+    out.push_str("# with DLSS and Ray Reconstruction, which then has to stay on): on/off\n");
+    out.push_str(&format!("max_ray_tracing = {}\n", if settings.max_ray_tracing { "on" } else { "off" }));
     out.push_str("# Frames shown for each the game draws (at once, with DLSS or FSR 4): off/2x/3x/4x. fps_cap counts the game's own\n");
     out.push_str(&format!("frame_generation = {}\n", settings.frame_generation.key()));
     out.push_str("# What makes them (next launch): sm86 (DLSSG SM86) or xemfg (MFG Unlocker with Intel XeSS frames)\n");
     out.push_str(&format!("frame_maker = {}\n", settings.frame_maker.key()));
-    out.push_str(&format!("ray_reconstruction = {}\n", if settings.ray_reconstruction { "on" } else { "off" }));
-    out.push_str("# The model of Ray Reconstruction (next launch): f (DLSS 4.5)/e/d (DLSS 4). While it runs, dlss_model says nothing\n");
-    out.push_str(&format!("rr_preset = {}\n", settings.rr_preset.key()));
-    out.push_str(&format!("beer_raw_reflections = {}\n", if settings.beer_raw_reflections { "on" } else { "off" }));
     out.push_str("# NVIDIA's neural rendering, DLSS 5 (at once): needs nvngx_dlssnr.dll; its strength is in neural.ini\n");
     out.push_str(&format!("neural_rendering = {}\n", if settings.neural_rendering { "on" } else { "off" }));
     out.push_str("# Thinner strands of hair and no blur over hair near by (next launch, only with DLSS): on/off\n");
@@ -382,6 +402,8 @@ pub fn render(settings: &Settings) -> String {
     out.push_str(&format!("first_person = {}\n", if settings.first_person { "on" } else { "off" }));
     out.push_str("# How wide it sees, degrees across a 16:9 picture (at once): title/90/95/100/105/110/120\n");
     out.push_str(&format!("first_person_fov = {}\n", settings.first_person_fov.key()));
+    out.push_str("# DualSense in a car: R2 has a notch, held there the car keeps the road's speed limit, pulled through it goes faster (at once): on/off\n");
+    out.push_str(&format!("speed_limiter = {}\n", if settings.speed_limiter { "on" } else { "off" }));
     out.push_str("# Detail of all streamed textures, in percent of the game's own (at once): 100/90/80/70/60/50. Lower takes less VRAM\n");
     out.push_str(&format!("texture_detail = {}\n", settings.texture_detail.key()));
     out.push_str("# HDR: on/off (next launch). On: the game's own HDR10 picture, only while the main screen has HDR on in Windows\n");

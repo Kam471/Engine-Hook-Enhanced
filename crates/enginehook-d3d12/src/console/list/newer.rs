@@ -198,7 +198,6 @@ pub(super) extern "system" fn dispatch_mesh(this: This, x: u32, y: u32, z: u32) 
     super::unset_args::check(this, false);
     #[cfg(feature = "diagnostics")]
     super::traced_work::check(this, false, "mesh dispatch");
-    if x!=0 && y!=0 && z!=0 { crate::streamline::guides::drawn(this as usize); }
     super::pass_time::mesh_direct(this);
     // SAFETY: a live, open host list; plain group counts.
     unsafe { newer.DispatchMesh(x, y, z) };

@@ -476,7 +476,6 @@ impl FillBatch {
         }
         #[cfg(feature = "telemetry")]
         same::submitted(self.table, scratch);
-        super::raw_views::filled(self.heap,self.table, &scratch.words, &scratch.src_starts,false);
         #[cfg(feature = "telemetry")]
         super::seen_buffers::filled(self.heap, self.table, &scratch.words, &scratch.src_starts, false);
         #[cfg(feature = "diagnostics")]
@@ -576,7 +575,6 @@ impl FillBatch {
         }
         let base = self.heap.engine_cpu_start();
         let _one_writer = super::write::batch_locks(scratch.words.iter().map(|&(index, _)| base + index as usize * 32));
-        super::raw_views::filled(self.heap,self.table, &scratch.words, &scratch.src_starts,true);
         #[cfg(feature = "telemetry")]
         super::seen_buffers::filled(self.heap, self.table, &scratch.words, &scratch.src_starts, true);
         // After the slot locks, as in a single copy, and before the first

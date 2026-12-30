@@ -44,6 +44,9 @@ pub struct Request {
     pub depth: Given,
     pub motion: Given,
     pub exposure: Option<Given>,
+    /// Where light of its own is, and what is seen through, if the title says.
+    pub reactive: Option<Given>,
+    pub transparency: Option<Given>,
     pub output: Given,
     /// The create's flags.
     pub flags: u32,
@@ -54,6 +57,8 @@ pub struct Request {
     /// To render pixels, this frame to the one before.
     pub vector_scale: [f32; 2],
     pub pre_exposure: f32,
+    /// Milliseconds since the picture before.
+    pub frame_ms: f32,
     pub reset: bool,
     pub planes: [f32; 2],
     /// Vertical, radians.
@@ -63,6 +68,15 @@ pub struct Request {
 impl Request {
     pub(super) fn depth_inverted(&self) -> bool {
         self.flags & DEPTH_INVERTED != 0
+    }
+
+    /// The picture is of light, not of colours from 0 to 1.
+    pub(super) fn hdr(&self) -> bool {
+        self.flags & HDR != 0
+    }
+
+    pub(super) fn motion_jittered(&self) -> bool {
+        self.flags & MOTION_JITTERED != 0
     }
 
     /// The part of the motion texture that is used.
@@ -142,7 +156,7 @@ pub(super) fn model(asked: u32, mode: u32) -> u32 {
 
 /// Frame generation's viewport is 0; each upscale context gets one of these in
 /// turn, so a new one never touches what a list of the last still uses.
-pub(super) const VIEWPORTS: u32 = 4;
+const VIEWPORTS: u32 = 4;
 
 /// The upscale context of the title that DLSS answers.
 #[derive(Debug, PartialEq, Eq)]
@@ -154,10 +168,14 @@ struct State {
     /// What the viewport's options last said: mode, output, model, HDR.
     told: Option<(u32, u32, [u32; 2], u32, bool)>,
     before: Option<View>,
-    reconstructed: bool,
+    /// Pictures in a row that Ray Reconstruction made.
+    rays: u64,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { told: None, before: None, reconstructed: false });
+/// So many of them, and DLSS's own feature is given back.
+const AT_REST: u64 = 600;
+
+static STATE: Mutex<State> = Mutex::new(State { told: None, before: None, rays: 0 });
 
 impl Context {
     /// A context; nothing is made on the card before its first picture.
@@ -165,7 +183,6 @@ impl Context {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let mut state = STATE.lock().unwrap_or_else(PoisonError::into_inner);
         (state.told, state.before) = (None, None);
-        state.reconstructed = false;
         Context { viewport: 1 + NEXT.fetch_add(1, Relaxed) % VIEWPORTS }
     }
 
@@ -174,10 +191,9 @@ impl Context {
     /// # Safety
     /// No list that used it is still running or can still be submitted.
     pub unsafe fn free(self) {
+        super::rays::rest();
         let Some(sl) = SL.get() else { return };
         let viewport = abi::ViewportHandle::new(self.viewport);
-        // SAFETY: both viewports belong to this same retired context.
-        unsafe { super::rr::free(sl, self.viewport) };
         // SAFETY: by this function's contract.
         if let Err(why) = said("slFreeResources", unsafe { (sl.free_resources)(abi::FEATURE_DLSS, &viewport) }) {
             tracing::debug!("dlss: {why}");
@@ -196,11 +212,31 @@ impl Context {
             return Err(format!("a request that is none: {request:?}"));
         }
         let view = request.view().ok_or_else(|| format!("no view of planes {:?} and angle {}", request.planes, request.fov))?;
+        // SAFETY: by this function's contract.
+        if unsafe { super::rays::enlarge(list, super::rays_choice(), request, &view) } {
+            // The next picture of DLSS's own begins anew.
+            let mut state = STATE.lock().unwrap_or_else(PoisonError::into_inner);
+            state.before = None;
+            state.rays += 1;
+            // Its own feature is long out of use: the memory goes back.
+            if state.rays == AT_REST && state.told.take().is_some() {
+                let viewport = abi::ViewportHandle::new(self.viewport);
+                // SAFETY: no list of the last so many pictures used it.
+                if let Err(why) = said("slFreeResources", unsafe { (sl.free_resources)(abi::FEATURE_DLSS, &viewport) }) {
+                    tracing::debug!("dlss: {why}");
+                }
+            }
+            drop(state);
+            super::numbers::trace_stage(number, 10);
+            MADE.fetch_add(1, Relaxed);
+            return Ok(());
+        }
         let token = token(number).ok_or("no frame token")?;
         let viewport = abi::ViewportHandle::new(self.viewport);
         let mut state = STATE.lock().unwrap_or_else(PoisonError::into_inner);
         // Neural rendering calls the same library of the driver's, on another thread.
         let _one = crate::neural::ngx::one();
+        state.rays = 0;
         let mode = mode(request.render, request.size);
         let told = (self.viewport, mode, request.size, model(asked, mode), request.flags & HDR != 0);
         if state.told != Some(told) {
@@ -232,8 +268,10 @@ impl Context {
             );
             state.told = Some(told);
             state.before = None;
-            state.reconstructed = false;
         }
+        let constants = request.constants(&view, state.before.as_ref().unwrap_or(&view), request.reset || state.before.is_none());
+        // SAFETY: filled constants for this frame and viewport.
+        said("slSetConstants", unsafe { (sl.set_constants)(&constants, token, &viewport) })?;
         let mut textures = [request.color, request.output, request.depth, request.motion, request.exposure.unwrap_or(request.color)]
             .map(|given| abi::Resource::texture(given.resource, given.state));
         let [color, output, depth, motion, exposure] = &mut textures;
@@ -245,31 +283,6 @@ impl Context {
             tag(motion, abi::BUFFER_MOTION_VECTORS, request.motion_size()),
             tag(exposure, abi::BUFFER_EXPOSURE, [1, 1]),
         ];
-        if super::rr_ready() {
-            let frame = super::rr::Frame {
-                list, number, token, request, view: &view,
-                previous: state.before.as_ref().filter(|_| state.reconstructed),
-                id: self.viewport, hdr: told.4, mode, tags: &tags,
-            };
-            // SAFETY: same recording list and texture contract as the SR evaluation below.
-            super::numbers::trace_stage(number, 9);
-            let accepted = unsafe { frame.try_evaluate(sl) };
-            super::energy::render(if accepted {request.render} else {[0,0]});
-            super::raw::result(number, accepted);
-            if accepted {
-                super::numbers::trace_stage(number, 10);
-                state.before = Some(view);
-                state.reconstructed = true;
-                enginehook_telemetry::count!(PICTURES);
-                MADE.fetch_add(1, Relaxed);
-                return Ok(());
-            }
-        }
-        // SR must start with fresh history after any reconstructed frame.
-        let previous = state.before.as_ref().filter(|_| !state.reconstructed);
-        let constants = request.constants(&view, previous.unwrap_or(&view), request.reset || previous.is_none());
-        // SAFETY: filled constants for this frame and viewport.
-        said("slSetConstants", unsafe { (sl.set_constants)(&constants, token, &viewport) })?;
         let inputs: [*const abi::BaseStructure; 6] = [
             std::ptr::from_ref(&viewport).cast(),
             std::ptr::from_ref(&tags[0]).cast(),
@@ -279,12 +292,11 @@ impl Context {
             std::ptr::from_ref(&tags[4]).cast(),
         ];
         let count = if request.exposure.is_some() { 6 } else { 5 };
-        // SAFETY: by this function's contract; the structures live for the call.
         super::numbers::trace_stage(number, 9);
+        // SAFETY: by this function's contract; the structures live for the call.
         said("slEvaluateFeature", unsafe { (sl.evaluate_feature)(abi::FEATURE_DLSS, token, inputs.as_ptr(), count, list.as_raw()) })?;
         super::numbers::trace_stage(number, 10);
         state.before = Some(view);
-        state.reconstructed = false;
         enginehook_telemetry::count!(PICTURES);
         MADE.fetch_add(1, Relaxed);
         Ok(())

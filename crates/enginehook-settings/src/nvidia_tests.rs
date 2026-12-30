@@ -11,7 +11,7 @@ fn dlss() -> Settings {
 #[test]
 fn every_choice_is_a_row_and_a_key_of_the_file() {
     let rows = Tab::Display.own_rows();
-    for field in [Field::DlssModel, Field::RrPreset, Field::FrameGeneration, Field::FrameMaker, Field::Reflex] {
+    for field in [Field::DlssModel, Field::RayReconstruction, Field::MaxRayTracing, Field::FrameGeneration, Field::FrameMaker, Field::Reflex] {
         assert!(rows.contains(&field), "{field:?}");
         let about = layout::about_text(&dlss(), field);
         assert!(!about.is_empty() && about.len() <= knobs::ABOUT_MAX, "{about}");
@@ -26,7 +26,7 @@ fn every_choice_is_a_row_and_a_key_of_the_file() {
         assert_eq!(settings, dlss());
     }
     assert_eq!(file::parse("upscaler = dlss").map(|s| s.upscaler), Ok(Upscaler::Dlss));
-    for bad in ["dlss_model = z", "rr_preset = a", "frame_generation = 5x", "frame_maker = both", "reflex = maybe", "streamline = 1"] {
+    for bad in ["dlss_model = z", "ray_reconstruction = g", "max_ray_tracing = 1", "frame_generation = 5x", "frame_maker = both", "reflex = maybe", "streamline = 1"] {
         assert!(file::parse(bad).is_err(), "{bad}");
     }
 }
@@ -53,10 +53,20 @@ fn frame_generation_and_reflex_change_at_once_and_the_model_with_the_picture() {
 #[test]
 fn the_models_have_nvidias_numbers() {
     assert_eq!(DlssModel::ALL.map(DlssModel::number), [0, 10, 11, 12, 13]);
-    assert_eq!(RrPreset::ALL.map(RrPreset::number), [6, 5, 4]);
-    assert_eq!(Settings::default().rr_preset, RrPreset::F, "NVIDIA's own default");
-    assert_eq!(file::parse("ray_reconstruction = on").map(|s| s.rr_preset), Ok(RrPreset::F), "an older file");
-    assert_eq!(Field::RrPreset.applies(), Applies::NextLaunch);
+    assert_eq!(RayReconstruction::ALL.map(RayReconstruction::model), [None, Some(6), Some(5), Some(4)]);
+    assert_eq!(Field::RayReconstruction.applies(), Applies::Now);
+}
+
+#[test]
+fn a_file_of_an_older_version_keeps_what_was_chosen() {
+    let of = |text: &str| file::parse(text).map(|s| (s.ray_reconstruction, s.max_ray_tracing));
+    use RayReconstruction::{E, F, Off};
+    assert_eq!(of("ray_reconstruction = on\nrr_preset = f\nbeer_raw_reflections = off"), Ok((F, false)));
+    assert_eq!(of("ray_reconstruction = on\nrr_preset = e\nbeer_raw_reflections = on"), Ok((E, true)));
+    assert_eq!(of("ray_reconstruction = off\nrr_preset = e"), Ok((Off, false)));
+    assert!(file::parse("rr_preset = a").is_err());
+    let now = file::render(&file::parse("ray_reconstruction = on\nbeer_raw_reflections = on").unwrap());
+    assert!(!now.contains("beer_raw") && !now.contains("rr_preset"), "written by the new names alone");
 }
 
 #[test]

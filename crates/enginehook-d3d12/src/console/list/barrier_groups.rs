@@ -435,22 +435,12 @@ pub(super) fn emit(list: &ID3D12GraphicsCommandList7, groups: &[ConsoleGroup]) {
     if groups.is_empty() {
         return;
     }
-    // Capture in submission order. Flush the preceding slice only when
-    // another texture group needs to examine a later layout.
-    let send=|batch:&[ConsoleGroup]| {
-        // SAFETY: checked native barrier records with asserted-identical layout.
-        unsafe {list.Barrier(std::slice::from_raw_parts(batch.as_ptr().cast::<D3D12_BARRIER_GROUP>(),batch.len()))};
+    // SAFETY: `ConsoleGroup` is `D3D12_BARRIER_GROUP`'s layout (asserted above)
+    // and every record behind it was checked; the resources are the title's
+    // live native resources, borrowed; the list copies the barriers.
+    unsafe {
+        list.Barrier(std::slice::from_raw_parts(groups.as_ptr().cast::<D3D12_BARRIER_GROUP>(), groups.len()))
     };
-    let mut start=0;
-    if crate::streamline::rr_ready() {
-        for (i,g) in groups.iter().enumerate().filter(|(_,g)|g.kind==GROUP_TEXTURE && g.count>0){
-            if i>start { send(&groups[start..i]); start=i; }
-            // SAFETY: these native resources are still borrowed by the title.
-            let barriers=unsafe{std::slice::from_raw_parts(g.barriers.cast::<D3D12_TEXTURE_BARRIER>(),g.count as usize)};
-            crate::streamline::guides::capture(list,barriers);
-        }
-    }
-    send(&groups[start..]);
     #[cfg(feature = "shader-capture")]
     for group in groups.iter().filter(|g| g.kind == GROUP_TEXTURE && g.count > 0) {
         // SAFETY: as above; the layouts are asserted equal.
@@ -725,6 +715,13 @@ pub(super) extern "system" fn barrier_groups(this: This, count: u32, groups: *co
             } else {
                 // SAFETY: `check` accepted the call.
                 unsafe { record(host, groups, split, list) };
+            }
+            if direct && crate::streamline::surfaces::on() {
+                for group in groups.iter().filter(|g| g.kind == GROUP_TEXTURE) {
+                    // SAFETY: checked by `check`.
+                    let records = unsafe { items(group.barriers.cast::<ConsoleTexture>(), group.count) };
+                    crate::streamline::surfaces::after_barriers(host, records, |barriers| emit_textures(host, barriers));
+                }
             }
             #[cfg(feature = "telemetry")]
             if direct && crate::measure::gpu_time::cull_on::armed() && sample_culling(host, groups) {

@@ -472,10 +472,15 @@ impl Bound {
     }
 
     /// The host pipeline last set, 0 for none (the diagnostics build's
-    /// address report, `va_check`, and the shader capture).
-    #[cfg(any(feature = "diagnostics", feature = "shader-capture"))]
+    /// address report, `va_check`, the shader capture, and what goes behind
+    /// some dispatches, `streamline/raw.rs`).
     pub(super) fn pipeline_raw(&self) -> usize {
         self.pipeline
+    }
+
+    /// The words of the first two tables of the graphics side.
+    pub(super) fn graphics_tables(&self) -> Option<[u32; 2]> {
+        Some([self.graphics.first_word(0)?, self.graphics.first_word(1)?])
     }
 
     /// Whether `host` is the pipeline the native list holds.
@@ -595,24 +600,6 @@ impl Bound {
     /// there ([`super::own_compute_recorded`]). An argument the block could
     /// not keep is a named refusal, as at a cut. `deeper` as in
     /// [`Self::apply`].
-    pub(super) fn can_restore_compute(&self, deeper:bool) -> bool {
-        self.untracked.is_none() && !self.native_unknown && (self.bias.is_none() || deeper)
-            && self.pipeline!=0 && self.signature(true).is_some()
-    }
-    /// Whether a pass of ours can run between two draws: the pipeline can be set
-    /// again. (Without a compute root signature of the title's there is none to
-    /// set again: it binds one before its next dispatch.)
-    pub(super) fn can_restore_pipeline(&self, deeper: bool) -> bool {
-        self.untracked.is_none() && !self.native_unknown && (self.bias.is_none() || deeper) && self.pipeline != 0
-    }
-
-    /// The size of the picture the one viewport covers from the top left corner.
-    pub(super) fn picture(&self) -> Option<[u32; 2]> {
-        let view = self.viewports[0];
-        let corner = view.TopLeftX == 0.0 && view.TopLeftY == 0.0 && view.Width >= 1.0 && view.Height >= 1.0;
-        (self.viewport_count? >= 1 && corner).then(|| [view.Width, view.Height].map(|n| n.round() as u32))
-    }
-
     pub(super) fn apply_compute(
         &mut self,
         native: &ID3D12GraphicsCommandList,

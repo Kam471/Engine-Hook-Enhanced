@@ -133,7 +133,7 @@ Repairs of our own code that other projects' fixes led us to, written anew here:
     occlusion sixteen samples wide    larp-more-better (the idea)
 
 The check of the NVIDIA driver's program heap
-(crates/enginehook-d3d12/src/card_probe/shader_heap.rs) uses the setting's number,
+(crates/enginehook-d3d12/src/shader_heap.rs) uses the setting's number,
 the interface ids and the structure sizes found by Darner and larp
 (GPL-3.0-or-later).
 
@@ -191,8 +191,39 @@ Added to this copy on 2026-12-30 from Tequila v1.0.0 (GPL-3.0-or-later):
 - the pictures of keyboard keys and the mouse (crates/enginehook-game/src/prompts/
   keys.rs and keys/art.rs), drawn by Kole and AeroWeak;
 - the names and ranges of the RenoDX controls (crates/enginehook-settings/src/hdr.rs),
-  there from mqhaji/larp-more-better;
-- with raw reflections, how far each ray went for Ray Reconstruction, the weighing of
-  the rays, and those of water and glass (crates/enginehook-d3d12/shaders/
-  rr_hit_raw.hlsl, crates/enginehook-d3d12/src/streamline/hit.rs, guides.hlsl,
-  energy.hlsl, energy.rs and layers.hlsl), there after larp-more-better v0.8.1 (Beer).
+  there from mqhaji/larp-more-better.
+
+Taken into this copy on 2026-12-30 from the fork EngineHook-RR 1.0 (GPL-3.0-or-later),
+in place of this copy's own Ray Reconstruction and raw reflections, and changed here:
+driver calls share one lock with the neural rendering, and older settings files are
+read. In that fork's words:
+
+- DLSS Ray Reconstruction (crates/enginehook-d3d12/src/streamline/rays.rs,
+  ngx.rs and surfaces.rs, shaders/ray_guides.hlsl, the setting
+  ray_reconstruction, and the places that call them). What it is told and in
+  what shape comes from Tequila's native renderer, parts of it after Darner,
+  larp-more-better and NEAT (all GPL-3.0-or-later).
+- Max Ray Tracing (crates/enginehook-adapter/src/max_ray_tracing.rs,
+  crates/enginehook-d3d12/src/streamline/raw.rs, shaders/raw_*,
+  crates/enginehook-shader-tuning/src/raw_rays.rs, the setting
+  max_ray_tracing): from Tequila's native renderer (render/raw.rs, raw_title.rs,
+  shaders/raw_*.hlsl, larp-shader's rr_raw.rs), there after larp-more-better
+  v0.8.1 (Beer) and Foxhound's beer (all GPL-3.0-or-later).
+- The driver is asked to make no pipelines anew beside the game
+  (crates/enginehook-d3d12/src/streamline.rs, leaves_programs), after Tequila and
+  larp-more-better.
+- The PS5's speed limiter and its notch in R2
+  (crates/enginehook-adapter/src/speed_limiter.rs, the setting speed_limiter):
+  from Darner (ps5_speed_limiter.rs, vehicle_notch.rs), there after StuartVoid's
+  dualsense-ps5-compatibility and Chris346logo's dualsense-ps5-parity (all
+  GPL-3.0-or-later).
+- The launcher has the NVIDIA driver keep more room for the game's compiled
+  shaders, when the player agrees (crates/enginehook-d3d12/src/shader_heap.rs,
+  apps/enginehook/src/shader_heap.rs): after Darner (driver_profile.rs,
+  driver_room.rs, GPL-3.0-or-later).
+- truekeys comes in again in the place of amd_fidelityfx_loader_xbox.dll
+  (apps/enginehook/src/native_host/mod.rs).
+
+The folder mods beside the program (apps/enginehook/src/vicehook.rs) follows
+ViceHook's own loader (0x000NULL, MIT). ViceHook itself is not part of this
+repository or of its packages.

@@ -106,7 +106,6 @@ fn write_cbv(
     view_word::write_word(at, dst, 0, 0);
     #[cfg(feature = "telemetry")]
     super::seen_buffers::written(dst);
-    super::raw_views::written(dst);
     enginehook_telemetry::count_hot!(view_word::WORD_PLACED);
     match at {
         Target::Placed(index) => {
@@ -277,7 +276,6 @@ pub fn copy_simple(
             crate::machine::memory::target_use::copied(src, dst, count, 32);
             #[cfg(feature = "telemetry")]
             super::seen_buffers::copied(src, dst, count);
-            super::raw_views::copied(src,dst,count);
         }
         match to {
             Target::Placed(index) if heap_type == TYPE_VIEWS => {

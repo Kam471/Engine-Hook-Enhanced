@@ -57,10 +57,8 @@ static FPS_CAP: AtomicU32 = AtomicU32::new(FpsCap::Uncapped.word());
 static GENERATED: AtomicU8 = AtomicU8::new(0);
 /// NVIDIA Reflex: 0 off, 1 on, 2 with boost (one relaxed load per frame).
 static REFLEX: AtomicU8 = AtomicU8::new(0);
-/// Ray Reconstruction requested for this launch (Streamline must still accept it).
-static RAY_RECONSTRUCTION: AtomicBool = AtomicBool::new(false);
-/// Beer raw reflection inputs requested for this launch; renderer gates it on buffers.
-static BEER_RAW_REFLECTIONS: AtomicBool = AtomicBool::new(false);
+/// Ray Reconstruction: 0 off, else one more than its model's number.
+static RAYS: AtomicU8 = AtomicU8::new(0);
 /// NVIDIA's neural rendering is wanted (a relaxed load or two per frame).
 static NEURAL_RENDERING: AtomicBool = AtomicBool::new(false);
 /// The RenoDX controls, by [`crate::hdr::HdrKnob`] (relaxed loads per HDR present).
@@ -154,8 +152,8 @@ impl Hub {
         let generated = if self.settings.upscaler.uses_render_scale() { self.settings.frame_generation.generated() } else { 0 };
         GENERATED.store(generated as u8, Ordering::Release);
         REFLEX.store(self.settings.reflex.number() as u8, Ordering::Release);
-        RAY_RECONSTRUCTION.store(self.settings.ray_reconstruction && self.settings.streamline, Ordering::Release);
-        BEER_RAW_REFLECTIONS.store(self.settings.beer_raw_reflections && self.settings.ray_reconstruction && self.settings.streamline, Ordering::Release);
+        RAYS.store(self.settings.rays().map_or(0, |model| model as u8 + 1), Ordering::Release);
+        SPEED_LIMITER.store(self.settings.speed_limiter, Ordering::Release);
         NEURAL_RENDERING.store(self.settings.neural_rendering, Ordering::Release);
         for (at, value) in HDR_LOOK.iter().zip(self.settings.hdr_look.values()) {
             at.store(value, Ordering::Relaxed);
@@ -372,12 +370,11 @@ pub fn reflex() -> u32 {
     u32::from(REFLEX.load(Ordering::Relaxed))
 }
 
-/// Whether this launch requested DLSS Ray Reconstruction.
-pub fn ray_reconstruction() -> bool { RAY_RECONSTRUCTION.load(Ordering::Acquire) }
-
-/// Whether Beer-compatible raw reflection inputs were requested. The renderer
-/// must still require valid pre-denoise buffers before making this effective.
-pub fn beer_raw_reflections() -> bool { BEER_RAW_REFLECTIONS.load(Ordering::Acquire) }
+/// Ray Reconstruction: `None` off, else its model's number, 0 by the size.
+#[inline]
+pub fn ray_reconstruction() -> Option<u32> {
+    RAYS.load(Ordering::Relaxed).checked_sub(1).map(u32::from)
+}
 
 /// The RenoDX controls as they are now, in the order of
 /// [`crate::hdr::HdrKnob::ALL`]: the present lane's read, once an HDR present.
@@ -424,6 +421,14 @@ pub fn without_dlss(why: &str) {
 #[inline]
 pub fn first_person() -> bool {
     FIRST_PERSON.load(Ordering::Relaxed)
+}
+
+static SPEED_LIMITER: AtomicBool = AtomicBool::new(false);
+
+/// Whether the PS5's speed limiter and its notch in R2 are on.
+#[inline]
+pub fn speed_limiter() -> bool {
+    SPEED_LIMITER.load(Ordering::Relaxed)
 }
 
 /// The degrees the first person view is to see across a 16:9 picture; 0: the

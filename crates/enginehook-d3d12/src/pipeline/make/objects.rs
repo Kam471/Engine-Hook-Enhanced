@@ -169,9 +169,6 @@ pub struct PipelineObject {
     pub(crate) masked_named: std::sync::atomic::AtomicBool,
     /// The stages as the hang report names them ([`crate::measure::gpu_trail`]).
     pub(crate) programs: crate::measure::gpu_trail::Programs,
-    pub(crate) reflection_pass: u64,
-    /// A graphics pipeline of [`crate::streamline::hit::behind`].
-    pub(crate) behind_rays: bool,
     /// The root parameters the stages read ([`super::super::measure::reads`]).
     #[cfg(any(feature = "telemetry", feature = "diagnostics"))]
     pub(crate) reads: super::super::Reads,
@@ -240,8 +237,6 @@ impl PipelineObject {
             #[cfg(feature = "telemetry")]
             masked_named: std::sync::atomic::AtomicBool::new(false),
             programs: crate::measure::gpu_trail::Programs::default(),
-            reflection_pass: 0,
-            behind_rays: false,
             #[cfg(any(feature = "telemetry", feature = "diagnostics"))]
             reads: super::super::Reads::default(),
             #[cfg(feature = "telemetry")]

@@ -98,11 +98,6 @@ fn projection(near: f64, far: f64, fov: f64, aspect: f64, inverted: bool) -> Opt
 }
 
 impl View {
-    /// Row-major world-to-view and view-to-world transforms for Streamline RR.
-    pub(super) fn reconstruction_transforms(&self) -> (Float4x4, Float4x4) {
-        (single(&self.from_world), single(&self.to_world))
-    }
-
     /// The title's camera, if it is this picture's (`planes` in either order,
     /// `fov` in radians); else a still camera at the origin with the picture's
     /// projection, its motion left to the motion vectors.
@@ -114,6 +109,24 @@ impl View {
             let (to_clip, from_clip) = projection(near, far, f64::from(fov), aspect, inverted)?;
             Some(View { to_world: ONE, from_world: ONE, to_clip, from_clip, near: near as f32, far: far as f32, fov, aspect: aspect as f32, known: false })
         })
+    }
+
+    /// From the world to the camera, and from there to the picture, as Ray
+    /// Reconstruction takes them: rows, neither with the jitter.
+    pub(super) fn for_rays(&self) -> (Float4x4, Float4x4) {
+        (single(&self.from_world), single(&self.to_clip))
+    }
+
+    /// The camera's axes in the world, right, up and back, and how it makes a
+    /// picture of them.
+    pub(super) fn lens(&self) -> ([[f32; 3]; 3], [f32; 2]) {
+        let axis = |i: usize| [0, 1, 2].map(|j| self.to_world[i][j] as f32);
+        ([axis(0), axis(1), axis(2)], [self.to_clip[0][0] as f32, self.to_clip[1][1] as f32])
+    }
+
+    /// `[scale, bias]`: what is seen at the depth `d` is `scale / (d + bias)` away.
+    pub(super) fn depth_to_distance(&self) -> [f32; 2] {
+        [self.to_clip[3][2] as f32, self.to_clip[2][2] as f32]
     }
 
     fn title(camera: &Camera, planes: [f32; 2], fov_given: f32, inverted: bool) -> Option<View> {
@@ -184,21 +197,6 @@ mod tests {
 
     fn view(x: f32) -> View {
         View::of(Some(&at(x)), [1000.0, 0.1], 60f32.to_radians(), PICTURE, true).expect("a view")
-    }
-
-    #[test]
-    fn reconstruction_transforms_are_inverse_row_matrices() {
-        let mut camera = at(4.0);
-        camera.axes[0] = [0.0, 1.0, 0.0, 0.0];
-        camera.axes[1] = [-1.0, 0.0, 0.0, 0.0];
-        camera.axes[3] = [4.0, -5.0, 9.0, 1.0];
-        let v = View::of(Some(&camera), [1000.0, 0.1], 60f32.to_radians(), PICTURE, true).expect("a view");
-        assert!(v.known);
-        let (world_to_view, view_to_world) = v.reconstruction_transforms();
-        assert_eq!(view_to_world, camera.axes);
-        assert_eq!(world_to_view[3], [5.0, 4.0, -9.0, 1.0]);
-        let double = |m: Float4x4| m.map(|row| row.map(f64::from));
-        assert_eq!(mul(&double(world_to_view), &double(view_to_world)), ONE);
     }
 
     fn through(p: [f64; 4], m: &M4) -> [f64; 4] {

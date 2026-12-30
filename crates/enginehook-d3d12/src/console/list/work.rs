@@ -23,7 +23,7 @@ use std::ffi::c_void;
 use std::mem::{ManuallyDrop, MaybeUninit};
 use windows::core::Interface;
 use windows::Win32::Graphics::Direct3D12::{
-    ID3D12CommandSignature, ID3D12GraphicsCommandList, ID3D12GraphicsCommandList7, ID3D12QueryHeap, ID3D12Resource, D3D12_BARRIER_GROUP,
+    ID3D12CommandSignature, ID3D12GraphicsCommandList7, ID3D12QueryHeap, ID3D12Resource, D3D12_BARRIER_GROUP,
     D3D12_BARRIER_GROUP_0, D3D12_BARRIER_TYPE_GLOBAL, D3D12_GLOBAL_BARRIER, D3D12_QUERY_TYPE, D3D12_QUERY_TYPE_TIMESTAMP,
     D3D12_TEXTURE_BARRIER,
     D3D12_RESOURCE_ALIASING_BARRIER, D3D12_RESOURCE_BARRIER, D3D12_RESOURCE_BARRIER_0,
@@ -296,7 +296,6 @@ impl Pending {
             // SAFETY: the first `t` entries were written; borrowed pointers only.
             let barriers =
                 unsafe { std::slice::from_raw_parts(self.textures.as_ptr().cast::<D3D12_TEXTURE_BARRIER>(), self.t) };
-            crate::streamline::guides::capture(list7, barriers);
             crate::texture::layout::record(list7, barriers);
             #[cfg(feature = "shader-capture")]
             crate::measure::capture::note_barriers(list7, barriers);
@@ -368,20 +367,15 @@ pub(super) extern "system" fn dispatch(this: This, x: u32, y: u32, z: u32) -> HR
             super::traced_work::check(this, true, "dispatch");
             super::pass_time::work(this, native.raw(), crate::measure::gpu_time::Work::Dispatch);
             super::pass_time::dispatch_groups(this, [x, y, z]);
-            let opaque=beer_pass(this,false);
             // SAFETY: a live, open host list; plain group counts.
             let record = || unsafe { native.raw().Dispatch(x, y, z) };
             #[cfg(feature = "diagnostics")]
             super::trail::step(this, native, crate::measure::gpu_trail::steps::Work::Dispatch([x, y, z]), None, record);
             #[cfg(not(feature = "diagnostics"))]
             record();
-            if let Some(reflections)=opaque
-                && reflections.record(native.raw(),[x,y,z],None)
-                && let Err(shape)=super::recording::own_compute_recorded(this)
-            {
-                refuse_shape(this,console_slot::DISPATCH,shape);
-            }
-            super::rr_hit::after_dispatch(this, native.raw());
+            // SAFETY: the open list, right behind the title's dispatch; plain
+            // group counts.
+            follow_raw(this, native.raw(), &|list| unsafe { list.Dispatch(x, y, z) });
             S_OK
         }
         Err(answer) => answer,
@@ -552,7 +546,6 @@ pub(super) extern "system" fn execute_indirect(
             return;
         }
     }
-    let opaque=beer_pass(this,true);
     // A mesh signature's record is its first count alone:
     // run as `(x, 1, 1)`.
     let mesh = super::indirect_mesh::is_mesh_signature(signature.as_raw() as usize);
@@ -600,11 +593,6 @@ pub(super) extern "system" fn execute_indirect(
         _ if !count_draw(this) => return,
         _ => {}
     }
-    // A valid graphics ExecuteIndirect consumes the bound opaque MRTs too.
-    // Compute pipelines carry their program digest whenever RR is requested.
-    if max!=0 && crate::streamline::rr_ready() && (mesh || this_ref(this).is_some_and(|l|l.draw.reflection_pass()==0)) {
-        crate::streamline::guides::drawn(this as usize);
-    }
     if let Some(plan) = plan {
         let list = this_ref(this);
         // Full measuring tier only: the execute joins the list's run of
@@ -648,17 +636,24 @@ pub(super) extern "system" fn execute_indirect(
     }
     #[cfg(not(feature = "diagnostics"))]
     record();
-    if let Some(reflections)=opaque && max==1 && !mesh {
-        let args=crate::streamline::energy::Indirect{signature,arguments,offset,count,count_offset};
-        if reflections.record(native.raw(),[1,1,1],Some(args))
-            && let Err(shape)=super::recording::own_compute_recorded(this) {
-            refuse_shape(this,console_slot::EXECUTE_INDIRECT,shape);
-        }
+    // SAFETY: as the title's own call.
+    follow_raw(this, native.raw(), &|list| unsafe { list.ExecuteIndirect(signature, max, arguments, offset, count, count_offset) });
+}
+
+/// What goes behind some dispatches of the title's (`streamline/raw.rs`); one
+/// load where nothing does.
+#[inline]
+pub(super) fn follow_raw(this: This, native: &windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList, again: crate::streamline::raw::Again<'_>) {
+    if !crate::streamline::raw::armed() {
+        return;
     }
-    if max == 1 && this_ref(this).is_some_and(|list| list.draw.behind_rays()) {
-        super::rr_hit::after_draw(this, native.raw());
-    } else {
-        super::rr_hit::after_dispatch(this, native.raw());
+    if let Some(bound) = bound(this) {
+        // SAFETY: a live, open host list with the title's state bound as the
+        // carried state says.
+        let replaced = unsafe { crate::streamline::raw::follow(native, bound.pipeline_raw(), again, || bound.graphics_tables()) };
+        if replaced && let Err(shape) = super::own_compute_recorded(this) {
+            refuse_shape(this, console_slot::SET_PIPELINE_STATE, shape);
+        }
     }
 }
 
@@ -765,41 +760,4 @@ pub(super) extern "system" fn resolve_query_data(
             .raw()
             .ResolveQueryData(heap, D3D12_QUERY_TYPE(kind as i32), start, count, buffer, offset)
     };
-}
-
-/// The title's pass that is about to lay reflections over those before: its
-/// program and where its own and the shared table begin.
-struct Reflections {
-    program: u64,
-    own: u32,
-    shared: Option<u32>,
-}
-
-impl Reflections {
-    /// Ours, right behind it. `true`: the title's compute state is to be bound again.
-    fn record(self, list: &ID3D12GraphicsCommandList, groups: [u32; 3], indirect: Option<crate::streamline::energy::Indirect<'_>>) -> bool {
-        use crate::streamline::energy;
-        if energy::LAYERS.contains(&self.program) {
-            energy::record_layer(list, self.program, self.own, groups, indirect)
-        } else {
-            energy::record(list, self.own, self.shared, groups, indirect)
-        }
-    }
-}
-
-#[inline]
-fn beer_pass(this:This,indirect:bool)->Option<Reflections>{
-    if !crate::streamline::raw_wanted(){return None}
-    let list=this_ref(this)?;
-    let program=list.draw.reflection_pass();
-    if !matches!(program,0x4031c6c05fa7ec48|0xfd8393c7f4e0e3da|0x71883e40620a567a|0x63381c3250b287fa|0x441c0b3940ddfa2d|0x1069ceb574bc92ca|0xff6fdf23ce0b9048|0x03e3e26783a5799b|0xf0c91b4d2578f5bf){return None}
-    let bound=list.carry.get();
-    let own=bound.compute.first_word(1);
-    crate::streamline::raw::seen(program,own,indirect);
-    let solid=program==0x4031c6c05fa7ec48;
-    if !solid && !crate::streamline::energy::LAYERS.contains(&program) {return None}
-    let eligible=own.is_some() && bound.can_restore_compute(list.bias_list.is_some());
-    if solid {crate::streamline::energy::note_resolve(eligible);}
-    let shared=bound.compute.first_word(0);
-    own.filter(|_|eligible).map(|own|Reflections{program,own,shared})
 }

@@ -461,8 +461,6 @@ pub(super) fn command_signature_body(
         count_refused();
         stop(shape);
     }
-    crate::streamline::energy::note_signature(signature.as_raw() as usize,host_root.is_none() && desc.byte_stride==12 &&
-        matches!(&args[..],[one] if one.Type==windows::Win32::Graphics::Direct3D12::D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH));
     #[cfg(feature = "shader-capture")]
     crate::measure::capture::note_signature(signature.as_raw() as usize, &args, desc.byte_stride);
     #[cfg(feature = "telemetry-full")]

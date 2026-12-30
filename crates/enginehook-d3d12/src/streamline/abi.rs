@@ -1,5 +1,5 @@
 //! Taken from Darner (`crates/darner-gpu/src/streamline/abi.rs`, GPL-3.0-or-later),
-//! a fork of the same base as this layer; extended with the Streamline 2.14.16 RR ABI.
+//! a fork of the same base as this layer; unchanged but for this note.
 //!
 //! The part of NVIDIA Streamline's C ABI this crate calls (SDK 2.14, the
 //! `sl_*.h` headers of the SDK's `include` folder), written down by hand from
@@ -69,7 +69,6 @@ pub const FEATURE_DLSS: u32 = 0;
 pub const FEATURE_REFLEX: u32 = 3;
 pub const FEATURE_PCL: u32 = 4;
 pub const FEATURE_DLSS_G: u32 = 1000;
-pub const FEATURE_DLSS_RR: u32 = 1001;
 /// NVIDIA Reflex 2 Frame Warp ("late warp", `sl.latewarp`; needs sl.common, sl.pcl and sl.reflex).
 pub const FEATURE_LATEWARP: u32 = 6;
 
@@ -79,10 +78,6 @@ pub const BUFFER_MOTION_VECTORS: u32 = 1;
 pub const BUFFER_HUDLESS_COLOR: u32 = 2;
 pub const BUFFER_SCALING_INPUT_COLOR: u32 = 3;
 pub const BUFFER_SCALING_OUTPUT_COLOR: u32 = 4;
-pub const BUFFER_ALBEDO: u32 = 7;
-pub const BUFFER_SPECULAR_ALBEDO: u32 = 8;
-pub const BUFFER_NORMAL_ROUGHNESS: u32 = 14;
-pub const BUFFER_SPECULAR_HIT_DISTANCE: u32 = 42;
 pub const BUFFER_EXPOSURE: u32 = 13;
 pub const BUFFER_UI_COLOR_AND_ALPHA: u32 = 23;
 pub const BUFFER_BIAS_CURRENT_COLOR_HINT: u32 = 29;
@@ -676,47 +671,6 @@ pub type SlSetD3DDevice = unsafe extern "C" fn(*mut c_void) -> i32;
 // Per-feature functions (`slGetFeatureFunction`).
 pub type SlDlssGetOptimalSettings = unsafe extern "C" fn(*const DlssOptions, *mut DlssOptimalSettings) -> i32;
 pub type SlDlssSetOptions = unsafe extern "C" fn(*const ViewportHandle, *const DlssOptions) -> i32;
-pub type SlDlssdSetOptions = unsafe extern "C" fn(*const ViewportHandle, *const DlssdOptions) -> i32;
-
-// NVIDIA Streamline 2.14.16, sl_dlss_d.h, sl::DLSSDOptions v3.
-pub const DLSSD_OPTIONS: StructType = guid(0x0ad8_7504, 0x774e, 0x4bf3, [0x96, 0x33, 0xa4, 0x4d, 0x1f, 0x7f, 0x9c, 0xb8]);
-/// `sl::DLSSDPreset`: D and E are DLSS 4's transformer models, F is DLSS 4.5's.
-pub const DLSSD_PRESET_D: u32 = 4;
-pub const DLSSD_PRESET_E: u32 = 5;
-pub const DLSSD_PRESET_F: u32 = 6;
-pub const DLSSD_NORMAL_ROUGHNESS_PACKED: u32 = 1;
-
-#[repr(C)]
-pub struct DlssdOptions {
-    pub base: BaseStructure,
-    pub mode: u32,
-    pub output_width: u32,
-    pub output_height: u32,
-    pub sharpness: f32,
-    pub pre_exposure: f32,
-    pub exposure_scale: f32,
-    pub color_buffers_hdr: u8,
-    pub indicator_invert_axis_x: u8,
-    pub indicator_invert_axis_y: u8,
-    pub normal_roughness_mode: u32,
-    pub world_to_camera_view: Float4x4,
-    pub camera_view_to_world: Float4x4,
-    pub alpha_upscaling_enabled: u8,
-    /// DLAA, quality, balanced, performance, ultra performance, ultra quality.
-    pub presets: [u32; 6],
-}
-
-const _: () = {
-    use std::mem::{offset_of, size_of};
-    assert!(size_of::<DlssdOptions>() == 224);
-    assert!(offset_of!(DlssdOptions, mode) == 32);
-    assert!(offset_of!(DlssdOptions, color_buffers_hdr) == 56);
-    assert!(offset_of!(DlssdOptions, normal_roughness_mode) == 60);
-    assert!(offset_of!(DlssdOptions, world_to_camera_view) == 64);
-    assert!(offset_of!(DlssdOptions, camera_view_to_world) == 128);
-    assert!(offset_of!(DlssdOptions, alpha_upscaling_enabled) == 192);
-    assert!(offset_of!(DlssdOptions, presets) == 196);
-};
 /// `sl::LatewarpOptions` (the plugin's GUID, read from sl.latewarp 2.12): version 1 is the base and its
 /// `active` switch at +0x24 (+0x20 is left 0; versions 2 and 3 add a u64 at +0x28 and a byte at +0x30).
 pub const LATEWARP_OPTIONS: StructType = guid(0xf914_7248, 0x3ebc, 0x4c44, [0x9b, 0xe9, 0x8d, 0xee, 0x5e, 0x6c, 0x05, 0xf1]);

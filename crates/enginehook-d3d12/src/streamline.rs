@@ -13,6 +13,9 @@
 //! - [`numbers`]: one number per frame, from the title's own frame marks. Reflex's
 //!   sleep and markers, DLSS and frame generation all name a frame by it.
 //! - [`dlss`]: the title's upscale request answered by DLSS.
+//! - [`rays`]: the same with Ray Reconstruction, by way of [`ngx`], from the
+//!   surfaces [`surfaces`] keeps.
+//! - [`raw`]: the rays of reflections for it, as they came.
 //! - [`inputs`]: what frame generation reads of a frame, kept from its upscale
 //!   request to its present.
 //! - [`generation`]: the present itself.
@@ -25,16 +28,12 @@ pub(crate) mod adaptive;
 pub mod camera;
 pub mod dlss;
 pub mod generation;
-pub(crate) mod hit;
-pub(crate) mod guides;
-pub(crate) mod energy;
 pub mod inputs;
+mod ngx;
 pub mod numbers;
-mod rr;
-pub(crate) mod raw;
-pub use raw::{request_raw, raw_wanted, set_raw_switch, raw_status};
-
-pub use rr::{request_rr, rr_ready, rr_status};
+pub mod raw;
+pub mod rays;
+pub(crate) mod surfaces;
 
 use std::ffi::{CStr, c_char, c_void};
 use std::path::{Path, PathBuf};
@@ -42,7 +41,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::*};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_QUEUE_DESC, ID3D12CommandQueue, ID3D12Device,
+    D3D12_BACKGROUND_PROCESSING_MODE_DISABLE_BACKGROUND_WORK, D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_QUEUE_DESC,
+    D3D12_MEASUREMENTS_ACTION_KEEP_ALL, ID3D12CommandQueue, ID3D12Device, ID3D12Device6,
 };
 use windows::Win32::Graphics::Dxgi::{IDXGIFactory2, IDXGIFactory6};
 use windows::Win32::System::LibraryLoader::{
@@ -156,11 +156,6 @@ pub fn no_reflex() -> Option<&'static str> {
     NO_REFLEX.get().copied()
 }
 
-/// Why Ray Reconstruction cannot be chosen ([`no_dlss`]).
-pub fn no_reconstruction() -> Option<&'static str> {
-    no_dlss().or_else(|| files_missing(true).then_some(NO_FILES))
-}
-
 /// Whether any of it runs.
 pub fn loaded() -> bool {
     reflex_ready() || dlss_ready()
@@ -182,7 +177,6 @@ pub fn chain_ready() -> bool {
 }
 
 fn none(why: &'static str) {
-    rr::unavailable(why);
     let _ = NO_REFLEX.set(why);
     let _ = NO_DLSS.set(why);
     let _ = NO_GENERATION.set(why);
@@ -195,6 +189,8 @@ pub struct Choice {
     pub generated: fn() -> u32,
     /// Reflex: 0 off, 1 on, 2 on with boost.
     pub reflex: fn() -> u32,
+    /// Ray Reconstruction: none, or its model's number (0: by the size).
+    pub rays: fn() -> Option<u32>,
 }
 
 static CHOICE: OnceLock<Choice> = OnceLock::new();
@@ -210,6 +206,11 @@ pub(crate) fn wanted() -> u32 {
         return 0;
     }
     CHOICE.get().map_or(0, |choice| (choice.generated)().min(5))
+}
+
+/// Ray Reconstruction's model, if it is wanted.
+fn rays_choice() -> Option<u32> {
+    CHOICE.get().and_then(|choice| (choice.rays)())
 }
 
 /// Reflex's mode now. While frames are generated it is never off: NVIDIA's
@@ -235,7 +236,7 @@ fn folder() -> Option<PathBuf> {
 /// Whether NVIDIA's files are missing beside the program; `reconstruction`:
 /// those of Ray Reconstruction. For the launcher, which loads none of them.
 pub fn files_missing(reconstruction: bool) -> bool {
-    let wanted: &[&str] = if reconstruction { &[INTERPOSER, "sl.dlss_d.dll", "nvngx_dlssd.dll"] } else { &[INTERPOSER] };
+    let wanted: &[&str] = if reconstruction { &[INTERPOSER, rays::LIBRARY] } else { &[INTERPOSER] };
     folder().is_none_or(|dir| lacks(&dir, wanted))
 }
 
@@ -315,10 +316,7 @@ fn load_and_init(dir: &Path) -> Result<(), String> {
     signature::verify(&path)?;
     let loaded = load(&path)?;
     let sl = SL.get_or_init(|| loaded);
-    let mut features = vec![abi::FEATURE_DLSS, abi::FEATURE_DLSS_G, abi::FEATURE_REFLEX, abi::FEATURE_PCL];
-    if rr::include_plugin(dir) {
-        features.push(abi::FEATURE_DLSS_RR);
-    }
+    let features = [abi::FEATURE_DLSS, abi::FEATURE_DLSS_G, abi::FEATURE_REFLEX, abi::FEATURE_PCL];
     let dir = wide(dir);
     let paths = [dir.as_ptr()];
     let preferences = abi::Preferences {
@@ -435,10 +433,27 @@ unsafe extern "C" fn log_message(kind: u32, message: *const c_char) {
     }
 }
 
+/// Asks that the driver make no pipelines anew while the title runs. Behind
+/// every start NVIDIA's does that for four to five minutes, on up to ten threads
+/// ("D3D Background Thread"), four to five processors' worth, and frames come
+/// late as long. Windows forbids it only where the PC is set up for developers;
+/// elsewhere all goes on as before. From Tequila (`render/driver.rs`), there
+/// after larp-more-better v0.6.3 (GPL-3.0-or-later).
+fn leaves_programs(device: &ID3D12Device) {
+    let mode = D3D12_BACKGROUND_PROCESSING_MODE_DISABLE_BACKGROUND_WORK;
+    // SAFETY: a plain call on a live device; there is nothing to signal.
+    let done = device.cast::<ID3D12Device6>().and_then(|d| unsafe { d.SetBackgroundProcessingMode(mode, D3D12_MEASUREMENTS_ACTION_KEEP_ALL, None, None) });
+    match done {
+        Ok(()) => tracing::info!("driver: makes no pipelines anew beside the game"),
+        Err(why) => tracing::info!("driver: may make pipelines anew beside the game, Windows forbids it only in developer mode ({why})"),
+    }
+}
+
 /// Gives Streamline the device the boot opened, asks what the card can do and
 /// fetches the features' functions. After [`start`], before the title's own
 /// device create.
 pub fn attach(device: &ID3D12Device) {
+    leaves_programs(device);
     let Some(sl) = SL.get() else { return };
     if NO_REFLEX.get().is_some() {
         return;
@@ -470,7 +485,6 @@ pub fn attach(device: &ID3D12Device) {
         supported(abi::FEATURE_DLSS_G, "DLSS frame generation"),
         supported(abi::FEATURE_REFLEX, "Reflex"),
     ];
-    let reconstruction = rr::requested_plugin() && dlss && supported(abi::FEATURE_DLSS_RR, "DLSS Ray Reconstruction");
     // SAFETY: the native device.
     if let Err(why) = said("slSetD3DDevice", unsafe { (sl.set_d3d_device)(device.as_raw()) }) {
         tracing::warn!("streamline: {why}: off for this run");
@@ -503,11 +517,9 @@ pub fn attach(device: &ID3D12Device) {
         let _ = DLSS.set(made);
         Ok(())
     });
-    rr::attach(sl, reconstruction && dlss_ready());
-    if rr_ready()
-        && let Err(why) = hit::prepare(device)
-    {
-        tracing::warn!(%why, "ray reconstruction: no reflection distances");
+    // Behind Streamline's own start of NGX, with the same folder.
+    if dlss_ready() {
+        rays::attach(device, folder().as_deref());
     }
     // Frames are generated only with Reflex.
     fetch(&NO_GENERATION, generation && REFLEX.get().is_some(), "DLSS frame generation", || {
@@ -525,7 +537,6 @@ pub fn attach(device: &ID3D12Device) {
     });
     for (feature, name, there) in [
         (abi::FEATURE_DLSS, "DLSS", dlss_ready()),
-        (abi::FEATURE_DLSS_RR, "DLSS Ray Reconstruction", rr_ready()),
         (abi::FEATURE_DLSS_G, "DLSS frame generation", GENERATION.get().is_some()),
         (abi::FEATURE_REFLEX, "Reflex", reflex_ready()),
     ] {

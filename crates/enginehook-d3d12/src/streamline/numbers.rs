@@ -155,7 +155,6 @@ pub fn draws(id: u64) {
         return;
     }
     let number = row(|row| row.draws(id));
-    super::raw::begin(number);
     DRAWING.store(number, Relaxed);
     mark(abi::RENDER_SUBMIT_START, number);
 }
@@ -164,7 +163,6 @@ pub fn draws(id: u64) {
 pub fn presents(id: u64) {
     if on() {
         let n = row(|row| row.presents(id)).unwrap_or(0);
-        super::raw::finish_opaque(n);
         trace_stage(n,7);
         PRESENTING.store(n, Relaxed);
     }
@@ -252,6 +250,3 @@ pub(crate) fn trace_stage(n:u64,k:usize) {
         tracing::info!(frame=n, ?times, "pacing test: stages");
     }
 }
-
-/// Peek without consuming the active frame token.
-pub(super) fn being_drawn() -> u64 { DRAWING.load(Relaxed) }

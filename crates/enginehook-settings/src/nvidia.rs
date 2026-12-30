@@ -52,42 +52,47 @@ impl DlssModel {
     }
 }
 
-/// The model Ray Reconstruction runs (`sl::DLSSDPreset`; A to C are gone from
-/// NVIDIA's files, and what is not named here is their default).
+/// DLSS Ray Reconstruction in DLSS's place, and the model it runs (A to C are
+/// gone from NVIDIA's files).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum RrPreset {
-    /// DLSS 4.5: NVIDIA's newest and own default.
+pub enum RayReconstruction {
     #[default]
+    Off,
+    /// DLSS 4.5's.
     F,
+    /// DLSS 4's.
     E,
     D,
 }
 
-impl RrPreset {
-    pub const ALL: [RrPreset; 3] = [RrPreset::F, RrPreset::E, RrPreset::D];
+impl RayReconstruction {
+    pub const ALL: [RayReconstruction; 4] = [RayReconstruction::Off, RayReconstruction::F, RayReconstruction::E, RayReconstruction::D];
 
     pub const fn key(self) -> &'static str {
         match self {
-            RrPreset::F => "f",
-            RrPreset::E => "e",
-            RrPreset::D => "d",
+            RayReconstruction::Off => "off",
+            RayReconstruction::F => "f",
+            RayReconstruction::E => "e",
+            RayReconstruction::D => "d",
         }
     }
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            RrPreset::F => "F (DLSS 4.5)",
-            RrPreset::E => "E (DLSS 4)",
-            RrPreset::D => "D (DLSS 4)",
+            RayReconstruction::Off => t::COMMON_OFF.get(),
+            RayReconstruction::F => "F (DLSS 4.5)",
+            RayReconstruction::E => "E (DLSS 4)",
+            RayReconstruction::D => "D (DLSS 4)",
         }
     }
 
-    /// NVIDIA's number of it.
-    pub const fn number(self) -> u32 {
+    /// `None`: off; else NVIDIA's number of the model.
+    pub const fn model(self) -> Option<u32> {
         match self {
-            RrPreset::F => 6,
-            RrPreset::E => 5,
-            RrPreset::D => 4,
+            RayReconstruction::Off => None,
+            RayReconstruction::F => Some(6),
+            RayReconstruction::E => Some(5),
+            RayReconstruction::D => Some(4),
         }
     }
 }
@@ -195,9 +200,9 @@ impl Reflex {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Missing {
     pub dlss: Option<&'static str>,
+    pub rays: Option<&'static str>,
     pub generation: Option<&'static str>,
     pub reflex: Option<&'static str>,
-    pub reconstruction: Option<&'static str>,
 }
 
 static MISSING: OnceLock<Missing> = OnceLock::new();

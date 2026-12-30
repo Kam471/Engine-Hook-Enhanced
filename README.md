@@ -35,6 +35,18 @@ Coming from version 2.1, part of the game data is converted again.
 EngineHook reads the game from its own folder and changes nothing there. The first start still
 has to convert it.
 
+## Ray Reconstruction and Max Ray Tracing
+
+Both are in F10 > Display and need an NVIDIA RTX card, DLSS and NVIDIA's files (`GET-FILES.cmd`).
+
+- **Ray Reconstruction:** Off, F (DLSS 4.5), E or D (DLSS 4). It changes while you play.
+- **Max Ray Tracing (Beer RR):** gives Ray Reconstruction every reflected ray unsmoothed. From the
+  next start, off by default, and it costs frames. It stays off when Windows gives the game
+  less than 9.5 GB of video memory, so on 8 and 10 GB cards.
+
+This part comes from the fork EngineHook-RR 1.0 and has not been confirmed on many PCs yet.
+[NOTICE](NOTICE) says who wrote what.
+
 ## `gdeflate-unavailable` or `storage-unavailable`
 
 Files are missing beside `enginehook.exe`. The first downloads did not have them. Download the

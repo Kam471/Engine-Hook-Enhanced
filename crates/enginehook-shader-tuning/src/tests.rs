@@ -150,6 +150,7 @@ fn a_tuning_that_is_off_is_no_row_of_its_programs() {
 #[test]
 fn the_rows_of_the_fog_march_and_of_fine_hair_run_only_where_they_are_asked_for() {
     let off: Vec<_> = TUNINGS.iter().filter(|row| !row.on).map(|row| (row.name, row.programs.len())).collect();
-    let rows = [("sun-march", 16), ("step-reads-cloud", 16), ("step-reads-clear", 16), ("hair-strands", 1), ("hair-blur", 1)];
+    let rows = [("sun-march", 16), ("step-reads-cloud", 16), ("step-reads-clear", 16), ("raw-rays", 4), ("hair-strands", 1), ("hair-blur", 1)];
+    // (`raw-rays`: the rays as they came, for Max Ray Tracing.)
     assert_eq!(off, rows);
 }

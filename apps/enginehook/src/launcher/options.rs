@@ -71,9 +71,9 @@ pub(super) fn groups(unsupported: bool) -> Vec<Group> {
     use Field::{Fsr4Model, Internal, Language, OverlayScale, PerfOverlay, Present, RenderScale, Subtitles};
     let group = |name, note: &'static str, items| Group { name, note: note.into(), warns: false, items };
     let set = |fields: &[Field]| fields.iter().map(|&f| Item::Setting(f)).collect::<Vec<_>>();
-    let mut display = set(&[Field::FpsCap, Present, Internal, Field::Upscaler, RenderScale, Fsr4Model, Field::DlssModel, Field::FrameGeneration, Field::FrameMaker, Field::RayReconstruction, Field::RrPreset, Field::BeerRawReflections, Field::NeuralRendering, Field::FineHair, Field::Reflex, Field::AntiLag]);
+    let mut display = set(&[Field::FpsCap, Present, Internal, Field::Upscaler, RenderScale, Fsr4Model, Field::DlssModel, Field::RayReconstruction, Field::MaxRayTracing, Field::FrameGeneration, Field::FrameMaker, Field::NeuralRendering, Field::FineHair, Field::Reflex, Field::AntiLag]);
     display.push(Item::Pad(&FULLSCREEN));
-    let mut game = set(&[Language, Subtitles, Field::FirstPerson, Field::FirstPersonFov, PerfOverlay, Field::OverlayCorner, Field::CounterSize, OverlayScale, Field::InterfaceLanguage]);
+    let mut game = set(&[Language, Subtitles, Field::FirstPerson, Field::FirstPersonFov, Field::SpeedLimiter, PerfOverlay, Field::OverlayCorner, Field::CounterSize, OverlayScale, Field::InterfaceLanguage]);
     game.push(Item::SkipIntro);
     vec![
         group("Display", "The picture and how it reaches the screen", display),
@@ -178,9 +178,9 @@ fn offered(settings: &Settings, field: Field, monitor: Option<(u32, u32)>) -> Ve
 /// program. The game finds out itself; without this the launcher would show
 /// "On" for what cannot run.
 fn without_files(field: Field) -> Option<&'static str> {
-    use Field::{BeerRawReflections, DlssModel, FineHair, FrameGeneration, FrameMaker, NeuralRendering, RayReconstruction, Reflex, RrPreset};
+    use Field::{DlssModel, FineHair, FrameGeneration, FrameMaker, MaxRayTracing, NeuralRendering, RayReconstruction, Reflex};
     let reconstruction = match field {
-        RayReconstruction | RrPreset | BeerRawReflections => true,
+        RayReconstruction | MaxRayTracing => true,
         DlssModel | FrameGeneration | FrameMaker | FineHair | NeuralRendering | Reflex => false,
         _ => return None,
     };

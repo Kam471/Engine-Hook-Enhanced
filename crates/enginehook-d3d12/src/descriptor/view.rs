@@ -295,7 +295,6 @@ pub(super) fn place(
     view_word::write_word(target, dst, 0, word);
     #[cfg(feature = "telemetry")]
     super::seen_buffers::written(dst);
-    super::raw_views::written(dst);
     enginehook_telemetry::count_hot!(view_word::WORD_PLACED);
     match target {
         Target::Placed(index) => {
@@ -483,7 +482,6 @@ pub fn create_srv(
         place(device, dst, word, |at| {
             #[cfg(feature = "shader-capture")]
             crate::measure::capture::note_srv(at.ptr, resource, &desc);
-            super::raw_views::created(dst, resource, desc.Format.0, desc.ViewDimension.0, false);
             unsafe { device.CreateShaderResourceView(resource, Some(&desc), at) }
         })?;
         #[cfg(feature = "telemetry")]
@@ -541,7 +539,6 @@ pub fn create_uav(
         place(device, dst, word, |at| {
             #[cfg(feature = "shader-capture")]
             crate::measure::capture::note_uav(at.ptr, resource, &desc);
-            super::raw_views::created(dst, resource, desc.Format.0, desc.ViewDimension.0, true);
             unsafe { device.CreateUnorderedAccessView(resource, None, Some(&desc), at) }
         })
     })();
@@ -569,7 +566,7 @@ pub fn create_rtv(
         target_use::viewed(at.ptr, raw as usize, View::Read);
         // SAFETY: a live resource, a checked desc and a native RTV handle.
         unsafe { device.CreateRenderTargetView(resource, Some(&desc), at) };
-        crate::streamline::guides::note_rtv(device, at.ptr, resource, &desc);
+        crate::streamline::surfaces::note_target(at.ptr, resource, &desc);
         #[cfg(feature = "shader-capture")]
         crate::measure::capture::note_rtv(at.ptr, resource, &desc);
         #[cfg(feature = "diagnostics")]

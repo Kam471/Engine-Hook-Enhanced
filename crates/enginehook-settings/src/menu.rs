@@ -57,11 +57,10 @@ impl Tab {
                 Field::RenderScale,
                 Field::Fsr4Model,
                 Field::DlssModel,
+                Field::RayReconstruction,
+                Field::MaxRayTracing,
                 Field::FrameGeneration,
                 Field::FrameMaker,
-                Field::RayReconstruction,
-                Field::RrPreset,
-                Field::BeerRawReflections,
                 Field::NeuralRendering,
                 Field::FineHair,
                 Field::Reflex,
@@ -84,7 +83,7 @@ impl Tab {
                 Field::Hdr(HdrKnob::RollOff),
             ],
             Tab::Overlay => &[Field::PerfOverlay, Field::OverlayCorner, Field::CounterSize, Field::OverlayScale, Field::InterfaceLanguage],
-            Tab::Game => &[Field::Language, Field::Subtitles, Field::FirstPerson, Field::FirstPersonFov],
+            Tab::Game => &[Field::Language, Field::Subtitles, Field::FirstPerson, Field::FirstPersonFov, Field::SpeedLimiter],
         }
     }
 

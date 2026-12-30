@@ -16,9 +16,6 @@ use super::{
     full_reflections, missing_part, model_key, rain, record_sets, reflections, reset_pass, save_wait, script_end, unsubscribe, weather,
 };
 
-#[path = "beer_opaque.rs"]
-mod beer_opaque;
-
 const ROWS: &str = include_str!("../../sites/title-fixes.toml");
 
 const BAD_TABLE: Refusal = Refusal::new("title-fixes-site-table");
@@ -415,7 +412,6 @@ pub fn install_table(
         .filter(|fix| fixes.on(*fix) && rows.iter().any(|row| row.fixes.contains(fix)))
         .map(Fix::key)
         .collect();
-    if fixes.on(Fix::FullReflections) && fixes.on(Fix::ReflectionReset) {beer_opaque::place(image_base);}
     tracing::info!(on = on.join(" "), "title-fixes: installed");
     Ok(())
 }

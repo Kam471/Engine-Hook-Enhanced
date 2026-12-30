@@ -137,15 +137,6 @@ impl PixelDraw {
     }
 
     /// The bound pipeline's programs, for the hang report's trail.
-    pub(super) fn reflection_pass(&self)->u64 {
-        self.bound().map_or(0,|o|o.reflection_pass)
-    }
-
-    /// Whether the bound pipeline reads the rays of raw reflections in a draw.
-    pub(super) fn behind_rays(&self) -> bool {
-        self.bound().is_some_and(|object| object.behind_rays)
-    }
-
     pub(super) fn programs(&self) -> crate::measure::gpu_trail::Programs {
         self.bound().map(|object| object.programs).unwrap_or_default()
     }

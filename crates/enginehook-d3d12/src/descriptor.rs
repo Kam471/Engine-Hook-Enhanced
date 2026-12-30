@@ -89,7 +89,6 @@ mod live;
 pub mod node_uav;
 pub mod node_view;
 pub mod resolve;
-pub(crate) mod raw_views;
 pub mod sampler;
 #[cfg(feature = "telemetry")]
 pub mod seen_buffers;

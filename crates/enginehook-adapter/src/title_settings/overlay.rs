@@ -53,6 +53,7 @@ pub fn load(data_dir: &std::path::Path) -> enginehook_settings::model::Settings 
     }
     tracing::info!(values = %file::summary(&settings), "settings: in use");
     enginehook_d3d12::workers::choose_conversion_threads(settings.conversion_threads.map(usize::from));
+    crate::max_ray_tracing::asked(&settings);
     settings
 }
 
@@ -65,11 +66,6 @@ pub fn streamline_start() {
         enginehook_settings::model::FrameMaker::Sm86 => Maker::Sm86,
         enginehook_settings::model::FrameMaker::XeMfg => Maker::XeMfg,
     };
-    // (`ENGINEHOOK_RR=1`: as the row in the F10 menu, for this run.)
-    let asked = settings.ray_reconstruction || std::env::var("ENGINEHOOK_RR").as_deref() == Ok("1");
-    let rr = settings.streamline && asked && settings.upscaler == enginehook_settings::model::Upscaler::Dlss;
-    enginehook_d3d12::streamline::request_rr(rr, settings.rr_preset.number());
-    enginehook_d3d12::streamline::request_raw(rr && settings.beer_raw_reflections);
     start(settings.streamline, maker);
 }
 
@@ -84,7 +80,8 @@ pub fn streamline_attach(open: &enginehook_d3d12::device::DeviceOpen) {
         switch: enginehook_settings::hub::switch_neural_rendering,
     });
     enginehook_d3d12::neural::begin(open.device());
-    model::set_no_streamline(streamline::no_dlss(), streamline::no_generation(), streamline::no_reflex(), streamline::no_reconstruction());
+    model::set_no_streamline(streamline::no_dlss(), streamline::rays::missing(), streamline::no_generation(), streamline::no_reflex());
+    crate::max_ray_tracing::change(open, &hub::settings());
 }
 
 /// Tells the settings what the card of the device the boot opened cannot do.
@@ -171,16 +168,6 @@ fn try_own(open: &enginehook_d3d12::device::DeviceOpen, monitor: Option<(u32, u3
     })
 }
 
-/// Ray Reconstruction in the few letters the panel has beside the picture's sizes.
-fn reconstruction(rr: &str, raw: &str) -> &'static str {
-    match (rr.starts_with("Active"), raw.contains("opaque") || raw.contains("filters")) {
-        (true, true) => " RR+raw",
-        (true, false) => " RR",
-        _ if rr.starts_with("Waiting") => " RR waits",
-        _ => " no RR",
-    }
-}
-
 /// The settings' side of the performance panel (its worker, once a second),
 /// for an output of this size on a monitor at this Windows scaling.
 fn about(output: (u32, u32), windows: f32) -> panel::figures::About {
@@ -195,7 +182,10 @@ fn about(output: (u32, u32), windows: f32) -> panel::figures::About {
             Upscaler::Rockstar => format!("Rockstar TAA {percent}%"),
             Upscaler::Temporal if enginehook_settings::model::own_upscaler() => format!("Your upscaler {percent}%"),
             Upscaler::Temporal => format!("FSR 4 {percent}%"),
-            Upscaler::Dlss if enginehook_d3d12::streamline::rr_status() != "Off" => format!("DLSS {percent}%{}", reconstruction(enginehook_d3d12::streamline::rr_status(), enginehook_d3d12::streamline::raw_status())),
+            Upscaler::Dlss if enginehook_d3d12::streamline::rays::makes() && enginehook_d3d12::streamline::raw::runs() => format!("RR MAX {percent}%"),
+            Upscaler::Dlss if enginehook_d3d12::streamline::rays::makes() => format!("DLSS RR {percent}%"),
+            // Asked for, but the last picture was plain DLSS's: a menu, a load, or the log says why.
+            Upscaler::Dlss if hub::ray_reconstruction().is_some() => format!("DLSS {percent}% RR waits"),
             Upscaler::Dlss => format!("DLSS {percent}%"),
         } + &enginehook_d3d12::streamline::generation::shown_for_one().map_or_else(String::new, |n| format!(" + {n:.1}x")),
         vsync: settings.present == PresentMode::Vsync,
@@ -314,13 +304,4 @@ mod tests {
         assert!(lingers(100, 100 + linger - 1));
         assert!(!lingers(100, 100 + linger));
     }
-}
-
-#[cfg(test)]
-#[test]
-fn reconstruction_is_told_in_a_few_letters() {
-    assert_eq!(reconstruction("Active", " / Raw opaque"), " RR+raw");
-    assert_eq!(reconstruction("Active", " / Raw waiting"), " RR");
-    assert_eq!(reconstruction("Waiting for guides", ""), " RR waits");
-    assert_eq!(reconstruction("Fallback to DLSS SR", ""), " no RR");
 }

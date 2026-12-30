@@ -308,7 +308,6 @@ pub use table::*;
 mod refusal;
 pub use refusal::*;
 mod recording;
-mod rr_hit;
 pub use recording::*;
 mod dispatch;
 use dispatch::*;
