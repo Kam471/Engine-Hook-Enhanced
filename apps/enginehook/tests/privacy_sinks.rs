@@ -354,6 +354,7 @@ const UNFILTERED: &[(&str, &str)] = &[
     ("app/src/launcher/window.rs", "the folder shown in the launcher's own field"),
     ("app/src/launcher/mod.rs", "an error shown to the player on the screen"),
     ("app/src/processor.rs", "a fixed sentence"),
+    ("app/src/developer_mode.rs", "fixed sentences"),
     ("d3d12/src/streamline.rs", "the MFG Unlocker's settings: a fixed text"),
     ("saves/src/store.rs", "saves"),
     ("saves/src/copies.rs", "copies of saves; this program's version, read back"),

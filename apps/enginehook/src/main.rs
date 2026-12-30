@@ -50,6 +50,8 @@ mod run;
 mod saves;
 mod shader;
 #[cfg(all(windows, feature = "nvidia"))]
+mod developer_mode;
+#[cfg(all(windows, feature = "nvidia"))]
 mod shader_heap;
 #[cfg(windows)]
 mod vicehook;

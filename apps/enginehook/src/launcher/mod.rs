@@ -67,6 +67,10 @@ pub(crate) fn run() -> Result<()> {
     // The automatic frame cap shows its number for the main monitor.
     enginehook_d3d12::present::monitor::read_main();
     let mut app = App::load();
+    #[cfg(feature = "nvidia")]
+    if let Ok(config) = &app.config {
+        crate::developer_mode::at_the_launcher(&config.data_dir);
+    }
     loop {
         let End::Started(running) = window::show(app).inspect_err(message)? else { return Ok(()) };
         // The benchmark comes back with its result, a game does not.
