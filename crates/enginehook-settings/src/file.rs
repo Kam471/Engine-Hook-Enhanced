@@ -454,7 +454,7 @@ pub fn render(settings: &Settings) -> String {
     out.push_str(&format!("xbox_trigger_rumble = {}\n", settings.trigger_rumble.key()));
     out.push_str("# Detail of all streamed textures, in percent of the game's own (at once): 100/90/80/70/60/50. Lower takes less VRAM\n");
     out.push_str(&format!("texture_detail = {}\n", settings.texture_detail.key()));
-    out.push_str("# What trades a little of the picture or the world for frames; the first value is the game's own\n");
+    out.push_str("# What trades a little of the picture or the world for frames; the first value is the usual one\n");
     for knob in SpeedKnob::ALL {
         let all: Vec<&str> = knob.choices().iter().map(|choice| choice.0).collect();
         out.push_str(&format!("# {}: {}\n{} = {}\n", knob.label(), all.join("/"), knob.key(), settings.speed.choice(knob).0));

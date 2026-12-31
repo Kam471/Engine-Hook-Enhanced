@@ -1,5 +1,5 @@
 //! Rows that trade a little of the picture or of the world for frames, live
-//! but for one. At its first value every one is the game as it is. From
+//! but for one. At its first value every one but the film grain is the game as it is. From
 //! EngineHook Revamped (`extras.rs`, GPL-3.0-or-later), there after Darner's
 //! settings (`darner_game::settings`, GPL-3.0-or-later).
 
@@ -36,6 +36,9 @@ pub type Choice = (&'static str, &'static str, f32);
 const SHARPNESS: &[Choice] = &[("game", "Game", BIAS_OWN), ("softer", "Softer", BIAS_LESS), ("softest", "Softest (fastest)", BIAS_NONE)];
 const DRIVING: &[Choice] = &[("game", "Game", 0.0), ("soft", "Sharper", 1.0), ("fine", "Sharpest", 2.0)];
 const ON: &[Choice] = &[("on", "On", 1.0), ("off", "Off", 0.0)];
+/// Off unless the player wants it: a player saw grain that came after half an hour
+/// and stayed.
+const OFF: &[Choice] = &[("off", "Off", 0.0), ("on", "On (game)", 1.0)];
 const DENSITY: &[Choice] = &[
     ("100", "100 %", 1.0),
     ("125", "125 %", 1.25),
@@ -112,18 +115,19 @@ impl SpeedKnob {
             SpeedKnob::CarDetail => "How far cars keep full detail. Less helps in traffic.",
             SpeedKnob::WaterLight => "Off: water is darker and bluer, and a little faster.",
             SpeedKnob::FarShadows => "Off: far lamps cast no ray traced shadows. A bit faster.",
-            SpeedKnob::FilmGrain => "Off: the game lays no grain over the picture.",
+            SpeedKnob::FilmGrain => "On: the game may lay grain over the whole picture.",
         }
     }
 
-    /// The first is the title's own.
+    /// The first is the one without a choice: the title's own, but for the film grain.
     pub const fn choices(self) -> &'static [Choice] {
         match self {
             SpeedKnob::TextureSharpness => SHARPNESS,
             SpeedKnob::DrivingTextures => DRIVING,
             SpeedKnob::People | SpeedKnob::Cars => DENSITY,
             SpeedKnob::CarDetail => DISTANCE,
-            SpeedKnob::WaterLight | SpeedKnob::FarShadows | SpeedKnob::FilmGrain => ON,
+            SpeedKnob::WaterLight | SpeedKnob::FarShadows => ON,
+            SpeedKnob::FilmGrain => OFF,
         }
     }
 
@@ -216,10 +220,11 @@ mod tests {
     #[test]
     fn without_a_choice_the_game_is_as_it_was() {
         let usual = Speed::default();
-        for knob in [SpeedKnob::People, SpeedKnob::Cars, SpeedKnob::CarDetail, SpeedKnob::WaterLight, SpeedKnob::FarShadows, SpeedKnob::FilmGrain] {
+        for knob in [SpeedKnob::People, SpeedKnob::Cars, SpeedKnob::CarDetail, SpeedKnob::WaterLight, SpeedKnob::FarShadows] {
             assert_eq!(usual.value(knob), 1.0, "{knob:?}");
         }
         assert_eq!((usual.value(SpeedKnob::TextureSharpness), usual.choice(SpeedKnob::DrivingTextures).0), (BIAS_OWN, "game"));
+        assert_eq!(usual.value(SpeedKnob::FilmGrain), 0.0, "off unless wanted");
     }
 
     /// Its library is loaded for a start with it on: turned on later it waits for
