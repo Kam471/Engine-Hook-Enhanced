@@ -1,6 +1,6 @@
 > **New build, 31 December (second one): a freeze on 8 GB cards.** Please download again; the SHA-256 values below are new. The shaders are **not** prepared again if you already had tonight's first build.
 >
-> - **For cards with 8 GB and less: the game could freeze and stop** with "the title's own hang watchdog fired", in the Series S and the Series X profile. Tonight's first build moved large images that nobody seemed to use off the card, and the card can stand still when something reads one after all. They now stay readable: Windows only moves them first when the card is full. This is the most likely reason in two players' logs, and **not confirmed in the game yet**. If it still happens, please send the log.
+> - **For cards with 8 GB and less: the game could freeze and stop** with "the title's own hang watchdog fired", in the Series S and the Series X profile. Tonight's first build moved large images that nobody seemed to use off the card, and the card can stand still when something reads one after all. They now stay readable: Windows only moves them first when the card is full. This is the most likely reason in both logs of a player with an RTX 2070, and the fix is **not confirmed in the game yet**. If it still happens, please send the log.
 > - **Cards with 8 GB and less: less memory lies empty.** Up to 1 GB of the card was free inside half-filled blocks; the blocks are half as large now.
 >
 > **First build of 31 December: video memory.**
@@ -68,10 +68,10 @@ This is a pre-release: everything below is built and unit/logic-tested, but most
 
 | Zip | Processor | SHA-256 |
 |---|---|---|
-| `Engine-Hook-Enhanced-AVX2.zip` | Any AMD Ryzen, Intel from 2013 or newer | `e8f641e63b8313dde14ee622d685e8121c781883164673105335288b8fc0a294` |
-| `Engine-Hook-Enhanced-Zen3.zip` | AMD Zen 3 or newer | `c6e8d5745b29504a09be55df105a09ca7b379292cf958e333073ac20c5897b19` |
-| `Engine-Hook-Enhanced-Zen4.zip` | AMD Zen 4 or newer (ROG Ally Z1 Extreme) | `37949e029d8db239cd2960bbd9af40e3b7fc30b79c98b23a098b429cbf43a523` |
-| `Engine-Hook-Enhanced-Zen5.zip` | AMD Zen 5 | `27b924b58980d6f8b798afdd6633cf16fc3ad62ff17eb34c0f35592b9c21e674` |
+| `Engine-Hook-Enhanced-AVX2.zip` | Any AMD Ryzen, Intel from 2013 or newer | `f1f49139b978c667bcdf537e037a04acf8ce2e360eb45598a4e01334334ee130` |
+| `Engine-Hook-Enhanced-Zen3.zip` | AMD Zen 3 or newer | `dfa9041043cab2228be6113ee9395e1d6e0f65d3a77f46c190bf7e72f9936bd3` |
+| `Engine-Hook-Enhanced-Zen4.zip` | AMD Zen 4 or newer (ROG Ally Z1 Extreme) | `90aaeb862fe940024988e150a98e11d0a9707b2d0e99bd3d2f7254cf082b49f0` |
+| `Engine-Hook-Enhanced-Zen5.zip` | AMD Zen 5 | `537cc631b0e2d56cdcd4bdc1d29d20b52c43aa599bb182d037ef78262bd302db` |
 
 Not sure? Take AVX2. A build for a newer processor than yours closes without a message.
 
@@ -144,4 +144,4 @@ The shaders are prepared again once after the update; the converted game data st
 
 ## Verification
 
-Built and unit-tested on 31 December: **about 1,200 tests passed, 5 failed**, 36 were skipped (they need the graphics card or a pad). All tests of the new memory work passed, on Windows' software graphics and not on a real card. The five failures are the known launcher tests: they expect the window from before the HDR page or stumble over a short Windows folder name, and are not faults of the program. The present-compose group crashed with an access violation on the build PC's software graphics card, as before. All four programs start. Nothing of this build has been confirmed in a running game yet; new hooks skip themselves when the game's bytes or an audio endpoint do not match.
+Built and unit-tested on 31 December: **about 1,200 tests passed, 5 failed**, 36 were skipped (they need the graphics card or a pad). All tests of the new memory work passed, on Windows' software graphics and not on a real card. The five failures are the known launcher tests: they expect the window from before the HDR page or stumble over a short Windows folder name, and are not faults of the program. The present-compose group crashed with an access violation on the build PC's software graphics card, as before. The texture group crashed too in this build's first run: one test closed the graphics device while its own upload was still running. With that test corrected the group passed 12 times out of 12; the program itself was not changed for it. All four programs start. Nothing of this build has been confirmed in a running game yet; new hooks skip themselves when the game's bytes or an audio endpoint do not match.

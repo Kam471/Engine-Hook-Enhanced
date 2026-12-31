@@ -133,6 +133,8 @@ fn without_a_fuller_block_the_texture_stays_and_is_left_alone_a_while() {
     assert_eq!(compact::start(e.owner(), now_ms()), 0, "and is left alone");
     assert_eq!(compact::start(e.owner(), now_ms() + COOL_MS + 1), 1, "until the holes may have changed");
     while make_some(e.owner()) {}
+    // The test's own upload of the levels must have landed before the device goes.
+    e.copies_done();
     e.release(now.raw);
 }
 

@@ -234,8 +234,8 @@ GPL-3.0-or-later), a fork of this one, which has most of it from Tequila v1.0.0
 (recompdev, GPL-3.0-or-later; cardmem.rs, coldtargets.rs, texheap.rs). All of it
 for cards of 8 GB and less, but for the second try after a refused heap:
 
-- Large targets nobody uses leave a nearly full card, and own their memory for
-  that (crates/enginehook-d3d12/src/machine/memory/cold_targets.rs, rewritten;
+- Large targets nobody uses are the first to leave a full card, and own their
+  memory for that (crates/enginehook-d3d12/src/machine/memory/cold_targets.rs, rewritten;
   target_use.rs, resource/alloc/heaps.rs)
 - The memory governor by itself, empty blocks given back, nothing kept for later
   at the limit, less texture detail while the card is full, a smaller reserve
