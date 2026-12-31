@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use enginehook_contract::refusal::Refusal;
 use enginehook_core::budget::MemoryUsage;
 use enginehook_telemetry::count;
+use windows::Win32::Foundation::E_OUTOFMEMORY;
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_CLEAR_VALUE, D3D12_CPU_PAGE_PROPERTY_UNKNOWN, D3D12_HEAP_DESC, D3D12_HEAP_FLAG_CREATE_NOT_ZEROED,
     D3D12_HEAP_FLAG_NONE, D3D12_HEAP_FLAGS, D3D12_HEAP_PROPERTIES,
@@ -664,7 +665,17 @@ impl Allocator {
         });
         // SAFETY: `desc` is an initialised C struct that outlives the call
         // and `heap` is a valid out slot.
-        enginehook_telemetry::zeroed!(at zero_site(class, category, backing), bytes, unsafe { self.device.CreateHeap(&desc, &mut heap as *mut Option<ID3D12Heap>) })
+        let mut make = || enginehook_telemetry::zeroed!(at zero_site(class, category, backing), bytes, unsafe { self.device.CreateHeap(&desc, &mut heap as *mut Option<ID3D12Heap>) });
+        make()
+            .or_else(|error| {
+                // No memory left: what lies empty goes, and it is tried once more.
+                if error.code() != E_OUTOFMEMORY {
+                    return Err(error);
+                }
+                let given = self.give_back_empty();
+                tracing::warn!(target: "enginehook::resource", ?class, bytes, given, "[alloc] no memory for a heap: the empty blocks were given back, tried again");
+                make()
+            })
             .map_err(|error| {
                 tracing::error!(
                     target: "enginehook::resource",

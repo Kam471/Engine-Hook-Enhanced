@@ -310,6 +310,21 @@ impl Allocator {
         true
     }
 
+    /// Gives every pool's empty blocks back, the spares too, and answers their
+    /// bytes: a heap could not be made. For any thread that holds no pool.
+    pub(super) fn give_back_empty(&self) -> u64 {
+        self.free_retired();
+        let mut given = 0;
+        for i in 0..self.pool_count() {
+            let key = pool_key(i);
+            let bytes = pool_block_bytes(self.block_bytes(), key);
+            let empty = self.pool(i).empty_blocks();
+            self.trim(i, key.0, bytes, empty);
+            given += bytes * u64::from(empty);
+        }
+        given
+    }
+
     fn trim(&self, i: usize, class: HeapKind, block_bytes: u64, n: u32) {
         for _ in 0..n {
             let Some(block) = self.pool(i).take_empty() else { return };

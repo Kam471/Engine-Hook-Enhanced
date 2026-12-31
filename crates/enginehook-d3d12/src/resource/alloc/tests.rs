@@ -369,6 +369,20 @@ fn placed_resources_share_heaps_and_local_bytes_follows_them() {
     drop(a);
 }
 
+#[test]
+fn with_no_memory_left_the_spare_blocks_go_and_nothing_in_use() {
+    let a = allocator();
+    let desc = buffer_desc(MIB, D3D12_RESOURCE_FLAG_NONE);
+    let kept = a.create_placed_resource(HeapKind::Default, &desc, D3D12_RESOURCE_STATE_COMMON, None).unwrap();
+    assert_eq!(a.give_back_empty(), 0, "its block is in use");
+    let held = a.local_bytes();
+    a.free_placed(kept).unwrap();
+    assert_eq!(a.local_bytes(), held, "the pool's spare");
+    assert_eq!((a.give_back_empty(), a.local_bytes()), (held, 0));
+    let again = a.create_placed_resource(HeapKind::Default, &desc, D3D12_RESOURCE_STATE_COMMON, None).unwrap();
+    a.free_placed(again).unwrap();
+}
+
 use windows::core::Interface;
 
 #[test]
