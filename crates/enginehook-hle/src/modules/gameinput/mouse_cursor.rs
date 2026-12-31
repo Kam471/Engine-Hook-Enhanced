@@ -30,7 +30,7 @@ pub(super) fn map_drag_stick_fallback(dx: i32, dy: i32, sens: f32, invert: bool)
 }
 
 pub fn native_mouse_enabled() -> bool {
-    *NATIVE_MOUSE_ON
+    !super::code_mod_owns_input() && *NATIVE_MOUSE_ON
 }
 
 pub fn menu_mouse_enabled() -> bool {

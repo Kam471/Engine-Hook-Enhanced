@@ -146,13 +146,25 @@ fn compose_read(
     grade: Option<HdrGrade>,
     cover: bool,
 ) -> [[u8; 4]; 4] {
+    compose_of([[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]], ui_case, picture, hdr10_white, grade, cover)
+}
+
+/// [`compose_read`] with the two texels of plane 0 given.
+fn compose_of(
+    texels: [[f32; 4]; 2],
+    ui_case: UiCase,
+    picture: Picture,
+    hdr10_white: Option<f32>,
+    grade: Option<HdrGrade>,
+    cover: bool,
+) -> [[u8; 4]; 4] {
     let device = open(AdapterRequest::Software, DeviceRequirements::NATIVE).expect("the software adapter");
     let queue = Arc::new(DirectQueue::create(device.device()).expect("a direct queue"));
     let frame = FrameHost::new(device.device(), &queue).expect("a frame host");
     let timeline = frame.timeline();
     let dev = device.device();
 
-    // Plane 0: 2x1, left texel red, right texel blue (scaled 4x to 8x4).
+    // Plane 0: 2x1, by default left texel red, right texel blue (scaled 4x to 8x4).
     let base = committed(dev, D3D12_HEAP_TYPE_DEFAULT, &texture_desc(2, 1), D3D12_RESOURCE_STATE_COMMON);
     // Plane 1: top half clear, bottom half premultiplied green at alpha 0.5.
     let ui = ui_case.map(|(w, h)| {
@@ -192,8 +204,8 @@ fn compose_read(
         unsafe { dev.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None) }.unwrap();
     let rtvs = heap(dev, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 2, false).unwrap();
     fill(dev, &list, &rtvs, 0, &base, &[
-        (RECT { left: 0, top: 0, right: 1, bottom: 1 }, [1.0, 0.0, 0.0, 1.0]),
-        (RECT { left: 1, top: 0, right: 2, bottom: 1 }, [0.0, 0.0, 1.0, 1.0]),
+        (RECT { left: 0, top: 0, right: 1, bottom: 1 }, texels[0]),
+        (RECT { left: 1, top: 0, right: 2, bottom: 1 }, texels[1]),
     ]);
     if let (Some(ui), Some((w, h))) = (&ui, ui_case) {
         let (w, h, half) = (w as i32, h as i32, h as i32 / 2);
@@ -332,6 +344,7 @@ fn hdr_drt_grade_is_opt_in_and_keeps_the_interface_white() {
         blowout: 0.0,
         rolloff: 1.35,
         gamut: 0.0,
+        title_peak: 1000.0,
     };
     let graded = compose_for_grade(Some((8, 4)), whole, Some(240.0), Some(grade));
     // Unobstructed base texels were graded (not passed through bit for bit),
@@ -345,6 +358,32 @@ fn hdr_drt_grade_is_opt_in_and_keeps_the_interface_white() {
     let alone = compose_for_grade(None, whole, Some(240.0), Some(grade));
     assert_eq!(alone[..3], graded[..3]);
     assert_eq!(compose_for(None, whole, Some(240.0))[..3], plain[..3], "and without a grade nothing changes");
+}
+
+/// The title has tone mapped its picture: a second whole tone mapping crushed the
+/// dark and halved the bright (reported on 31 December as "just wrong"). Neutral
+/// controls leave it, and "Game brightness" and "Contrast" do what they say.
+#[test]
+fn neutral_hdr_controls_leave_the_titles_picture_as_it_is() {
+    let whole = Picture { left: 0, top: 0, width: OUT_W, height: OUT_H };
+    let neutral = HdrGrade { active: true, ..HdrGrade::default() };
+    let code = |nits: f64| enginehook_contract::hdr::pq_encode(nits) as f32;
+    let graded = |colour: [f64; 3], grade| {
+        let [r, g, b] = colour.map(code);
+        let pixel = compose_of([[r, g, b, 1.0]; 2], None, whole, Some(240.0), Some(grade), false)[0];
+        ([r, g, b].map(|c| c * 255.0), [pixel[0], pixel[1], pixel[2]].map(f32::from))
+    };
+    for colour in [[0.05; 3], [2.0; 3], [36.5; 3], [203.0; 3], [600.0; 3], [990.0; 3], [90.0, 55.0, 35.0], [60.0, 90.0, 200.0], [20.0, 35.0, 12.0]] {
+        let (was, is) = graded(colour, neutral);
+        assert!(was.iter().zip(&is).all(|(a, b)| (a - b).abs() <= 1.6), "{colour:?}: {was:?} became {is:?}");
+    }
+    let bright = |grade, nits: f64| graded([nits; 3], grade).1[1];
+    let (plain, brighter) = (bright(neutral, 36.5), bright(HdrGrade { game_nits: 300.0, ..neutral }, 36.5));
+    assert!((brighter - code(54.0) * 255.0).abs() <= 1.6 && brighter > plain, "{plain} {brighter}");
+    let contrast = HdrGrade { contrast: 1.2, ..neutral };
+    assert!(bright(contrast, 2.0) < bright(neutral, 2.0) && (bright(contrast, 36.5) - plain).abs() <= 1.6);
+    // Never above the peak that was chosen.
+    assert!(bright(HdrGrade { peak_nits: 600.0, ..neutral }, 1000.0) <= code(600.0) * 255.0 + 1.0);
 }
 
 #[test]

@@ -215,6 +215,7 @@ impl Item {
             Field::AntiLag => "anti_lag",
             Field::FirstPerson => "first_person",
             Field::FirstPersonFov => "first_person_fov",
+            Field::ThirdPersonFov => "third_person_fov",
             Field::TextureDetail => "texture_detail",
             Field::LowVideoMemory => "low_video_memory",
             Field::GrassDistance => "grass_distance",
@@ -260,7 +261,7 @@ impl Item {
                 },
                 Field::Effect(_) => Section::Effects,
                 Field::PerfOverlay | Field::OverlayCorner | Field::CounterSize | Field::OverlayScale | Field::InterfaceLanguage => Section::Overlay,
-                Field::Language | Field::Subtitles | Field::FirstPerson | Field::FirstPersonFov | Field::SpeedLimiter | Field::Rumble | Field::TriggerRumble => Section::Game,
+                Field::Language | Field::Subtitles | Field::FirstPerson | Field::FirstPersonFov | Field::ThirdPersonFov | Field::SpeedLimiter | Field::Rumble | Field::TriggerRumble => Section::Game,
             },
             Item::Only(only) => match only {
                 Only::WideOutput => Section::Display,
@@ -341,6 +342,7 @@ impl Item {
             Field::AntiLag => return on_off(settings.anti_lag),
             Field::FirstPerson => return on_off(settings.first_person),
             Field::FirstPersonFov => settings.first_person_fov.key(),
+            Field::ThirdPersonFov => settings.third_person_fov.key(),
             Field::TextureDetail => settings.texture_detail.key(),
             Field::LowVideoMemory => return on_off(settings.low_video_memory),
             Field::GrassDistance => settings.distances.grass.key(),
@@ -474,7 +476,7 @@ impl Item {
             Field::FrameMaker => &["nvidia: DLSS, RTX 40 and 50. sm86: DLSSG SM86. xemfg: MFG Unlocker with Intel XeSS frames"],
             Field::Neural(_) => &["In percent, 100 is NVIDIA's own"],
             Field::FirstPerson => &["The key is FirstPerson in enginehook-keys.ini"],
-            Field::FirstPersonFov => &["In degrees across a 16:9 picture"],
+            Field::FirstPersonFov | Field::ThirdPersonFov => &["In degrees across a 16:9 picture"],
             Field::Language | Field::Subtitles => &["This wins over what a save remembers"],
             _ => &[],
         };
@@ -530,7 +532,7 @@ impl Item {
                 | Only::RtGather => names(&["on", "off"]),
             },
             Item::Row(Field::FpsCap) => names(&["auto", "uncapped"]),
-            Item::Row(Field::Profile) => std::iter::once(NONE).chain(Profile::ALL.map(Profile::key)).map(str::to_owned).collect(),
+            Item::Row(Field::Profile) => std::iter::once(NONE).chain(Profile::OFFERED.map(Profile::key)).map(str::to_owned).collect(),
             Item::Row(Field::Title(index)) => {
                 let kind = KNOBS[index].kind;
                 // With the notes of the menu, such as "2 (beyond)": the parser takes them.

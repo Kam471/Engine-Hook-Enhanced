@@ -526,7 +526,13 @@ impl State {
             now,
             &mut events,
         );
-        let base_fallback = overlay.typed.unwrap_or_else(|| fallback_for_seat(keys, overlay.seat));
+        // Without EngineHook's own keyboard and mouse (a code mod owns them),
+        // the pad readings are the host's pads alone: no key-to-pad stand-in.
+        let base_fallback = if code_mod_owns_input() {
+            PadState::default()
+        } else {
+            overlay.typed.unwrap_or_else(|| fallback_for_seat(keys, overlay.seat))
+        };
         if routing.one_pad {
             let pad = pads
                 .into_iter()

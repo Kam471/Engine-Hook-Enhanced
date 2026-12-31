@@ -80,6 +80,7 @@ impl DeskPads {
     /// short locks; call it at the window's own pace.
     pub fn read(&mut self) -> Vec<DeskPad> {
         let mut pads = Vec::new();
+        let mut xinput = [None; PADS];
         let now = Instant::now();
         for slot in 0..PADS {
             if self.empty_until[slot].is_some_and(|until| now < until) {
@@ -87,12 +88,13 @@ impl DeskPads {
             }
             if let Some(pad) = crate::xinput::now(slot) {
                 self.empty_until[slot] = None;
+                xinput[slot] = Some(pad);
                 pads.push(desk(DeskFamily::XInput, &pad));
             } else {
                 self.empty_until[slot] = Some(now + EMPTY_SLOT_RECHECK);
             }
         }
-        let wanted = self.beside.wanted(self.sony, self.others, pads.len());
+        let wanted = self.beside.wanted(self.sony, self.others, &xinput);
         if wanted.sony {
             self.hid.clear();
             crate::playstation::pads_into(&mut self.hid);

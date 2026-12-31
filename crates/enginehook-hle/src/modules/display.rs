@@ -23,6 +23,11 @@ pub const DISABLED: u32 = 2;
 /// `XDisplayHdrModeInfo`: min, max and max full-frame tone-map luminance, nits.
 pub type Info = [f32; 3];
 
+/// The darkest level the title is told at most. A console's own answer is black;
+/// Windows passes on what the monitor says of itself, for some 0.2 nits and more,
+/// and a title that ends its dark tones there shows grey for black on them.
+const BLACK: f32 = 0.005;
+
 type This = *const Object;
 
 /// Slot 4 (`+0x20`): enabled with the screen's figures in an HDR run,
@@ -33,7 +38,7 @@ extern "system" fn try_enable_hdr(_: This, preference: u32, info: *mut Info) -> 
         tracing::info!(preference, "runtime: HDR mode asked by the title, answered disabled (SDR run)");
         return DISABLED;
     };
-    let figures = [screen.min_nits, screen.max_nits, screen.max_full_nits];
+    let figures = [screen.min_nits.min(BLACK), screen.max_nits, screen.max_full_nits];
     if !info.is_null() {
         // SAFETY: the title's own block of three floats (its stack, 12 bytes).
         unsafe { info.write_unaligned(figures) };
@@ -41,6 +46,7 @@ extern "system" fn try_enable_hdr(_: This, preference: u32, info: *mut Info) -> 
     tracing::info!(
         preference,
         min_nits = figures[0],
+        screens_min_nits = screen.min_nits,
         max_nits = figures[1],
         max_full_nits = figures[2],
         with_figures = !info.is_null(),
@@ -80,7 +86,7 @@ mod tests {
         let screen = enginehook_contract::hdr::Screen::of(0.02, 950.0, 610.0, 220.0);
         enginehook_contract::hdr::choose(screen).expect("the first decision");
         assert_eq!(ask(&OBJECT, 0, &mut info), ENABLED);
-        assert_eq!(info, [0.02, 950.0, 610.0]);
+        assert_eq!(info, [BLACK, 950.0, 610.0], "never a grey black");
         assert_eq!(ask(&OBJECT, 0, std::ptr::null_mut()), ENABLED, "the title's second caller passes no block");
     }
 }

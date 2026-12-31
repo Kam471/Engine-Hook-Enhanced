@@ -7,12 +7,15 @@ blake3 = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93"
 sha256 = "e95020b2fa4a721db3df59fdecf75621730ac559d8835252f6c3b658d5a08993"
 size = 120181760
 
+# The three pushes and `sub rsp, 0x60` only: `mov eax, [rsp+0xa0]` stays in the
+# title, so a code mod restoring these 7 bytes and returning at +7 does not
+# land on the trap bytes of a longer displaced window.
 [[site]]
 seam = "policy/prompt-icons"
 name = "class_lookup"
 rva = 0x58f2b90
-bytes = "5657534883ec608b8424a0000000"
-blake3 = "890d514ea42f0da6c7636e04c90656a68216084cacf5d2dc6e81e335ecdd3d34"
+bytes = "5657534883ec60"
+blake3 = "493c52c88c46613c0026852e1add35d01b5800a61bbfdfd5dbc0b6c09e7794be"
 kind = "patch"
 point = "patch"
 injection = "bytes"

@@ -2,8 +2,9 @@
 //!
 //! The DRT math lives in `shaders/reno4.hlsli` (PhotopicDRT, MIT, by Musa
 //! Haji; Tequila's adapter, GPL-3.0-or-later). This pass applies it to the
-//! title's PQ-coded BT.2020 picture before the SDR interface is laid over it:
-//! the reference PhotopicDRT neutral look, or the multiplier overrides below.
+//! title's PQ-coded BT.2020 picture before the SDR interface is laid over it. The
+//! title has tone mapped that picture already, so with every control neutral it
+//! passes as it is; the controls below work from there.
 //! It is a post-process adaptation of RenoDX.4's tone mapping; it does not
 //! install Tequila's 160-program title shader hooks or LUT pack.
 //!
@@ -14,15 +15,15 @@
 //! - `ENGINEHOOK_HDR_TONEMAP` (fallback `LARP_HDR_TONEMAP`): `photopic`,
 //!   `renodx`, `reno4`, `on` or `1` turns the pass on; unset, `off`,
 //!   `hdr10` leave the title's HDR10 picture unchanged.
-//! - `ENGINEHOOK_HDR_GAME_NITS`: scene diffuse white in nits, default 203,
-//!   clamped 48..500 (does not change the SDR UI white).
+//! - `ENGINEHOOK_HDR_GAME_NITS`: how bright the picture is, default 203,
+//!   clamped 48..500: as the title made it (does not change the SDR UI white).
 //! - `ENGINEHOOK_HDR_PEAK_NITS`: tone-map peak in nits; unset or 0 uses the
 //!   display's reported peak; clamped 48..10000.
 //! - `ENGINEHOOK_HDR_EXPOSURE`: pre-tone-map linear exposure, default 1,
 //!   clamped 0..4.
 //! - `ENGINEHOOK_HDR_CONTRAST`, `ENGINEHOOK_HDR_SATURATION`,
 //!   `ENGINEHOOK_HDR_HIGHLIGHTS`, `ENGINEHOOK_HDR_SHADOWS`: multipliers on
-//!   the DRT reference settings, default 1 (clamped 0.1..3, 0..2, 0.05..2,
+//!   the neutral settings, default 1 (clamped 0.1..3, 0..2, 0.05..2,
 //!   0..2 respectively).
 //! - `ENGINEHOOK_HDR_FLARE`, `ENGINEHOOK_HDR_BLOWOUT`,
 //!   `ENGINEHOOK_HDR_ROLLOFF`: deep-black flare (default 0, 0..1.5),
@@ -31,7 +32,7 @@
 //! - `ENGINEHOOK_HDR_GAMUT`: `bt2020`/`auto` (default) or `p3`/`dci_p3`
 //!   (compress to DCI-P3 inside the BT.2020 HDR10 container).
 
-const CONSTANTS: usize = 13;
+pub(super) const CONSTANTS: usize = 14;
 const DEFAULT_GAME_NITS: f32 = 203.0;
 const DEFAULT_PEAK_NITS: f32 = 1000.0;
 const DEFAULT_ROLLOFF: f32 = 1.35;
@@ -62,6 +63,8 @@ pub(in crate::present) struct HdrGrade {
     pub(super) blowout: f32,
     pub(super) rolloff: f32,
     pub(super) gamut: f32,
+    /// The peak the title was told, which its own tone mapping ends at.
+    pub(super) title_peak: f32,
 }
 
 impl Default for HdrGrade {
@@ -79,6 +82,7 @@ impl Default for HdrGrade {
             blowout: 0.0,
             rolloff: DEFAULT_ROLLOFF,
             gamut: 0.0,
+            title_peak: DEFAULT_PEAK_NITS,
         }
     }
 }
@@ -146,6 +150,7 @@ impl HdrGrade {
             blowout: of(blowout, 0.0, 1.0),
             rolloff: of(rolloff, 0.25, 2.5),
             gamut,
+            title_peak: reported,
         };
         (grade, white)
     }
@@ -197,10 +202,11 @@ impl HdrGrade {
                 2.5,
             ),
             gamut: if gamut.unwrap_or(false) { 1.0 } else { 0.0 },
+            title_peak: reported_peak,
         }
     }
 
-    /// The HDR10 stage's 13 root constants: SDR white, active flag, then the
+    /// The HDR10 stage's root constants: SDR white, active flag, then the
     /// DRT controls in the same order as `compose.hlsl`'s cbuffer.
     pub(in crate::present) fn constants(&self, white_nits: f32) -> [f32; CONSTANTS] {
         [
@@ -217,6 +223,7 @@ impl HdrGrade {
             self.blowout,
             self.rolloff,
             self.gamut,
+            self.title_peak,
         ]
     }
 }
@@ -244,16 +251,16 @@ mod tests {
     }
 
     #[test]
-    fn defaults_are_the_reference_photopic_drt_look() {
+    fn defaults_are_the_neutral_look() {
         let grade = resolve(Some("photopic"), &[], 1000.0);
         assert_eq!(
             grade.constants(240.0),
-            [240.0, 1.0, 203.0, 1000.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.35, 0.0]
+            [240.0, 1.0, 203.0, 1000.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.35, 0.0, 1000.0]
         );
     }
 
     #[test]
-    fn the_menus_neutral_rows_are_the_reference_look_and_off_is_off() {
+    fn the_menus_neutral_rows_are_the_neutral_look_and_off_is_off() {
         let mut look: HdrLook = [0, 0, 203, 0, 0, 100, 100, 100, 100, 100, 0, 0, 135];
         assert_eq!(HdrGrade::of_look(&look, 1000.0), (HdrGrade::default(), None));
         look[0] = 1;
@@ -262,7 +269,7 @@ mod tests {
         look = [1, 600, 250, 180, 1, 120, 90, 80, 110, 50, 20, 30, 200];
         let (grade, white) = HdrGrade::of_look(&look, 1000.0);
         assert_eq!(white, Some(180.0));
-        assert_eq!(grade.constants(180.0), [180.0, 1.0, 250.0, 600.0, 1.2, 1.1, 0.5, 0.9, 0.8, 0.3, 0.2, 2.0, 1.0]);
+        assert_eq!(grade.constants(180.0), [180.0, 1.0, 250.0, 600.0, 1.2, 1.1, 0.5, 0.9, 0.8, 0.3, 0.2, 2.0, 1.0, 1000.0]);
         look[1] = 100;
         assert_eq!(HdrGrade::of_look(&look, 1000.0).0.peak_nits, 251.0, "peak stays above diffuse white");
         look[0] = 0;
@@ -290,7 +297,7 @@ mod tests {
         );
         assert_eq!(
             grade.constants(203.0),
-            [203.0, 1.0, 300.0, 600.0, 4.0, 0.1, 0.5, 1.0, 2.0, 0.25, 1.0, 0.25, 1.0]
+            [203.0, 1.0, 300.0, 600.0, 4.0, 0.1, 0.5, 1.0, 2.0, 0.25, 1.0, 0.25, 1.0, 600.0]
         );
         let peak = resolve(Some("on"), &[("ENGINEHOOK_HDR_PEAK_NITS", "50000")], 1000.0);
         assert_eq!(peak.constants(203.0)[3], 10_000.0);

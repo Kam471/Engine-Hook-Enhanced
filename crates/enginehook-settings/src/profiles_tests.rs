@@ -51,7 +51,7 @@ fn the_four_consoles_are_complete() {
 
 #[test]
 fn every_console_sets_every_row_it_can_and_nothing_else() {
-    for profile in Profile::ALL {
+    for profile in Profile::OFFERED {
         let before = Settings { fps_cap: FpsCap::whole(120), internal: InternalResolution::P2160, ..Settings::default() };
         let mut settings = before.clone();
         let left = settings.set_profile(profile);
@@ -70,7 +70,7 @@ fn every_console_sets_every_row_it_can_and_nothing_else() {
             }
             assert!(!(left.contains(&i) && matches!(knob.state, State::Elsewhere(..))), "{}: ours, not a failure", knob.key);
         }
-        assert!(profile == Profile::Ps5ProFeroz || left.contains(&index("water_lighting")), "named, and nothing reads it");
+        assert!(left.contains(&index("water_lighting")), "named, and nothing reads it");
         let rest = Settings { title: before.title, console_profile: None, ..settings.clone() };
         assert_eq!(rest, before, "resolution, frame cap and the rest stay");
         // What reaches the title is what the rows hold, by the same two ways.
@@ -144,20 +144,26 @@ fn the_file_keeps_the_name_and_refuses_another() {
     assert!(matches!(file::parse("console_profile = ps4"), Err(FileError::BadValue { line: 1, .. })));
 }
 
-/// Every value of it is one the title can be asked for, and it is another
-/// picture than the title's own table for that console.
+/// It is gone from the menus. Who had it starts with what the title ships here,
+/// what was changed by hand since stays, and the next start finds the same.
 #[test]
-fn ferozs_ps5_pro_is_a_choice_of_its_own() {
-    assert_eq!(Profile::Ps5ProFeroz.left_out(), Vec::<usize>::new());
-    let mut settings = Settings::default();
+fn ferozs_ps5_pro_of_an_older_file_becomes_series_x() {
+    assert!(!Profile::OFFERED.contains(&Profile::Ps5ProFeroz) && Profile::OFFERED.contains(&RUNNING));
+    let mut settings = Settings { fps_cap: FpsCap::whole(120), ..Settings::default() };
     settings.set_profile(Profile::Ps5ProFeroz);
-    assert_eq!(settings.profile(), Some(Profile::Ps5ProFeroz));
-    let chosen = |key: &str| KNOBS[index(key)].kind.bits(settings.title[index(key)].unwrap());
-    assert_eq!((chosen("global_illumination"), chosen("sun_cascades"), chosen("motion_blur")), (Some(3), Some(2), Some(0)));
-    assert_eq!(settings.title[index("physics")], None, "not named: the title's own");
-    settings.set_profile(Profile::Ps5Pro);
-    assert_eq!(settings.profile(), Some(Profile::Ps5Pro));
-    assert_eq!(settings.title[index("motion_blur")], None);
+    let text = file::render(&settings);
+    assert!(text.contains("console_profile = ps5-pro-feroz"));
+    let now = file::parse(&text).unwrap();
+    assert_eq!((now.untested(), now.profile(), now.console_profile, now.fps_cap), (None, Some(RUNNING), Some(RUNNING), settings.fps_cap));
+    let decals = index("decals");
+    settings.title[decals] = Some(0);
+    assert_eq!(file::parse(&file::render(&settings)).unwrap().untested().map(|u| u.rows), Some(vec![decals]));
+}
+
+/// `text` as a version before the row for steady shadows wrote it.
+fn older(settings: &Settings) -> String {
+    let key = crate::speed::SpeedKnob::SteadySun.key();
+    file::render(settings).lines().filter(|line| !line.contains(key)).map(|line| format!("{line}\n")).collect()
 }
 
 /// Its rays of the sun do not read the leaves' texture: trees threw squares.
@@ -169,7 +175,7 @@ fn the_ps5_pro_leaves_the_suns_shadows_to_the_map_in_older_files_too() {
     assert_eq!((settings.title[sun], settings.title[cascades]), (None, Some(2)));
     let new = settings.clone();
     (settings.title[sun], settings.title[cascades]) = (Some(2), Some(0));
-    assert_eq!(file::parse(&file::render(&settings)), Ok(new), "as update 3 wrote it");
+    assert_eq!(file::parse(&older(&settings)), Ok(new), "as update 3 wrote it");
     // Chosen by hand it stays.
     (settings.title[sun], settings.title[cascades]) = (Some(2), Some(2));
     assert_eq!(file::parse(&file::render(&settings)), Ok(settings.clone()));
@@ -184,12 +190,42 @@ fn the_ps5_pro_leaves_the_lamps_shadows_to_the_map_in_older_files_too() {
     assert_eq!((settings.title[lamps], settings.title[maps]), (None, Some(2)));
     let new = settings.clone();
     (settings.title[lamps], settings.title[maps]) = (Some(2), Some(0));
-    assert_eq!(file::parse(&file::render(&settings)), Ok(new.clone()), "as update 3.2 wrote it");
+    assert_eq!(file::parse(&older(&settings)), Ok(new.clone()), "as update 3.2 wrote it");
     (settings.title[sun], settings.title[cascades]) = (Some(2), Some(0));
-    assert_eq!(file::parse(&file::render(&settings)), Ok(new), "as update 3 wrote it");
+    assert_eq!(file::parse(&older(&settings)), Ok(new), "as update 3 wrote it");
     // Chosen by hand it stays.
     let mut own = Settings::default();
     own.set_profile(Profile::Ps5Pro);
     own.title[lamps] = Some(2);
     assert_eq!(file::parse(&file::render(&own)), Ok(own.clone()));
+}
+
+/// The console's real values, set by hand with its preset: each start used to put
+/// them back to the preset's (reported on 31 December).
+#[test]
+fn ray_traced_shadows_chosen_by_hand_stay_over_every_start() {
+    let rows = [("rt_sun", 2), ("sun_cascades", 0), ("rt_local", 2), ("local_light_maps", 0)].map(|(key, choice)| (index(key), choice));
+    let mut settings = Settings::default();
+    settings.set_profile(Profile::Ps5Pro);
+    for (row, choice) in rows {
+        settings.title[row] = Some(choice);
+    }
+    let dir = std::env::temp_dir().join(format!("enginehook-by-hand-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("settings.ini");
+    file::save(&path, &settings).unwrap();
+    for _ in 0..3 {
+        file::bring_up_to_date(&path).unwrap();
+        assert_eq!(file::load(&path).unwrap().title, settings.title);
+    }
+    // A file of an older version is read anew once and written so: a choice after that stays.
+    std::fs::write(&path, older(&settings)).unwrap();
+    let read = file::load(&path).unwrap();
+    assert_eq!(rows.map(|(row, _)| read.title[row]), [None, Some(2), None, Some(2)]);
+    file::bring_up_to_date(&path).unwrap();
+    assert_eq!(file::load(&path).unwrap(), read, "the old values are gone from the file");
+    file::save(&path, &settings).unwrap();
+    file::bring_up_to_date(&path).unwrap();
+    assert_eq!(file::load(&path).unwrap().title, settings.title);
+    std::fs::remove_dir_all(&dir).unwrap();
 }

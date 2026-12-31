@@ -42,7 +42,7 @@ fn a_preset_counts_by_what_it_changes_and_is_named() {
         settings.untested()
     };
     assert_eq!(of(RUNNING), None);
-    for profile in Profile::ALL.into_iter().filter(|profile| *profile != RUNNING) {
+    for profile in Profile::OFFERED.into_iter().filter(|profile| *profile != RUNNING) {
         let differs = profile.choices().into_iter().any(|(index, choice)| {
             choice.and_then(|choice| KNOBS[index].kind.bits(choice)).is_some_and(|bits| Some(bits) != profiles::in_force(index, None))
         });
@@ -55,7 +55,7 @@ fn a_preset_counts_by_what_it_changes_and_is_named() {
 fn only_the_presets_with_the_titles_own_values_are_tested() {
     let of = |field: Field| Settings::default().choices(field).into_iter().zip(tried(field)).collect::<Vec<_>>();
     let profiles = of(Field::Profile);
-    assert_eq!(profiles.len(), Profile::ALL.len());
+    assert_eq!(profiles.len(), Profile::OFFERED.len());
     for (choice, tried) in profiles {
         let wanted = match choice.profile().unwrap() {
             Profile::SeriesX => Tried::Tested,

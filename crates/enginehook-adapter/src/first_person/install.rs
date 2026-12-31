@@ -8,6 +8,7 @@ use enginehook_seam::install::{self, Names};
 use enginehook_seam::sitetable::{ImageIdentity, SiteEntry, SiteTable};
 use enginehook_seam::{call_site, call_stub, call_target};
 
+use super::behind;
 use super::flash::{self, camera_effect};
 use super::lens::{self, camera_hand_over};
 use super::{ASKED, SEAM, toggle_query};
@@ -22,7 +23,7 @@ const PATCH_FAILED: Refusal = Refusal::new("first-person-patch-failed");
 const REFUSALS: Names = Names { image: BAD_IMAGE, row: BAD_ROW, bytes: BAD_BYTES };
 
 /// The rows, by name; each once.
-const NAMES: [&str; 7] = [
+const NAMES: [&str; 8] = [
     "toggle_query",
     "camera_hand_over",
     "camera_class",
@@ -30,6 +31,7 @@ const NAMES: [&str; 7] = [
     "director_count",
     "camera_effect",
     "camera_manager",
+    "view_state",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,11 +42,13 @@ pub(super) enum What {
     CallRedirect(usize),
     /// An instruction that names a variable (RVA).
     Global(usize),
+    /// The start of a function of the title's that ours call (RVA).
+    Asked(usize),
 }
 
 impl What {
     fn writes(self) -> bool {
-        !matches!(self, What::Global(_))
+        !matches!(self, What::Global(_) | What::Asked(_))
     }
 }
 
@@ -80,6 +84,7 @@ pub(super) fn decode(entry: &SiteEntry) -> Result<Row<'_>, Refusal> {
             }
             What::Global(to)
         }
+        Some("asked") => What::Asked(rva),
         _ => return Err(BAD_ROW),
     };
     Ok(Row { name: &entry.name, rva, bytes, what })
@@ -123,6 +128,8 @@ pub fn install_table(table: &SiteTable, image_base: usize, observed: &ImageIdent
         let What::Global(at) = row.what else { return Err(BAD_ROW) };
         to.store(image_base + at, Ordering::Release);
     }
+    // (Every place was compared above; nothing asks before the title's cameras run.)
+    behind::IMAGE.store(image_base, Ordering::Release);
     rows.iter().filter(|row| row.what.writes()).try_for_each(|row| write(row, image_base))
 }
 
@@ -149,7 +156,7 @@ fn write(row: &Row<'_>, image_base: usize) -> Result<(), Refusal> {
             // title has not started.
             unsafe { call_site(at, call, ours) }
         }
-        What::Global(_) => return Ok(()),
+        What::Global(_) | What::Asked(_) => return Ok(()),
     };
     done.map_err(|_| PATCH_FAILED)
 }

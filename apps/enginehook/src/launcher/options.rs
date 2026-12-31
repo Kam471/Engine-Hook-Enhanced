@@ -22,7 +22,7 @@ use enginehook_settings::wide::WideOutput;
 use enginehook_keys::bindings::{ACTIONS, About, Action, GAME_ACTIONS};
 
 use super::app::App;
-use super::pads::{CONTROLS, FULLSCREEN, INTRO, MOUSE_SPEED, PadOption, TEXTURES};
+use super::pads::{CONTROLS, FULLSCREEN, INTRO, LOG, MOUSE_SPEED, PadOption, TEXTURES};
 use super::page_prepare::processors;
 use super::words;
 
@@ -81,8 +81,9 @@ pub(super) fn groups(unsupported: bool) -> Vec<Group> {
     let mut display = set(&[Field::FpsCap, Present, Internal, Field::Upscaler, RenderScale, Fsr4Model, Field::DlssModel, Field::RayReconstruction, Field::MaxRayTracing, Field::FrameGeneration, Field::FrameMaker, Field::SharpHud, Field::NeuralRendering, Field::Neural(NeuralKnob::Intensity), Field::Neural(NeuralKnob::Structure), Field::Neural(NeuralKnob::Tone), Field::Neural(NeuralKnob::Colour), Field::Neural(NeuralKnob::Scale), Field::FineHair, Field::Reflex, Field::AntiLag]);
     display.insert(3, Item::OwnSize);
     display.push(Item::Pad(&FULLSCREEN));
-    let mut game = set(&[Language, Subtitles, Field::FirstPerson, Field::FirstPersonFov, Field::SpeedLimiter, PerfOverlay, Field::OverlayCorner, Field::CounterSize, OverlayScale, Field::InterfaceLanguage]);
+    let mut game = set(&[Language, Subtitles, Field::FirstPerson, Field::FirstPersonFov, Field::ThirdPersonFov, Field::SpeedLimiter, PerfOverlay, Field::OverlayCorner, Field::CounterSize, OverlayScale, Field::InterfaceLanguage]);
     game.push(Item::SkipIntro);
+    game.push(Item::Pad(&LOG));
     let mut controls: Vec<Item> = CONTROLS.iter().map(Item::Pad).collect();
     controls.splice(0..0, set(&[Field::Rumble, Field::TriggerRumble]));
     let keys = |actions: &[About]| actions.iter().map(|a| Item::Key(a.action)).collect::<Vec<_>>();
@@ -93,7 +94,7 @@ pub(super) fn groups(unsupported: bool) -> Vec<Group> {
         group("Display", "The picture and how it reaches the screen", display),
         Group { note: untested::heading().into(), warns: true, ..group("Graphics", "", of_the_menu(Tab::Graphics, false)) },
         Group { warns: true, ..group("Advanced", WARNING, of_the_menu(Tab::Advanced, unsupported)) },
-        group("HDR", "Needs a screen with HDR on in Windows. The RenoDX rows work on the game's own HDR picture", of_the_menu(Tab::Hdr, false)),
+        group("HDR", "Needs HDR on in Windows. Washed out? Set Tone mapper to RenoDX and raise Black depth", of_the_menu(Tab::Hdr, false)),
         group("Game", "Language and subtitles win over what a save remembers", game),
         group("Controls", "Used when started from this window. The two rumble rows can be changed with F10 too", controls),
         group("Keys", "Choose a row, then press the new key or mouse button. It replaces the first one", all_keys),
@@ -157,8 +158,8 @@ fn on_off(on: bool) -> String {
     if on { "On" } else { "Off" }.to_owned()
 }
 
-/// The resolutions of the list: those that fit the main monitor, never less
-/// than 1440p, up to 4K when the monitor is not known. A larger one that is in
+/// The resolutions of the list: up to 4K on every monitor, and 5K on one that
+/// has it. A larger one that is in
 /// force (a file from another PC) stays until the player picks another; none
 /// is while the row is open.
 fn resolutions(monitor: Option<(u32, u32)>, now: Option<InternalResolution>) -> Vec<InternalResolution> {
@@ -247,7 +248,8 @@ fn named(field: Field, choices: &[Settings]) -> Vec<String> {
 
 /// The help of the resolution, with the size the list goes by.
 fn resolution_help(settings: &Settings, monitor: Option<(u32, u32)>) -> String {
-    let about = help_text(settings, Field::Internal);
+    let larger = monitor.is_some_and(|(mw, mh)| settings.wide.size().is_none() && (settings.internal.size().0 > mw || settings.internal.size().1 > mh));
+    let about = format!("{}{}", help_text(settings, Field::Internal), if larger { ". Larger than the monitor: sharper and slower" } else { "" });
     match monitor {
         Some((w, h)) if WideOutput::offered(monitor).len() > 1 => format!("{about}. Your main monitor: {w} x {h}. Ultrawide sizes are last in the list"),
         Some((w, h)) => format!("{about}. Your main monitor: {w} x {h}"),
@@ -425,7 +427,7 @@ impl Item {
         let settings = app.settings_or_default();
         match self {
             // Its name can be older than the rows, and "Custom" is none of them.
-            Item::Setting(Field::Profile) => settings.profile().and_then(|now| Profile::ALL.iter().position(|p| *p == now)),
+            Item::Setting(Field::Profile) => settings.profile().and_then(|now| Profile::OFFERED.iter().position(|p| *p == now)),
             Item::Setting(field) => offered(settings, field, app.monitor).iter().position(|s| s == settings),
             Item::OwnSize => own_sizes(settings, app.monitor).iter().position(|s| s == settings),
             Item::Threads => threads(processors(), settings.conversion_threads).iter().position(|n| *n == settings.conversion_threads),
@@ -489,7 +491,7 @@ impl Item {
     pub fn default_choice(self, app: &App) -> Option<usize> {
         let (now, default) = (app.settings_or_default(), &app.defaults);
         match self {
-            Item::Setting(Field::Profile) => Profile::ALL.iter().position(|p| *p == RUNNING),
+            Item::Setting(Field::Profile) => Profile::OFFERED.iter().position(|p| *p == RUNNING),
             // The first of the list.
             Item::Setting(field) if default.undecided.has(field) => Some(0),
             Item::Setting(field) => {
@@ -532,9 +534,8 @@ mod tests {
         let small = InternalResolution::P1440;
         assert_eq!(resolutions(None, Some(small)), all[..3], "an unknown monitor");
         assert_eq!(resolutions(Some((5120, 2880)), Some(small)), all);
-        let up_to_1440: Vec<_> = all.into_iter().filter(|v| v.size().1 <= 1440).collect();
         for monitor in [(1366, 768), (1920, 1080), (2560, 1440), (3440, 1440)] {
-            assert_eq!(resolutions(Some(monitor), Some(small)), up_to_1440, "{monitor:?}");
+            assert_eq!(resolutions(Some(monitor), Some(small)), all[..3], "4K on {monitor:?} too");
         }
     }
 
@@ -590,9 +591,10 @@ mod tests {
         let item = Item::Setting(Field::Internal);
         let mut app = App::for_test();
         app.monitor = Some((1920, 1080));
-        app.settings = Ok(Settings { internal: InternalResolution::P2160, ..Settings::default() });
+        let five = Settings { internal: InternalResolution::P2880, upscaler: enginehook_settings::model::Upscaler::Temporal, render_scale: 50, ..Settings::default() };
+        app.settings = Ok(five);
         let names = item.choices(&app);
-        assert_eq!(item.current(&app).map(|at| names[at].as_str()), Some(InternalResolution::P2160.label()));
+        assert_eq!(item.current(&app).map(|at| names[at].as_str()), Some(InternalResolution::P2880.label()));
         app.settings = Ok(item.chosen(&app, item.default_choice(&app).unwrap()).unwrap());
         assert!(app.settings_or_default().undecided.has(Field::Internal));
         assert_eq!(item.value(&app), words::the_game_chooses());

@@ -11,7 +11,9 @@
 //! - no program makes a PlayStation pad either: it may stand for the real one
 //!   that is read too;
 //! - neither Steam's overlay nor another XInput is in our process: with one
-//!   of them the slots are not what Windows says.
+//!   of them the slots are not what Windows says. The one that lies beside the
+//!   program in this fork's packages ([`HANDS_ON`]) only hands each call on to
+//!   the system's and counts as that.
 //!
 //! What is not proved counts as a translation.
 
@@ -148,8 +150,32 @@ fn steam() -> bool {
     !unsafe { GetModuleHandleW(windows_sys::w!("GameOverlayRenderer64.dll")) }.is_null()
 }
 
-/// The XInput we are linked to is the one in the system's folder, and no other
-/// was asked for.
+/// The `xinput1_4.dll` of this fork's packages (30 December 2026, SHA-256
+/// df1aca8b6bb6733d72542dbafe472994790e359315be00e237b6d2f9d65203d9): each of its
+/// exports jumps to the system's of the same name. By its length and FNV-1a.
+const HANDS_ON: (u64, u64) = (114_688, 0x7caf_5a51_5c40_1d01);
+
+/// FNV-1a, 64 bits (pure).
+fn fnv(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// The file `bytes` is the one that only hands calls on (pure).
+fn hands_on(bytes: &[u8]) -> bool {
+    bytes.len() as u64 == HANDS_ON.0 && fnv(bytes) == HANDS_ON.1
+}
+
+/// A window of this process is the one in front.
+pub(crate) fn in_front() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    let mut process = 0;
+    // SAFETY: plain questions; no window answers with no process.
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut process) };
+    process == std::process::id()
+}
+
+/// The XInput we are linked to is the one in the system's folder, or the one of
+/// our packages that hands on to it, and no other was asked for.
 fn system_xinput() -> bool {
     static SYSTEM: LazyLock<bool> = LazyLock::new(|| {
         let (mut file, mut folder) = ([0u16; 1024], [0u16; 512]);
@@ -166,7 +192,8 @@ fn system_xinput() -> bool {
             )
         };
         let text = |buffer: &[u16], len: usize| String::from_utf16_lossy(&buffer[..len.min(buffer.len())]);
-        folder_len != 0 && in_folder(&text(&file, file_len), &text(&folder, folder_len))
+        let file = text(&file, file_len);
+        folder_len != 0 && in_folder(&file, &text(&folder, folder_len)) || std::fs::read(&file).is_ok_and(|bytes| hands_on(&bytes))
     });
     *SYSTEM && !crate::settings::shim()
 }
@@ -360,6 +387,13 @@ mod tests {
         // A program that calls nothing of XInput does not load it.
         let _ = crate::xinput::now(0);
         assert!(system_xinput(), "this test's own");
+    }
+
+    #[test]
+    fn another_xinput_is_the_systems_only_where_it_is_the_one_that_hands_on() {
+        assert_eq!(fnv(b"a"), 0xaf63_dc4c_8601_ec8c, "the published value");
+        assert!(!hands_on(b""));
+        assert!(!hands_on(&vec![0; HANDS_ON.0 as usize]), "the length alone is not enough");
     }
 
     #[test]

@@ -36,16 +36,15 @@ const START: Duration = Duration::from_secs(30);
 /// Between two looks at our places while the game runs.
 const LOOK: Duration = Duration::from_secs(1);
 
-/// Loads the files that [`super::at_start`] kept. Call once, with every place
-/// of ours written and before the title's first instruction.
-pub(crate) fn load() {
+/// Loads the files that [`super::at_start`] kept, and says how many loaded.
+/// Call once, with every place of ours written and before the title's first
+/// instruction.
+pub(crate) fn load() -> usize {
     let files = std::mem::take(&mut *super::PLAN.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
-    if !files.is_empty() {
-        load_all(files, START);
-    }
+    if files.is_empty() { 0 } else { load_all(files, START) }
 }
 
-pub(super) fn load_all(files: Vec<Held>, limit: Duration) {
+pub(super) fn load_all(files: Vec<Held>, limit: Duration) -> usize {
     // What the mods look for later, without a path, is not looked for in the
     // current folder or in PATH either. Our program's own folder stays: our
     // libraries lie there.
@@ -53,15 +52,13 @@ pub(super) fn load_all(files: Vec<Held>, limit: Duration) {
     if unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) } == 0 {
         stop_with(SEAM, SEARCH, &[("error", Value::U(last_error().into()))]);
     }
-    let ours = Placed::now();
+    let mut ours = Placed::now();
     let guard = guard(limit);
     let mut loaded = Vec::new();
     for held in files {
         enginehook_loader::note_code_mod(&held.name);
         let answer = guarded(&guard, &held);
-        if let Some(at) = ours.changed() {
-            over_hook(at, &held.name);
-        }
+        check_ours(&mut ours, &held.name);
         match answer {
             Ok(()) => {
                 tracing::warn!("mods: \"{}\" is loaded: code that is not EngineHook's runs in this game", held.name);
@@ -76,22 +73,22 @@ pub(super) fn load_all(files: Vec<Held>, limit: Duration) {
     }
     drop(guard);
     if loaded.is_empty() {
-        return;
+        return 0;
     }
     println!("code mods      {} loaded", loaded.len());
     tracing::info!(places = ours.count(), "mods: the places of our hooks are looked at each second");
     let names = loaded.join(", ");
     let look = move || {
+        let mut ours = ours;
         loop {
             std::thread::sleep(LOOK);
-            if let Some(at) = ours.changed() {
-                over_hook(at, &names);
-            }
+            check_ours(&mut ours, &names);
         }
     };
     if std::thread::Builder::new().name("code-mods-look".into()).spawn(look).is_err() {
         stop_with(SEAM, NO_GUARD, &[]);
     }
+    loaded.len()
 }
 
 fn last_error() -> u32 {
@@ -102,6 +99,26 @@ fn last_error() -> u32 {
 fn over_hook(at: usize, mods: &str) -> ! {
     let place = enginehook_loader::locate(at);
     stop_with(SEAM, OVER_HOOK, &[("mods", Value::Show(&mods)), ("place", Value::Show(&place))])
+}
+
+/// Looks at the places of ours after foreign code ran; a code mod that took over
+/// our prompt-icons seam owns the prompts, any other place ends the game.
+fn check_ours(ours: &mut Placed, mods: &str) {
+    let moved = ours.changed_places();
+    if moved.is_empty() {
+        return;
+    }
+    if let Some(change) = moved
+        .iter()
+        .find(|change| !enginehook_adapter::prompt_icons::is_site(change.place, change.at))
+    {
+        over_hook(change.at, mods);
+    }
+    enginehook_adapter::prompt_icons::hand_over();
+    for change in &moved {
+        ours.release(change.place);
+    }
+    tracing::warn!("mods: \"{mods}\" took over EngineHook's prompt icons; its prompt hooks are left to the mod");
 }
 
 thread_local! {

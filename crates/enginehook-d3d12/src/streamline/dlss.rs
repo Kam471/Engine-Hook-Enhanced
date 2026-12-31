@@ -145,11 +145,15 @@ pub(super) fn mode(render: [u32; 2], size: [u32; 2]) -> u32 {
     }
 }
 
-/// The model `asked` (0: by the size) for a picture.
+/// The model `asked` (0: by the size) for a picture. By the size it is the one of
+/// NVIDIA's guide (Streamline 2.14, `ProgrammingGuideDLSS.md`): K for DLAA, Quality
+/// and Balanced, M for Performance, L for Ultra Performance. M everywhere below
+/// 100 % cost more than it had to, most of all on RTX 20 and 30.
 pub(super) fn model(asked: u32, mode: u32) -> u32 {
     match asked {
-        0 if mode == abi::DLSS_DLAA => MODEL_K,
-        0 => MODEL_M,
+        0 if mode == abi::DLSS_MAX_PERFORMANCE => MODEL_M,
+        0 if mode == abi::DLSS_ULTRA_PERFORMANCE => MODEL_L,
+        0 => MODEL_K,
         asked => asked,
     }
 }

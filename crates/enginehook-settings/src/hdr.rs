@@ -114,9 +114,9 @@ impl HdrKnob {
     /// At most [`crate::knobs::ABOUT_MAX`] characters.
     pub const fn about(self) -> &'static str {
         match self {
-            HdrKnob::ToneMapper => "RenoDX: PhotopicDRT over the game's HDR picture.",
+            HdrKnob::ToneMapper => "RenoDX: the rows below work on the game's HDR picture.",
             HdrKnob::PeakNits => "Your screen's peak in nits. Auto: what the screen reports.",
-            HdrKnob::GameNits => "How bright white in the scene is, in nits (203 usual).",
+            HdrKnob::GameNits => "The whole picture, not the HUD. 203: as the game has it.",
             HdrKnob::UiNits => "White of menus and HUD, in nits. Auto: as Windows says.",
             HdrKnob::Gamut => "P3 suits most screens; BT.2020 keeps the widest colours.",
             HdrKnob::Exposure => "Brightness before tone mapping. 100 % is neutral.",
@@ -125,7 +125,7 @@ impl HdrKnob {
             HdrKnob::Contrast => "Contrast around middle grey. 100 % is neutral.",
             HdrKnob::Saturation => "Strength of all colours. 100 % is neutral.",
             HdrKnob::Blowout => "Turns the brightest highlights toward white. 0 % is off.",
-            HdrKnob::Flare => "Deepens what is close to black. 0 % is off.",
+            HdrKnob::Flare => "Washed out? Raise it: deepens what is close to black.",
             HdrKnob::RollOff => "How softly highlights reach the peak. 135 % is RenoDX's.",
         }
     }

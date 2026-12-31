@@ -24,6 +24,7 @@ cbuffer Output : register(b0) {
     float reno4_blowout;
     float reno4_rolloff;
     float reno4_gamut;
+    float reno4_title_peak;
 };
 
 struct V { float4 at : SV_Position; float2 uv : TEXCOORD0; };
@@ -67,32 +68,38 @@ float3 nits_to_pq(float3 nits) {
     return pow((0.8359375 + 18.8515625 * p) / (1.0 + 18.6875 * p), 78.84375);
 }
 
-// RenoDX.4's reference PhotopicDRT tone mapping, adapted from
-// `shaders/reno4/control.rs` / `tq_reno4` in Tequila v1.0.0. The title's PQ
-// picture is decoded to linear nits, mapped inside BT.2020 (the HDR10
-// container) and re-encoded; the SDR interface is composited afterwards so
-// its white stays at `white_nits`.
+// The white the title's own picture has at a "Game brightness" of the same number.
+static const float TITLE_WHITE = 203.0;
+
+// RenoDX.4's PhotopicDRT over the title's finished picture, adapted from
+// `shaders/reno4/control.rs` / `tq_reno4` in Tequila v1.0.0. There it stands in
+// place of the title's tone mapping; here the title has done its own already, with
+// its own middle grey, contrast and roll-off to the peak it was told. So the
+// reference look for untouched light (middle grey at 0.104, contrast 1.56,
+// saturation 0.87) is not laid over it a second time: that turned 2 nits into 0.2
+// and 1000 into 540. With every control neutral the picture passes as it is, and
+// each control works from there. PQ is decoded to linear nits, mapped inside
+// BT.2020 and encoded again; the SDR interface is composited afterwards so its
+// white stays at `white_nits`.
 float3 reno4_grade(float3 pq) {
     float3 nits = pq_to_nits(pq);
     float white = clamp(reno4_game_nits, 48.0, 500.0);
     float peak = max(reno4_peak_nits, white + 1.0);
     photopic_drt::Config cfg = photopic_drt::CreateConfig(peak / white);
-    const float surroundGamma = 0.9811;
-    cfg.anchor_out = pow((4.8 - 0.02) / (48.0 - 0.02), surroundGamma);
-    cfg.contrast = 1.5565 * surroundGamma * reno4_contrast;
+    cfg.contrast = max(reno4_contrast, 0.05);
     cfg.exposure = max(reno4_exposure, 0.0);
-    cfg.saturation = 0.87 * max(reno4_saturation, 0.0);
+    cfg.saturation = max(reno4_saturation, 0.0);
     cfg.highlights = max(reno4_highlights, 0.05);
-    cfg.shadows = clamp(0.92 * reno4_shadows, 0.05, 2.0);
+    cfg.shadows = clamp(reno4_shadows, 0.0, 2.0);
     cfg.flare = clamp(reno4_flare, 0.0, 1.5);
     cfg.blowout = saturate(reno4_blowout);
     cfg.highlight_rolloff = clamp(reno4_rolloff, 0.25, 2.5);
     if (reno4_gamut > 0.5) {
         cfg.gamut_to_xyz = photopic_drt::gamut::DCI_P3;
     }
-    const float grayCode = 428.0 / 1023.0;
-    cfg.white_clip = 0.18 * (exp2(14.0 * (1.0 - grayCode)) - exp2(-14.0 * grayCode));
-    float3 inputRGB = clamp(nits, 0.0, 65504.0) / white;
+    // The brightest light in the title's picture reaches the peak.
+    cfg.white_clip = max(reno4_title_peak / TITLE_WHITE * max(cfg.exposure, 1.0), 0.36);
+    float3 inputRGB = clamp(nits, 0.0, 65504.0) / TITLE_WHITE;
     float3 mapped = photopic_drt::ApplyBT2020(inputRGB, cfg);
     return nits_to_pq(clamp(mapped * white, 0.0, peak));
 }

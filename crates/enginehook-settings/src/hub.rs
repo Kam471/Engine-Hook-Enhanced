@@ -83,6 +83,7 @@ static FIRST_PERSON: AtomicBool = AtomicBool::new(false);
 /// The degrees the first person view sees across, 0 the title's own (one
 /// relaxed load per frame).
 static FIRST_PERSON_FOV: AtomicU8 = AtomicU8::new(0);
+static THIRD_PERSON_FOV: AtomicU8 = AtomicU8::new(0);
 /// The texture detail in percent of the title's own (one relaxed load per
 /// frame).
 static TEXTURE_DETAIL: AtomicU8 = AtomicU8::new(100);
@@ -196,6 +197,7 @@ impl Hub {
         FIRST_PERSON.store(self.settings.first_person, Ordering::Release);
         let fov = if self.settings.first_person { self.settings.first_person_fov.degrees() } else { 0 };
         FIRST_PERSON_FOV.store(fov, Ordering::Release);
+        THIRD_PERSON_FOV.store(self.settings.third_person_fov.degrees(), Ordering::Release);
         TEXTURE_DETAIL.store(self.settings.texture_detail.percent(), Ordering::Release);
         for knob in SpeedKnob::ALL {
             SPEED[knob as usize].store(self.settings.speed.value(knob).to_bits(), Ordering::Release);
@@ -575,6 +577,11 @@ pub fn speed_limiter() -> bool {
 #[inline]
 pub fn first_person_fov() -> u8 {
     FIRST_PERSON_FOV.load(Ordering::Relaxed)
+}
+
+/// The degrees across that the view from behind sees; 0: the title's own.
+pub fn third_person_fov() -> u8 {
+    THIRD_PERSON_FOV.load(Ordering::Relaxed)
 }
 
 /// The detail the title is to ask of every streamed texture, in percent of its

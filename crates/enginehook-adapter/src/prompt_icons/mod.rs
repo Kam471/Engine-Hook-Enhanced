@@ -14,8 +14,8 @@ mod tests;
 
 use std::cell::Cell;
 use std::ffi::{CStr, c_char};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use enginehook_contract::refusal::{Refusal, stop};
 use enginehook_keys::bindings::Meant;
@@ -37,6 +37,37 @@ static ANSWER: OnceLock<Answer> = OnceLock::new();
 /// Who names the classes. Without it, or with a second one, nothing changes.
 pub fn answer_with(answer: Answer) -> bool {
     ANSWER.set(answer).is_ok()
+}
+
+/// The code places this seam hooks: the lookup's entry and the two calls of the text.
+static SITES: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
+/// A code mod took over a site of this seam: every hook of ours passes through.
+static HANDED_OVER: AtomicBool = AtomicBool::new(false);
+
+/// Remembers a site of this seam by its address and the length of the bytes it wrote there.
+pub(super) fn note_site(at: usize, len: usize) {
+    SITES.lock().unwrap_or_else(PoisonError::into_inner).push((at, len));
+}
+
+/// Whether `place` is one of this seam's sites and `at` lies among the bytes it wrote.
+pub fn is_site(place: usize, at: usize) -> bool {
+    SITES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .any(|&(site, len)| place == site && (site..site + len).contains(&at))
+}
+
+/// Hands the prompts to a code mod that took over one of [`SITES`]: all our hooks then pass straight through.
+pub fn hand_over() {
+    if !HANDED_OVER.swap(true, Ordering::AcqRel) {
+        tracing::warn!("prompts: a code mod took over the lookup; EngineHook's prompt hooks pass through");
+    }
+}
+
+/// Whether a code mod owns the prompt hooks now.
+fn handed_over() -> bool {
+    HANDED_OVER.load(Ordering::Acquire)
 }
 
 /// The function as it was, set by `install`.
@@ -76,6 +107,11 @@ unsafe extern "system" fn class_lookup(vm: usize, domain: usize, out: *mut Value
     }
     // SAFETY: `install` stored the function as it was, of this signature.
     let lookup: Lookup = unsafe { std::mem::transmute(lookup) };
+    if handed_over() {
+        // SAFETY: the title's own call, as it was.
+        unsafe { lookup(vm, domain, out, name, len) };
+        return;
+    }
     if let Some(answer) = ANSWER.get()
         && !name.is_null()
         // SAFETY: the name of the caller, `len` bytes alive for the call.
@@ -108,6 +144,12 @@ unsafe extern "system" fn text_mark(reader: usize, mark: *const c_char, out: usi
     if read == 0 {
         stop(SEAM, UNRESOLVED);
     }
+    // SAFETY: `install` stored the function the call named, of this signature.
+    let read: Read = unsafe { std::mem::transmute(read) };
+    if handed_over() {
+        // SAFETY: the title's own arguments.
+        return unsafe { read(reader, mark, out) };
+    }
     let mut control = [0u8; MARK_BYTES];
     if !mark.is_null() {
         for (at, byte) in control.iter_mut().enumerate() {
@@ -119,9 +161,8 @@ unsafe extern "system" fn text_mark(reader: usize, mark: *const c_char, out: usi
         }
     }
     MARKED.set(Meant::of(control.strip_prefix(b"~").unwrap_or(&control)));
-    // SAFETY: `install` stored the function the call named, of this signature;
-    // the title's own arguments.
-    unsafe { std::mem::transmute::<usize, Read>(read)(reader, mark, out) }
+    // SAFETY: the title's own arguments.
+    unsafe { read(reader, mark, out) }
 }
 
 /// The title copies a class name into 128 bytes, its end included.
@@ -141,6 +182,10 @@ unsafe extern "system" fn text_picture(parent: usize, out: usize, name: *const c
     }
     // SAFETY: `install` stored the function the call named, of this signature.
     let create: Create = unsafe { std::mem::transmute(create) };
+    if handed_over() {
+        // SAFETY: the title's own arguments.
+        return unsafe { create(parent, out, name, instance, flags, count, arguments) };
+    }
     if let Some(answer) = ANSWER.get()
         && !name.is_null()
         // SAFETY: the caller's name, which ends in a zero byte.

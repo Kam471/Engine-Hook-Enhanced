@@ -56,8 +56,7 @@ impl Pads {
             settings::sony()
         };
         self.xinput_there = xinput.map(|pad| pad.is_some());
-        let there = xinput.iter().flatten().count();
-        let wanted = self.beside.wanted(sony, settings::generic(), there);
+        let wanted = self.beside.wanted(sony, settings::generic(), &xinput);
         self.hid.clear();
         if wanted.sony {
             playstation::pads_into(&mut self.hid);

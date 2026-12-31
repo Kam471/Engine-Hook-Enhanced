@@ -199,7 +199,7 @@ pub(super) fn play_head_ready() -> &'static str {
 
 /// room: 40
 pub(super) fn untested_title() -> &'static str {
-    "Experimental settings, not tested"
+    "Warning: settings nobody tested"
 }
 
 /// `preset` when the graphics are all of one. room: 240
@@ -210,7 +210,7 @@ pub(super) fn untested_text(count: usize, preset: Option<&str>) -> String {
         _ => format!("{count} graphics settings differ from {tested}, the only tested set"),
     };
     let which = preset.map_or_else(|| format!("{differ}."), |preset| format!("{preset} is experimental: {differ}."));
-    format!("{which} They may do nothing, look wrong or stop the game. \"{}\" changes only these, then starts the game.", button_back_to_defaults())
+    format!("{which} They can break the picture, cost many frames or crash the game. \"{}\" changes only these, then starts the game.", button_back_to_defaults())
 }
 
 pub(super) fn play_head_no_folder() -> &'static str {

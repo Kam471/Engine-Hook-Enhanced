@@ -516,6 +516,36 @@ fn window_refusals_leave_the_image_untouched() {
     assert_eq!(page.read(0, 32), before);
 }
 
+/// Windows once put the title and our program 2 to 4 GiB apart. A page between
+/// them reaches both, but not what a moved instruction reads further on in the
+/// title (`fsr4-patch-failed`): the copy lies near the function then.
+#[test]
+fn a_moved_instruction_still_reads_its_own_address_whatever_the_hooks_distance() {
+    for apart in [0x7000_0000u64, 0x9000_0000, 0xB000_0000, 0xF000_0000, 0x4_0000_0000] {
+        for ahead in [true, false] {
+            let page = Page::new().expect("a code page");
+            // `mov rax, [rip + 0.5 GiB]`: only ever read here, never run.
+            let away: i32 = if ahead { 0x2000_0000 } else { -0x2000_0000 };
+            let mut displaced = vec![0x48u8, 0x8B, 0x05];
+            displaced.extend_from_slice(&away.to_le_bytes());
+            page.write(0, &displaced);
+            page.write(7, &[0xC3]);
+            let aimed = (page.at(0) + 7) as i64 + i64::from(away);
+            // The hook on the other side, where the page between is farthest off.
+            let hook = if ahead { page.at(0) as i64 - apart as i64 } else { page.at(0) as i64 + apart as i64 } as usize;
+            let original = AtomicUsize::new(0);
+            // SAFETY: a whole instruction in our page; the hook is synthetic and nothing runs.
+            unsafe { detour(page.at(0), &displaced, &[3], hook, &original) }.unwrap_or_else(|e| panic!("{apart:#x} {ahead}: {e}"));
+            let copy = original.load(Ordering::Acquire);
+            let bytes = read_bytes(copy, 7);
+            assert_eq!(bytes[..3], displaced[..3]);
+            let rel = i32::from_le_bytes(bytes[3..7].try_into().expect("four bytes"));
+            assert_eq!((copy + 7) as i64 + i64::from(rel), aimed, "{apart:#x} {ahead}");
+            assert_eq!(jump_to(copy + 7).1, page.at(0) + 7, "and goes on in the function");
+        }
+    }
+}
+
 /// A far hook is reached through the relay's absolute jump; the detour
 /// executes end to end (the test binary's text is far from
 /// `VirtualAlloc(null)`), and the copy still returns into the function.

@@ -119,3 +119,18 @@ form = "global"
 operand = 3
 instruction = 7
 global_rva = 0x99fece8
+
+# The function that answers the view object, for the view from behind: only called.
+[[site]]
+seam = "policy/first-person"
+name = "view_state"
+rva = 0x5073c20
+bytes = "4883ec28e8a7000000"
+blake3 = "c3410b30932507605cc1046c2b0ecc259808d871cebf82c332c8b81574dd2b7f"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "asked"

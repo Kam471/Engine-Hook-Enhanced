@@ -1,8 +1,22 @@
 # Engine Hook Enhanced 3.3
 
-**This is a test version.** It moves the whole fork onto the newest original EngineHook (3.4.0) and keeps our own features. About 6,000 automatic tests pass, but when this was written nobody had played it yet. If 3.2 runs well for you, copy your saves before you try this one.
+**This is a test version.** It moves the whole fork onto the newest original EngineHook (3.4.0) and keeps our own features. Players have started it by now, but what is new in the newest zips has only passed automatic tests. If 3.2 runs well for you, copy your saves before you try this one.
 
-**Zips replaced on 31 December, afternoon:** the first start now asks how to keep the game's files, and **Go to Settings** lets you set everything up before anything is prepared. If your 3.3 already runs, you do not need the new zip.
+**Zips replaced on 31 December, evening. Take the new one if you use DLSS, HDR, a PlayStation controller or a PS5 Pro preset, miss 4K, or your game did not start.**
+- **Fixed: the game stopped at its start** with `fsr4-patch-failed` (0xC0000409) on some PCs. It depended on where Windows put the game in memory, so with an older zip it can take several restarts of the PC until it works.
+- **Fixed: "Smoother LOD changes" stopped the game at its start** with `title-fixes-site-bytes` (0xC0000409), on every PC. It and the fix "Trees at every distance" changed the same place in the game. With an older zip, leave the setting off.
+- **Fixed: the RenoDX rows in HDR.** They put a second tone mapping over a picture the game had already finished: dark parts went black and bright parts lost half their light. Now nothing changes until you move a row.
+- **HDR looks washed out?** The game is now told a real black, and your screen is told how bright the picture gets. If it still looks flat: F10 > HDR > **Tone mapper** to RenoDX, then raise **Black depth (flare)**. Not confirmed by a player yet, so please write what you see and add your log.
+- **Fixed: ray traced sun and lamp shadows went back to the preset's** at the next start when you set them to High over Low with the PS5 Pro preset. Your choice now stays.
+- **Fixed: DualSense and DualShock 4 did nothing in the game** although the PlayStation buttons showed. It happened when Windows had another controller too, also a virtual one that a program left behind. If yours stays dead at first, press a few of its buttons: after three presses that no other controller follows, it is taken. Not confirmed by a player yet. With an older zip: launcher > Controls > **PlayStation controllers** > Always.
+- **DLSS preset "Auto" is lighter below 100 %:** Auto now picks the preset NVIDIA recommends for each quality: K from 57 % render scale up, M at 50 %, L below. Before, it took the heavier M everywhere under 100 %. It should cost less, most of all on RTX 20 and 30; how much was not measured. If you like M better, choose it under **DLSS preset**.
+- **New: Telemetry log**, Full, Basic or Off, in the launcher under Game. The log stays on your PC, nothing is sent. Basic leaves out the speed and memory figures, Off keeps warnings and errors alone. Set it to Full before you report a problem.
+- **3840 x 2160 is in the list on every monitor.** Before, only when the main monitor was 4K. On a smaller monitor it is sharper and slower.
+- **New: Third person field of view**, 90 to 120 degrees, on foot and in vehicles: F10 > Game, or the launcher.
+- **Gone: the PS5 Pro (Feroz) preset.** Who had it starts with Xbox Series X; what you changed by hand stays.
+- The first start asks how to keep the game's files (since the afternoon's zips).
+
+> **Warning: only the Xbox Series X graphics preset was tested.** Every other preset and graphics setting can break the picture, cost many frames or crash the game. The launcher says so before it starts the game, and has a button that puts only those settings back. Change one thing at a time.
 
 Something wrong? Please write it under [Issues](https://github.com/codyrainy1/Engine-Hook-Enhanced/issues/new/choose) with your newest file from `data\logs`. Look into it first: it can hold your Windows name.
 
@@ -115,11 +129,11 @@ Each of these has its own switch under **Fixes**.
 
 ### Still here from 3.2
 
-DLSS and DLAA, frame generation (NVIDIA, SM86, XeMFG), Ray Reconstruction, Max Ray Tracing (Beer RR), DLSS 5 sliders, Reflex, HDR with the RenoDX controls, console profiles with PS5 Pro (Feroz), finer hair, sharper HUD, DualSense haptics and adaptive triggers, the R2 speed limiter, rumble strength, ultrawide, VISE, and the mods folder with ViceHook and Kerosene.
+DLSS and DLAA, frame generation (NVIDIA, SM86, XeMFG), Ray Reconstruction, Max Ray Tracing (Beer RR), DLSS 5 sliders, Reflex, HDR with the RenoDX controls, console profiles, finer hair, sharper HUD, DualSense haptics and adaptive triggers, the R2 speed limiter, rumble strength, ultrawide, VISE, and the mods folder with ViceHook and Kerosene.
 
 ## Known problems
 
-- Not played yet: anything can be worse than in 3.2
+- Little played yet: anything can be worse than in 3.2
 - On some Xbox pads a motor keeps running. Set F10 > Game > **Controller rumble** to Off and please send the log.
 - Ray Reconstruction and Max Ray Tracing cost many frames, most of all on RTX 20 and 30
 - Path tracing is not included
@@ -131,10 +145,10 @@ Six of the automatic tests fail on the build PC every time, and one more now and
 
 | Zip | SHA-256 |
 |---|---|
-| `Engine-Hook-Enhanced-AVX2.zip` | `423906d8ea47359b50bc51fd966d935de7026ddd6b2fad959ac4eae9a7373c1c` |
-| `Engine-Hook-Enhanced-Zen3.zip` | `a63656c05135437815e65daca751b2482519ce86f7306094fe82dc8bd9f3405f` |
-| `Engine-Hook-Enhanced-Zen4.zip` | `7487578db435a98b66a4de6563a0ef78221d00ca353dd477dd77fee62370fa95` |
-| `Engine-Hook-Enhanced-Zen5.zip` | `5d3304172a97f69058f8cc999988dda46db5fdce40de46202f81fd01273cf01c` |
+| `Engine-Hook-Enhanced-AVX2.zip` | `911db8df2401ffbbd459694534b4dfac131fab5aca13f483d9cf636e7a250ade` |
+| `Engine-Hook-Enhanced-Zen3.zip` | `3c263b1b7bc5b54a45e892014ab34704c91bb49d260d43a22490c1102da014ab` |
+| `Engine-Hook-Enhanced-Zen4.zip` | `a2934d24221773913ef666958029648ceecda25b57dabee3ea3f871a965a10bc` |
+| `Engine-Hook-Enhanced-Zen5.zip` | `ec09de2df37d15aae84282c4875194c14d59008fb0c1f281ff112c680ddbc71f` |
 
 NVIDIA's files and game files are not included. The mods folder holds programs of other people; `--no-mods` starts without them.
 

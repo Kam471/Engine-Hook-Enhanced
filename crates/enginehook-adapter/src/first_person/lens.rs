@@ -67,9 +67,11 @@ pub(super) extern "system" fn camera_hand_over(frame: usize) -> usize {
     // SAFETY: the variables of this image, which this same update wrote on
     // this thread before the call.
     let [class, cameras, directors] = [class, cameras, directors].map(|at| unsafe { (at as *const u32).read() });
-    if across != 0 && ours(class, cameras, directors) {
-        // SAFETY: the frame is the caller's own, on its stack.
-        let angle = unsafe { &mut *((frame + ANGLE) as *mut f32) };
+    // SAFETY: the frame is the caller's own, on its stack.
+    let angle = unsafe { &mut *((frame + ANGLE) as *mut f32) };
+    // SAFETY: the title's camera thread, right before the hand-over.
+    let behind = unsafe { super::behind::widen(angle, hub::third_person_fov()) };
+    if !behind && across != 0 && ours(class, cameras, directors) {
         *angle = widened(*angle, f32::from(across));
     }
     // SAFETY: the function this call named, with its one argument.
