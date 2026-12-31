@@ -7,16 +7,18 @@ use crate::clean::{Access, Bound, Clean, Input, Op, Scan, Stage, Ty, Value, What
 /// The most groups D3D12 names for one axis.
 const GROUPS: u32 = 65_535;
 
-/// The most groups of a compute program along x: the title asks for more than
-/// D3D12 names, and the host lets them through up to this count.
-const WIDE_GROUPS: u32 = 1 << 20;
-
 /// The least and the greatest number a float may be; it is always a number.
 pub(super) type Ends = (f32, f32);
 
-/// How many groups may stand along the axis `n`.
+/// Bound the original IDs before the reader simplifies addresses. For a
+/// split compute column, the Y offset is added only after these passes.
+/// A local bound here could turn an overlapping bitwise OR into addition.
 fn groups(p: &Clean, n: u8) -> u32 {
-    if n == 0 && matches!(p.stage, Stage::Compute { .. }) { WIDE_GROUPS } else { GROUPS }
+    if n < 2 && matches!(p.stage, Stage::Compute { .. }) {
+        super::MAX_COMPUTE_GROUPS_XY
+    } else {
+        GROUPS
+    }
 }
 
 /// Who knows something of the operands.

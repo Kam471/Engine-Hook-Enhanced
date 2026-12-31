@@ -340,8 +340,8 @@ fn native_ref<'a, T: Interface>(pointer: &'a This) -> Option<&'a T> {
 /// may dispatch). No call site on the five lists. The SDK slot
 /// is `void`; the `HRESULT` in `rax` is for the host's own tests and the title
 /// never reads it. More than 65,535 groups in x run as they are, up to the
-/// tested [`MAX_WIDE_GROUPS`]; any other count past the D3D12 limit is the
-/// named `dispatch-groups-over-limit` stop.
+/// tested [`MAX_WIDE_GROUPS`]. Single tall columns in Y use legal pieces
+/// with rebased IDs. Other unsupported shapes still stop before submission.
 pub(super) extern "system" fn dispatch(this: This, x: u32, y: u32, z: u32) -> HRESULT {
     #[cfg(feature = "shader-capture")]
     if super::captured::begin(this) {
@@ -350,7 +350,16 @@ pub(super) extern "system" fn dispatch(this: This, x: u32, y: u32, z: u32) -> HR
         return answer;
     }
     match recording_any(this) {
-        Ok(_) if groups_over_limit(x, y, z) && !wide_in_x(x, y, z) => refuse_groups(this, console_slot::DISPATCH, [x, y, z]),
+        Ok(native) if groups_over_limit(x, y, z) && !wide_in_x(x, y, z) => {
+            let groups = [x, y, z];
+            if crate::pipeline::tall::supports(groups) {
+                match tall_column(this, native.raw(), y) {
+                    Ok(()) => return S_OK,
+                    Err(why) => tracing::error!(x, y, z, %why, "tall dispatch could not be recorded"),
+                }
+            }
+            refuse_groups(this, console_slot::DISPATCH, groups)
+        }
         Ok(native) => {
             if let Some(copy) = super::depth_copy::take() {
                 match super::depth_copy::record(this, &copy, [x, y, z]) {
@@ -380,6 +389,42 @@ pub(super) extern "system" fn dispatch(this: This, x: u32, y: u32, z: u32) -> HR
         }
         Err(answer) => answer,
     }
+}
+
+/// No change to the ordinary dispatch fast path. Refuse a foreign PSO or
+/// an auxiliary pass that would require a different rebased shader.
+#[cold]
+fn tall_column(
+    this: This,
+    native: &windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList,
+    y: u32,
+) -> std::result::Result<(), String> {
+    use crate::pipeline::tall;
+    const _: () = assert!(tall::LIMIT == MAX_GROUPS_PER_DIMENSION && tall::MAX == MAX_WIDE_GROUPS);
+    let object = this_ref(this)
+        .and_then(|list| list.draw.bound())
+        .ok_or("no bound compute program")?;
+    let pso = object.host();
+    let raw = pso.as_raw() as usize;
+    if bound(this).is_none_or(|state| state.pipeline_raw() != raw) {
+        return Err("bound program differs".into());
+    }
+    if super::depth_copy::take().is_some() || crate::streamline::raw::has_replay(raw) {
+        return Err("auxiliary pass".into());
+    }
+    let source = object.tall.as_ref().ok_or("no compute source")?;
+    source.record(native, pso, y)?;
+    enginehook_telemetry::count_hot!(super::DISPATCHES);
+    count_dispatch(this);
+    static FIRST: std::sync::Once = std::sync::Once::new();
+    FIRST.call_once(|| {
+        tracing::info!(
+            y,
+            pieces = y.div_ceil(tall::LIMIT),
+            "tall dispatch: recorded all groups with rebased Y"
+        )
+    });
+    Ok(())
 }
 
 /// The offsets of a buffer copy in the resources that hold the buffers: the

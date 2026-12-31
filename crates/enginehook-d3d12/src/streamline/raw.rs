@@ -134,6 +134,12 @@ pub fn armed() -> bool {
     ARMED.load(Relaxed)
 }
 
+/// A replay with its own kernel cannot reuse another shader's group offsets.
+pub(crate) fn has_replay(title: usize) -> bool {
+    let count = COUNT.load(Acquire);
+    OF_TITLE[..count.min(MOST)].iter().any(|p| p.load(Relaxed) == title)
+}
+
 /// Whether the title's reflections were given over raw at least once.
 pub fn runs() -> bool {
     RAN[Pass::Energy as usize].load(Relaxed)

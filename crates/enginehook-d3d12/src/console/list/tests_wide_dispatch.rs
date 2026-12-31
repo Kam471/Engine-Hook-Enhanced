@@ -1,6 +1,6 @@
-//! Dispatches of more than 65,535 groups in x:
-//! every thread of every group runs
-//! once, with the group and thread ids of the one-dimensional dispatch.
+//! Dispatches of more than 65,535 groups along one axis.
+//! The existing wide X path goes to the driver unchanged. For tall Y
+//! columns each piece must see the original group and global thread IDs.
 //!
 //! D3D12 names 65,535 as the most a dispatch may ask for, so what a larger count does is the
 //! driver's own. The WARP test shows that the shipped runtime hands a direct count on
@@ -46,6 +46,8 @@ void main(uint3 g : SV_GroupID, uint3 t : SV_DispatchThreadID, uint i : SV_Group
 enum How {
     Direct,
     Indirect,
+    Tall,
+    TwoRows,
 }
 
 struct Rig {
@@ -53,6 +55,7 @@ struct Rig {
     root: ID3D12RootSignature,
     pipeline: ID3D12PipelineState,
     signature: ID3D12CommandSignature,
+    shifted: Vec<ID3D12PipelineState>,
 }
 
 impl Rig {
@@ -63,7 +66,17 @@ impl Rig {
         std::fs::write(&path, SOURCE).unwrap();
         // The compute stage's code in the table.
         let code = table::compile(&dxc, &path, 8, &dir.path().join("wide.dxil")).unwrap();
-        let parameter = D3D12_ROOT_PARAMETER { ParameterType: D3D12_ROOT_PARAMETER_TYPE_UAV, ..Default::default() };
+        Self::with_program(device, &code, 0)
+    }
+
+    fn with_program(device: ID3D12Device, code: &[u8], space: u32) -> Self {
+        let parameter = D3D12_ROOT_PARAMETER {
+            ParameterType: D3D12_ROOT_PARAMETER_TYPE_UAV,
+            Anonymous: D3D12_ROOT_PARAMETER_0 {
+                Descriptor: D3D12_ROOT_DESCRIPTOR { ShaderRegister: 0, RegisterSpace: space },
+            },
+            ..Default::default()
+        };
         let desc = D3D12_ROOT_SIGNATURE_DESC { NumParameters: 1, pParameters: &parameter, ..Default::default() };
         let argument = D3D12_INDIRECT_ARGUMENT_DESC { Type: D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH, ..Default::default() };
         let command = D3D12_COMMAND_SIGNATURE_DESC { ByteStride: 12, NumArgumentDescs: 1, pArgumentDescs: &argument, NodeMask: 0 };
@@ -84,7 +97,7 @@ impl Rig {
                 .unwrap();
             let mut signature: Option<ID3D12CommandSignature> = None;
             device.CreateCommandSignature(&command, None, &mut signature).unwrap();
-            Rig { signature: signature.unwrap(), root, pipeline, device }
+            Rig { signature: signature.unwrap(), root, pipeline, device, shifted: Vec::new() }
         }
     }
 
@@ -131,6 +144,15 @@ impl Rig {
             list.SetComputeRootSignature(&self.root);
             list.SetComputeRootUnorderedAccessView(0, seen.GetGPUVirtualAddress());
             match how {
+                How::TwoRows => list.Dispatch(1, 2, 1),
+                How::Tall => {
+                    // The rig allocates by group count. Only the Y test uses four
+                    // separate word stores per group instead of the X atomics.
+                    let height = x;
+                    let count = (height.div_ceil(MAX_GROUPS_PER_DIMENSION) - 1) as usize;
+                    let parts: Vec<_> = self.shifted[..count].iter().collect();
+                    crate::pipeline::tall::record_parts(&list, &self.pipeline, &parts, height);
+                }
                 How::Direct => list.Dispatch(x, 1, 1),
                 How::Indirect => list.ExecuteIndirect(&self.signature, 1, &arguments, 0, None, 0),
             }
@@ -177,6 +199,88 @@ impl Rig {
             }
         }
         wrong
+    }
+}
+
+#[test]
+fn tall_dispatch_preserves_the_truck_mission_ids() {
+    check_column(crate::texture::gpu_detile::tests::warp_device());
+}
+
+#[test]
+fn tall_dispatch_reads_the_original_address_before_applying_the_y_offset() {
+    let device = crate::texture::gpu_detile::tests::warp_device();
+    let code = crate::pipeline::tall::overlapping_y_program();
+    let rig = Rig::with_program(device, &code, 1);
+    for kind in [D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_LIST_TYPE_COMPUTE] {
+        // Allocate the full legal range plus guard words. The erroneous add
+        // would write word 131072, also safely inside our test allocation.
+        let seen = rig.run(131_072 / 4, How::TwoRows, kind);
+        for (word, &value) in seen.iter().flatten().enumerate() {
+            let expected = match word {
+                131_071 => 65_535,
+                65_536 => 65_536,
+                _ => 0,
+            };
+            assert_eq!(value, expected, "word {word} on queue {}", kind.0);
+        }
+    }
+}
+
+enginehook_contract::test_card::card_test! {
+    because "Confirm that the native driver preserves rebased group and global thread IDs";
+    fn tall_dispatch_5070ti() {
+        check_column(enginehook_contract::test_card::card().shipped(env!("AGILITY_TEST_DIR")).device());
+    }
+}
+
+fn check_column(device: ID3D12Device) {
+    use crate::pipeline::tall::{LIMIT, test_column};
+    let mut rig = Rig::with_program(device, &test_column(0), 1);
+    // Include the reported heights from the player and the other airport report.
+    let heights = [
+        LIMIT, LIMIT + 1, 130_777, 2 * LIMIT, 2 * LIMIT + 1, 136_724, 140_559, 140_950, 5 * LIMIT + 1,
+    ];
+    for base in (LIMIT..*heights.iter().max().unwrap()).step_by(LIMIT as usize) {
+        let code = test_column(base);
+        // SAFETY: the root is held by the rig; the bytecode outlives the call.
+        let state = unsafe {
+            rig.device
+                .CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
+                    pRootSignature: std::mem::transmute_copy(&rig.root),
+                    CS: D3D12_SHADER_BYTECODE {
+                        pShaderBytecode: code.as_ptr().cast(),
+                        BytecodeLength: code.len(),
+                    },
+                    ..Default::default()
+                })
+        }
+        .unwrap();
+        rig.shifted.push(state);
+    }
+    for kind in [
+        D3D12_COMMAND_LIST_TYPE_DIRECT,
+        D3D12_COMMAND_LIST_TYPE_COMPUTE,
+    ] {
+        for height in heights {
+            let result = rig.run(height, How::Tall, kind);
+            for (i, word) in result.iter().flatten().enumerate() {
+                let expected = if i < (4 * height) as usize {
+                    i as u32 + 1
+                } else {
+                    0
+                };
+                assert_eq!(
+                    *word, expected,
+                    "queue {} height {height}, thread {i}",
+                    kind.0
+                );
+            }
+            println!(
+                "validated {} groups and {} guard groups on queue {}",
+                height, GUARD, kind.0
+            );
+        }
     }
 }
 

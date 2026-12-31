@@ -18,6 +18,12 @@ struct Term {
     by: u32,
 }
 
+/// Whether no bit can occur in both operands. Only then is OR an addition.
+fn apart(p: &Clean, a: Value, b: Value) -> bool {
+    let below = |a, b| u64::from(top(p, a)) < 1 << low_zeros(p, b).min(32);
+    below(a, b) || below(b, a)
+}
+
 impl Lift<'_, '_> {
     /// The terms of `v * by`; constants go to `fixed`. A number of elements of
     /// `stride` bytes stays as it is.
@@ -34,7 +40,7 @@ impl Lift<'_, '_> {
             (Op::ShiftLeft, Some(k)) if k < 32 => self.terms(d.args[0], by << k, stride, fixed, out),
             (Op::IntMul, Some(k)) => self.terms(d.args[0], by.wrapping_mul(k), stride, fixed, out),
             // Bits put into zeros are added to them.
-            (Op::Or, _) if self.apart(d.args[0], d.args[1]) => {
+            (Op::Or, _) if apart(&self.d.p, d.args[0], d.args[1]) => {
                 d.args[..2].iter().for_each(|&a| self.terms(a, by, stride, fixed, out));
             }
             (Op::And, Some(mask)) if mask != 0 && mask & 1 == 0 => {
@@ -44,12 +50,6 @@ impl Lift<'_, '_> {
             }
             _ => out.push(Term { value: v, by }),
         }
-    }
-
-    /// Whether no bit is in both.
-    fn apart(&self, a: Value, b: Value) -> bool {
-        let below = |a, b| u64::from(top(&self.d.p, a)) < 1 << low_zeros(&self.d.p, b).min(32);
-        below(a, b) || below(b, a)
     }
 
     /// `v >> down & mask`, where `v` is itself moved as one move. It is right
@@ -130,5 +130,34 @@ impl Lift<'_, '_> {
         };
         let value = self.sum(&byte, 1);
         Address::Element { index, byte: Offset { value, fixed } }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::build::Build;
+
+    #[test]
+    fn tall_column_keeps_overlapping_y_bits_in_element_addresses() {
+        let mut b = Build::new([1, 4, 1]);
+        let group = b.input(Input::GroupId(1), Ty::U32);
+        let global = b.input(Input::DispatchThread(1), Ty::U32);
+        let lane = b.input(Input::ThreadInGroup(1), Ty::U32);
+        let high = b.u32(1 << 16);
+        let high_thread = b.u32(1 << 18);
+        let p = b.finish();
+
+        // The reader splits (groupY | 65536) * 4 into address terms only
+        // when it can prove the OR is an addition. The second piece includes
+        // group 65536, where those addresses differ by 262144 bytes.
+        assert!(!apart(&p, group, high));
+        assert!(!apart(&p, high, group));
+        assert!(!apart(&p, global, high_thread));
+        assert!(apart(&p, lane, high));
+        for y in [65_534u32, 65_535, 65_536, 130_776, 136_723, 140_558, 140_949, 327_675] {
+            let address = if apart(&p, group, high) { y + 65_536 } else { y | 65_536 };
+            assert_eq!(address * 4, (y | 65_536) * 4);
+        }
     }
 }

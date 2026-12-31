@@ -164,6 +164,8 @@ pub struct PipelineObject {
     pub(crate) variants_used: std::sync::atomic::AtomicU8,
     /// The host pipelines a bind has returned from, where the card needs them.
     pub(crate) first_binds: super::first_bind::FirstBinds,
+    /// Original compute inputs for a rare Y dispatch above the desktop group limit.
+    pub(crate) tall: Option<Box<super::super::tall::Source>>,
     /// Set once the masked variant has its telemetry name.
     #[cfg(feature = "telemetry")]
     pub(crate) masked_named: std::sync::atomic::AtomicBool,
@@ -234,6 +236,7 @@ impl PipelineObject {
             prepared: std::sync::atomic::AtomicBool::new(false),
             variants_used: std::sync::atomic::AtomicU8::new(0),
             first_binds: Default::default(),
+            tall: None,
             #[cfg(feature = "telemetry")]
             masked_named: std::sync::atomic::AtomicBool::new(false),
             programs: crate::measure::gpu_trail::Programs::default(),
