@@ -1,8 +1,22 @@
 use super::*;
 
-pub unsafe fn install(base: usize) {
-    if bytes(base, LOOK_PULL, LOOK_PULL_PROLOGUE.len()) == LOOK_PULL_PROLOGUE {
+/// Installs EngineHook's own keyboard and mouse hooks. `code_mods`: code mods
+/// were loaded before this call, so a hook already on the title's look is
+/// theirs.
+pub unsafe fn install(base: usize, code_mods: bool) {
+    let look_is_free = bytes(base, LOOK_PULL, LOOK_PULL_PROLOGUE.len()) == LOOK_PULL_PROLOGUE;
+    if look_is_free {
         READ_BASE.store(base, Ordering::Release);
+    }
+    if !look_is_free && code_mods {
+        // A code mod was loaded first and put its own hook on the title's look:
+        // it brings its own keyboard and mouse, so EngineHook's stand down.
+        gameinput::yield_input_to_code_mod();
+        tracing::warn!(
+            found = ?bytes(base, LOOK_PULL, LOOK_PULL_PROLOGUE.len()),
+            "native mouse: a code mod holds the title's look; EngineHook's keyboard and mouse stand down"
+        );
+        return;
     }
     if !gameinput::native_mouse_enabled() {
         tracing::info!("native mouse aiming disabled (ENGINEHOOK_NATIVE_MOUSE=0)");

@@ -82,7 +82,10 @@ cannot stop it. Say yes only to files whose author and source you trust.
 
 For authors: the file is loaded with `LoadLibraryExW` by its full path, in the
 order of the file names, after EngineHook's hooks are in and before the game's
-first instruction.
+first instruction. EngineHook's own keyboard and mouse hooks go in just after
+the code mods, so a mod that brings its own keyboard and mouse can hook the
+title's functions first; EngineHook then leaves its hooks out and its own
+keyboard and mouse stand down, as with `ENGINEHOOK_MNK=0`.
 
 - The libraries it imports are looked for in System32 only. One that was allowed
   and loaded before it is found by its name.
@@ -91,6 +94,9 @@ first instruction.
   `FALSE` is left out.
 - Changing the game's code where EngineHook has a hook ends the game by name
   (`code-mod-over-hook`): this is looked at after each load and then each second.
+  One seam is handed over instead: a mod that replaces one of EngineHook's
+  prompt-icon hooks with its own takes over the prompt pictures. EngineHook's
+  remaining prompt hooks pass through, and the game goes on.
 - An `.asi` is a DLL with another ending. EngineHook does not call
   `InitializeASI`, does not stand in for `version.dll`, `dinput8.dll` and the like,
   and has no script hook, no hook library and no interface that says where the

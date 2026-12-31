@@ -23,7 +23,11 @@ pub(in super::super) fn controls() -> Controls {
 
 #[cfg(windows)]
 pub(crate) fn pads_only() -> bool {
-    !cfg!(test) && pads_only_for(controls(), mnk_on())
+    // A code mod that owns keyboard and mouse still reads the host's keys and
+    // its pads through this GameInput: it gets them as they are, not as the
+    // pads-only stand-in. Its own keyboard and mouse stand down through
+    // `mnk_on` and `typed_keys` instead.
+    !cfg!(test) && !super::code_mod_owns_input() && pads_only_for(controls(), mnk_on())
 }
 
 #[cfg(windows)]
@@ -38,7 +42,7 @@ pub(super) fn pads_only_for(controls: Controls, mnk: bool) -> bool {
 /// Whether the player's own bindings are read ([`typed_pad`]).
 #[cfg(windows)]
 pub(super) fn typed_keys() -> bool {
-    !pads_only_for(controls(), mnk_on())
+    !super::code_mod_owns_input() && !pads_only_for(controls(), mnk_on())
 }
 #[cfg(not(windows))]
 pub(super) fn typed_keys() -> bool {
@@ -50,6 +54,9 @@ pub(super) fn typed_keys() -> bool {
 pub(super) fn mnk_on() -> bool {
     static ON: LazyLock<bool> =
         LazyLock::new(|| std::env::var_os("ENGINEHOOK_MNK").is_none_or(|v| v != "0"));
+    if super::code_mod_owns_input() {
+        return false;
+    }
     *ON
 }
 #[cfg(not(windows))]
