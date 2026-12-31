@@ -260,8 +260,9 @@ Taken into this copy on 2026-12-31 from the fork EngineHook Revamped 0.1.3
 (Volteone and contributors, GPL-3.0-or-later), which has several of them from
 Darner v2026.12.28.01 (GPL-3.0-or-later):
 
-- Reflex holds frames only while the graphics card is the limit
-  (crates/enginehook-d3d12/src/streamline/holds.rs, the judge of its reflex.rs)
+- Reflex rests while the graphics card has time to spare
+  (crates/enginehook-d3d12/src/streamline/holds.rs), after its reflex.rs, here by
+  the driver's own measure instead of trying
 - What was compiled while playing is prepared before the next start
   (crates/enginehook-d3d12/src/pipeline/prepare/played.rs)
 - The rows for crowds, traffic, car detail, texture sharpness, water light and

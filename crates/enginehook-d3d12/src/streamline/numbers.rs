@@ -150,6 +150,7 @@ pub fn begins(id: u64) {
 fn may_hold() -> bool {
     // (Frames are generated only with it.)
     if super::wanted() > 0 {
+        super::holds::count(true);
         return true;
     }
     let holds = super::holds::frame(crate::present::late::gpu_was_behind());

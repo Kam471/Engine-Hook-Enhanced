@@ -602,6 +602,11 @@ pub fn attach(device: &ID3D12Device) {
             marker: unsafe { std::mem::transmute::<*mut c_void, abi::SlPclSetMarker>(function(sl, abi::FEATURE_PCL, c"slPCLSetMarker")?) },
         };
         let _ = REFLEX.set(made);
+        // How busy the card is; without it Reflex does not rest.
+        if let Ok(f) = function(sl, abi::FEATURE_REFLEX, c"slReflexGetState") {
+            // SAFETY: as above.
+            let _ = holds::STATE.set(unsafe { std::mem::transmute::<*mut c_void, abi::SlReflexGetState>(f) });
+        }
         Ok(())
     });
     fetch(&NO_DLSS, dlss, "DLSS", || {
@@ -799,7 +804,7 @@ fn tell_reflex() {
     if CHOSEN.swap(chosen, Relaxed) != chosen || holds::rests() && wanted() > 0 {
         holds::anew();
     }
-    // It rests while the card is not the limit.
+    // It rests while the card has time to spare.
     let mode = if holds::rests() { 0 } else { chosen };
     let Some(reflex) = REFLEX.get().filter(|_| TOLD.load(Relaxed) != mode) else { return };
     let options = abi::ReflexOptions {
