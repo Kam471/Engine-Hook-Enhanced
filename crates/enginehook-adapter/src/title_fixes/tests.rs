@@ -11,8 +11,14 @@ use super::weather::{Clock, Decision, Look, Pin, Session};
 use super::weather_tables::{SEASON_HASHES, STORY, Seasons, scheduled};
 use super::*;
 
+mod drops;
 mod guards;
+mod node_lock;
+mod part_list;
 mod patched;
+mod ropes;
+mod view_edges;
+mod water;
 
 const ROWS: &str = include_str!("../../sites/title-fixes.toml");
 
@@ -150,6 +156,8 @@ fn every_fix_on_writes_every_writing_row_and_no_other() {
     let weather = weather::AT.get().unwrap();
     assert_eq!(weather.forced_type - image.base, 0xab4_61cc);
     assert_eq!(weather.lock.take - image.base, 0x4b40);
+    let placed = half_placed::AT.get().unwrap();
+    assert_eq!((placed.pool - image.base, placed.store - image.base), (0xa04_ec10, 0x4ea_3f00));
     assert_eq!(rain::AT.get().unwrap().rain_level - image.base, 0x9e6_ffd0);
 }
 
@@ -407,14 +415,58 @@ fn a_reflection_buffer_two_lists_share_is_freed_once() {
     use std::sync::atomic::AtomicU64;
     let list = |pointers: [u64; 3]| pointers.map(AtomicU64::new);
     let held = |list: &[AtomicU64; 3]| list.each_ref().map(|p| p.load(Ordering::Relaxed));
+    let none = list([0; 3]);
     // The screen's resolution: all shared.
     let (first, second) = (list([8, 16, 24]), list([8, 16, 24]));
-    assert_eq!(clear_shared(&first, &second), 3);
+    assert_eq!(clear_shared(&first, &second, &none), 3);
     assert_eq!((held(&first), held(&second)), ([0; 3], [8, 16, 24]));
     // Half of it: buffers of its own stay; an entry never made is nothing.
     let (first, second) = (list([8, 16, 0]), list([32, 40, 0]));
-    assert_eq!(clear_shared(&first, &second), 0);
+    assert_eq!(clear_shared(&first, &second, &none), 0);
     assert_eq!(held(&first), [8, 16, 0]);
+    // What the first one had of its own is freed with them.
+    let (first, own) = (list([32, 40, 48]), list([8, 16, 24]));
+    let second = list([32, 40, 48]);
+    assert_eq!(clear_shared(&first, &second, &own), 3);
+    assert_eq!((held(&first), held(&own)), ([8, 16, 24], [0; 3]));
+}
+
+#[test]
+fn tern_each_reflection_list_keeps_its_own_over_the_screens_resolution() {
+    use super::reflections::with_own;
+    use std::sync::atomic::AtomicU64;
+    let none = || [const { AtomicU64::new(0) }; 3];
+    let held = |list: &[AtomicU64; 3]| list.each_ref().map(|p| p.load(Ordering::Relaxed));
+    let next = AtomicU64::new(8);
+    // The title's: from the object a slot holds or a new one; at the screen's
+    // resolution the first slots get what the second ones have.
+    let title = |first: &[AtomicU64; 3], second: &[AtomicU64; 3], full: bool| {
+        for (a, b) in first.iter().zip(second) {
+            for slot in [b, a] {
+                if slot.load(Ordering::Relaxed) == 0 && !(full && std::ptr::eq(slot, a)) {
+                    slot.store(next.fetch_add(8, Ordering::Relaxed), Ordering::Relaxed);
+                }
+            }
+            if full {
+                a.store(b.load(Ordering::Relaxed), Ordering::Relaxed);
+            }
+        }
+    };
+    let (first, second, own) = (none(), none(), none());
+    let views = [none(), none(), none()];
+    let run = |full| with_own([(&first, &second, &own), (&views[0], &views[1], &views[2])], || title(&first, &second, full));
+    assert_eq!(run(false), 0);
+    let (a, b) = (held(&first), held(&second));
+    assert!(a.iter().all(|one| !b.contains(one)));
+    for _ in 0..3 {
+        assert_eq!(run(true), 0);
+        assert_eq!((held(&first), held(&own)), (b, a));
+        assert_eq!(run(true), 3, "once more at the same level");
+        assert_eq!((held(&first), held(&own)), (b, a));
+        assert_eq!(run(false), 3);
+        assert_eq!((held(&first), held(&second), held(&own)), (a, b, [0; 3]));
+    }
+    assert_eq!(next.load(Ordering::Relaxed), 8 + 6 * 8, "none was made or lost on the way");
 }
 
 // Weather.

@@ -1,6 +1,6 @@
 //! The stamp of a finished texture conversion: the boot converts
 //! every streamed texture before the title starts when the stamp does not
-//! match, and play opens the `assets` store only under a matching stamp.
+//! match, and play opens the `textures` store only under a matching stamp.
 //!
 //! - Text: the converter version and how mips are grouped into units
 //!   ([`GROUPING`]), the title image's BLAKE3 (a new image
@@ -12,25 +12,27 @@
 //! - Incremental: a store an earlier stamp of the same version and image
 //!   lists with the same identity is not walked again
 //!   ([`converted_before`]); a stored unit is never rebuilt.
-//! - Dead bytes of the `assets` store are reclaimed by the compaction pass
-//!   after the stamp ([`compact`], the same pass as the `pieces` store's).
+//! - Dead bytes of the `textures` store are reclaimed by the compaction pass
+//!   after the stamp ([`compact`], the same pass as the `world` store's).
 //! - A play miss ([`invalidate`]) marks the stamp stale before its stop, so
 //!   the next boot converts again, the missed record (listed) included.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use enginehook_cache::{AssetStore, CACHE_ENTRY_CORRUPT, CACHE_STORE_CORRUPT, CACHE_STORE_LENGTH};
+use enginehook_cache::{AssetStore, CACHE_ENTRY_CORRUPT, CACHE_STORE_CORRUPT, CACHE_STORE_LENGTH, CACHE_STORE_UNCHECKED, Owner, Swept};
 use enginehook_cache::records::write_atomic;
 use enginehook_contract::refusal::Refusal;
+
+use crate::dstorage::rest::{Original, gone};
 
 use super::stored::{CONVERTER_VERSION, file_identity_under};
 use super::units::GROUPING;
 
-/// Stamp file in the `assets` folder, written after its final manifest.
+/// Stamp file in the `textures` folder, written after its final manifest.
 pub const STAMP: &str = "complete.stamp";
-/// The cache folder kind of the texture store.
-pub const STORE_KIND: &str = "assets";
+/// The store kind of the textures (its folder in `assets`).
+pub const STORE_KIND: &str = enginehook_host::layout::TEXTURES;
 
 /// Play's install found no finished conversion for this boot's stamp.
 pub const INCOMPLETE: Refusal = Refusal::new("stored-texture-incomplete");
@@ -46,24 +48,36 @@ pub struct StoreId {
     pub identity: u64,
 }
 
-/// Every `.ttpf` store under `title_dir` with its identity, sorted by path.
-pub fn stores(title_dir: &Path) -> Vec<StoreId> {
+impl StoreId {
+    /// What its entries say of whose they are.
+    pub fn owner(&self) -> Owner {
+        Owner::of(&self.relative, self.identity)
+    }
+}
+
+/// Every `.ttpf` store under `title_dir` with its identity, and those that were
+/// `gone` from there on purpose, sorted by path.
+pub fn stores(title_dir: &Path, gone: &[Original]) -> Result<Vec<StoreId>, Refusal> {
     use std::os::windows::ffi::OsStrExt;
     let root: Vec<u16> = title_dir.as_os_str().encode_wide().collect();
-    super::walk::stores(title_dir)
+    let mut stores: Vec<(PathBuf, StoreId)> = super::walk::stores(title_dir)?
         .into_iter()
         .map(|path| {
             let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
             let relative = super::walk::relative(title_dir, &path).map(|w| String::from_utf16_lossy(&w)).unwrap_or_default();
-            StoreId { relative, identity: file_identity_under(&root, &wide) }
+            (path, StoreId { relative, identity: file_identity_under(&root, &wide) })
         })
-        .collect()
+        .collect();
+    stores.extend(gone.iter().map(|o| (title_dir.join(&o.relative), StoreId { relative: o.relative.clone(), identity: o.identity })));
+    // As they were sorted while all were there: the stamp stays the same.
+    stores.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(stores.into_iter().map(|(_, store)| store).collect())
 }
 
 /// The conversion's version. Another grouping walks every store again and
 /// converts only the units it does not share with the last one.
 pub fn version() -> String {
-    format!("{CONVERTER_VERSION} {GROUPING}")
+    format!("{CONVERTER_VERSION} {GROUPING}{}", crate::dstorage::on_demand::mark())
 }
 
 /// The stamp's first line.
@@ -81,18 +95,19 @@ pub fn stamp_text(image_hash: &str, stores: &[StoreId]) -> String {
     s
 }
 
-/// The stamp of the current stores under `title_dir` (the boot's check).
-pub fn current_stamp(title_dir: &Path, image_hash: &str) -> String {
-    stamp_text(image_hash, &stores(title_dir))
+/// The stamp of the current stores under `title_dir`, those gone from there on
+/// purpose among them (the boot's check).
+pub fn current_stamp(cache_root: &Path, title_dir: &Path, image_hash: &str) -> Result<String, Refusal> {
+    Ok(stamp_text(image_hash, &stores(title_dir, &gone::absent(cache_root, title_dir, "ttpf")?)?))
 }
 
-/// Whether the `assets` store's manifest records dead bytes past the
+/// Whether the `textures` store's manifest records dead bytes past the
 /// default threshold, or records none yet (one header read).
 pub fn compaction_wanted(cache_root: &Path) -> bool {
     enginehook_cache::AssetStore::dead(cache_root, STORE_KIND, &super::stored::identity()).wants_pass(&enginehook_cache::Compaction::default())
 }
 
-/// The compaction pass of the `assets` store
+/// The compaction pass of the `textures` store
 /// ([`enginehook_cache::AssetStore::compact`]), after the conversion closed
 /// it; a set `cancel` is `cache-compact-cancelled`, the store valid.
 pub fn compact(cache_root: &Path, cancel: &std::sync::atomic::AtomicBool, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<enginehook_cache::Compacted, Refusal> {
@@ -101,13 +116,34 @@ pub fn compact(cache_root: &Path, cancel: &std::sync::atomic::AtomicBool, progre
     enginehook_cache::AssetStore::compact(cache_root, STORE_KIND, &super::stored::identity(), &policy, cancel, progress)
 }
 
-/// The folder of this converter version's `assets` store.
+/// The folder of this converter version's `textures` store.
 pub fn store_dir(cache_root: &Path) -> Result<PathBuf, Refusal> {
     enginehook_cache::kind_dir(cache_root, STORE_KIND, &super::stored::identity())
 }
 
+/// Whether a finished conversion is there, of a store this version takes over at its
+/// next start too. For who only looks; changes nothing.
+pub fn converted(cache_root: &Path) -> bool {
+    enginehook_cache::adopted_dir(cache_root, STORE_KIND, &super::stored::identity(), &|_, have| super::stored::adopts(have))
+        .is_ok_and(|dir| finished_by(&dir, &[CONVERTER_VERSION]))
+}
+
 fn stamp_path(cache_root: &Path) -> Result<PathBuf, Refusal> {
     Ok(store_dir(cache_root)?.join(STAMP))
+}
+
+/// Whether the stamp in the folder `dir` is one of a converter among
+/// `versions`: what says whose the data is when the folder's manifests are lost.
+pub(in crate::dstorage) fn finished_by(dir: &Path, versions: &[&str]) -> bool {
+    let text = std::fs::read_to_string(dir.join(STAMP)).unwrap_or_default();
+    let version = text.split_once('\n').and_then(|(first, _)| first.strip_prefix("version ")).and_then(|v| v.split(' ').next());
+    version.is_some_and(|version| versions.contains(&version))
+}
+
+/// Takes the stamp away: the store no longer holds all it speaks of, and the next
+/// conversion looks at everything.
+pub(in crate::dstorage) fn distrust(cache_root: &Path) -> Result<(), Refusal> {
+    remove(&stamp_path(cache_root)?).map_err(|_| STAMP_WRITE)
 }
 
 /// The stamp text on disk.
@@ -124,7 +160,7 @@ pub fn evict_older(cache_root: &Path) -> Result<enginehook_cache::Evicted, Refus
 
 /// What the stores of other converter versions may hold beside a finished
 /// one, in percent of its bytes. Tens of GB each: one whole older store and
-/// partial ones, not two whole ones. Used for `pieces` too.
+/// partial ones, not two whole ones. Used for `world` too.
 pub(in crate::dstorage) const OLDER_PERCENT: u64 = 150;
 
 /// Whether the store holds a finished conversion with exactly `stamp`.
@@ -138,6 +174,13 @@ pub fn finished(cache_root: &Path, stamp: &str) -> bool {
     stamp_matches(cache_root, stamp) && AssetStore::finished(cache_root, STORE_KIND, &super::stored::identity())
 }
 
+/// The stamp of a whole conversion of the same stores, when that is on disk and
+/// finished while the original files are to be read: it holds all they ask for.
+pub fn finished_whole(cache_root: &Path, stamp: &str) -> Option<String> {
+    let whole = crate::dstorage::on_demand::whole_stamp(stamp);
+    (whole != stamp && finished(cache_root, &whole)).then_some(whole)
+}
+
 /// Which of the `unchanged` stores the open `cache` still holds: none when it
 /// starts empty or its open took damaged payloads out
 /// ([`AssetStore::damaged`]), and then its stamp goes too (not in a dry run):
@@ -147,7 +190,7 @@ pub(super) fn spared<'a>(cache_root: &Path, cache: &AssetStore, unchanged: &'a [
         return Ok(unchanged);
     }
     if !dry {
-        remove(&stamp_path(cache_root)?).map_err(|_| STAMP_WRITE)?;
+        distrust(cache_root)?;
     }
     Ok(&[])
 }
@@ -172,6 +215,24 @@ pub(in crate::dstorage) fn rechecked(store: &str, e: enginehook_cache::Recheck, 
     }
 }
 
+/// Whether an original the stamp names is not among those `there` (pure): the lines
+/// that begin with `line` have an identity and a path. A stamp that names none, or
+/// none at all, says nothing: true.
+pub(in crate::dstorage) fn missing<'a>(stamp: Option<&str>, line: &str, there: impl Iterator<Item = &'a str>) -> bool {
+    let there: std::collections::HashSet<String> = there.map(str::to_ascii_lowercase).collect();
+    let mut named = stamp.unwrap_or_default().lines().filter_map(|l| Some(l.strip_prefix(line)?.split_once(' ')?.1)).peekable();
+    named.peek().is_none() || named.any(|path| !there.contains(&path.to_ascii_lowercase()))
+}
+
+/// Says what a conversion of `store` removed at its end.
+pub(in crate::dstorage) fn swept(store: &str, swept: Swept) {
+    let Swept { entries, bytes } = swept;
+    if entries > 0 {
+        println!("prewarm        {store}: {entries} units no file of the game asks for any more, {:.2} GiB, removed", bytes as f64 / (1u64 << 30) as f64);
+        tracing::info!(store, entries, bytes, "conversion: units no file of the game asks for any more were removed");
+    }
+}
+
 /// Removes the stamp at `path`; none there is no failure.
 pub(in crate::dstorage) fn remove(path: &Path) -> std::io::Result<()> {
     match std::fs::remove_file(path) {
@@ -180,22 +241,32 @@ pub(in crate::dstorage) fn remove(path: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Whether an open for play stopped at `refusal` because the store is damaged: the
+/// conversion makes what is damaged again.
+pub fn damaged(refusal: Refusal) -> bool {
+    [CACHE_STORE_CORRUPT, CACHE_STORE_LENGTH, CACHE_STORE_UNCHECKED, CACHE_ENTRY_CORRUPT, crate::packed_bvh::table::TABLE].contains(&refusal)
+}
+
+/// Removes what [`super::settle`] set aside of this kind: its bytes.
+pub fn remove_set_aside(cache_root: &Path) -> Result<u64, Refusal> {
+    enginehook_cache::remove_set_aside(cache_root, STORE_KIND)
+}
+
 /// Play's open of the finished store, stopped at `refusal`: when that says the
-/// store is damaged, the stamp at `path` goes, so the next start converts
-/// again instead of stopping there for ever. [`finished`] does not read the
+/// store is damaged, the stamp at `path` goes, so the next conversion looks at
+/// everything instead of taking the store as finished for ever. [`finished`] does not read the
 /// records: play reads them all, and a healthy start would read them twice.
 pub(in crate::dstorage) fn forget_damaged(path: Result<PathBuf, Refusal>, refusal: Refusal) {
-    let damaged = [CACHE_STORE_CORRUPT, CACHE_STORE_LENGTH, CACHE_ENTRY_CORRUPT, crate::packed_bvh::table::TABLE];
-    if damaged.contains(&refusal)
+    if damaged(refusal)
         && let Ok(path) = path
     {
         let forgotten = remove(&path).is_ok();
-        tracing::warn!(refusal = refusal.name(), store = %path.display(), forgotten, "conversion: a finished store is damaged; the next start converts it again");
+        tracing::warn!(refusal = refusal.name(), store = %path.display(), forgotten, "conversion: a finished store is damaged; it is converted again");
     }
 }
 
-/// Opens the finished store for play; a damaged one is converted again at the
-/// next start ([`forget_damaged`]).
+/// Opens the finished store for play; a damaged one is converted again
+/// ([`forget_damaged`]).
 pub(super) fn open_store(cache_root: &Path) -> Result<AssetStore, Refusal> {
     AssetStore::open_read(cache_root, STORE_KIND, &super::stored::identity()).inspect_err(|&r| forget_damaged(stamp_path(cache_root), r))
 }

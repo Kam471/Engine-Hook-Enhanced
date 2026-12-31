@@ -26,6 +26,9 @@ mod frame_log;
 mod native_host;
 mod inspect;
 mod mods;
+mod moved;
+#[cfg(windows)]
+mod code_mods;
 #[cfg(windows)]
 mod convert;
 mod d3d12_runtime;
@@ -44,19 +47,27 @@ mod prewarm;
 mod processor;
 #[cfg(windows)]
 mod progress;
+#[cfg(all(windows, feature = "telemetry"))]
+mod blocks_trial;
 #[cfg(windows)]
 mod texture_catalog;
+#[cfg(windows)]
+mod repack;
+#[cfg(windows)]
+mod rest;
 mod run;
 mod saves;
 mod shader;
-#[cfg(all(windows, feature = "nvidia"))]
+#[cfg(windows)]
 mod developer_mode;
-#[cfg(all(windows, feature = "nvidia"))]
+#[cfg(windows)]
 mod shader_heap;
 #[cfg(windows)]
 mod vicehook;
 #[cfg(windows)]
 mod start_from;
+#[cfg(windows)]
+mod unlocked;
 #[cfg(windows)]
 mod vise;
 #[cfg(all(windows, feature = "shader-capture"))]
@@ -70,10 +81,15 @@ use clap::{Parser, Subcommand};
 #[cfg(windows)]
 pub(crate) use d3d12_runtime::{check_d3d12_beside, match_d3d12_core};
 
+/// The numbers the title reports achievements by.
+#[cfg(windows)]
+pub(crate) const ACHIEVEMENTS: enginehook_hle::modules::achievements::store::Numbers =
+    enginehook_hle::modules::achievements::store::Numbers { count: enginehook_game::ACHIEVEMENTS, last: enginehook_game::LAST_ACHIEVEMENT };
+
 #[derive(Parser)]
 #[command(
     name = "enginehook",
-    version,
+    version = enginehook_d3d12::gpu_build::BUILD,
     about = "Run a console title natively on Windows"
 )]
 struct Cli {
@@ -91,10 +107,10 @@ enum Command {
         exe: PathBuf,
     },
     /// Catalogs every streamed texture of the title's `.ttpf` stores against
-    /// the `assets` cache, offline and read-only: a TSV with one row per
+    /// the converted textures, offline and read-only: a TSV with one row per
     /// texture and a Markdown summary (formats, sizes, mips, stores, top
     /// textures, codec and duplicate estimates). No GPU device is created and
-    /// nothing is written to the cache.
+    /// nothing is written to the data folder.
     #[cfg(windows)]
     TextureCatalog {
         /// The title executable (its folder holds the `.ttpf` stores).
@@ -109,10 +125,39 @@ enum Command {
         /// a codec change (0: none).
         #[arg(long, default_value_t = 2)]
         sample: u32,
-        /// The `assets` cache folder holding `store.manifest` and `store.data`
-        /// (default: the configured cache's).
+        /// The `textures` folder holding `store.manifest` and `store.data`
+        /// (default: the one in the game data folder).
         #[arg(long)]
         assets: Option<PathBuf>,
+        /// The folder holding `dstorage.dll` (default: this binary's).
+        #[arg(long)]
+        dll_dir: Option<PathBuf>,
+    },
+    /// Measuring build: stores the units that the flight of a reload trace
+    /// loaded in blocks in a folder of their own, for a `storage-blocks` trial. The
+    /// game data is only read; no GPU device is created. Stopped at any time, a
+    /// second run goes on where it was; another trace adds to the folder.
+    #[cfg(all(windows, feature = "telemetry"))]
+    BlocksTrial {
+        /// The flight's `reload-trace.bin`.
+        #[arg(long, required_unless_present = "all")]
+        trace: Option<PathBuf>,
+        /// Every unit of the stores in place of a flight's (about 136 GB).
+        #[arg(long, conflicts_with = "trace")]
+        all: bool,
+        /// The `assets` folder that holds `textures` and `world`.
+        #[arg(long)]
+        assets: PathBuf,
+        /// The game's folder, whose `.ttpf` stores say which textures are BC1.
+        #[arg(long)]
+        game: PathBuf,
+        /// The folder to write, called `blocks-trial`; the trial looks for it beside
+        /// `assets`.
+        #[arg(long)]
+        out: PathBuf,
+        /// Threads that unpack and pack.
+        #[arg(long, default_value_t = 4)]
+        threads: usize,
         /// The folder holding `dstorage.dll` (default: this binary's).
         #[arg(long)]
         dll_dir: Option<PathBuf>,
@@ -143,6 +188,14 @@ enum Command {
         /// Started by a game that waits for it: works under that game's lock.
         #[arg(long, hide = true, conflicts_with_all = ["limit", "dry_run", "fresh_driver_cache"])]
         for_game: bool,
+        #[command(flatten)]
+        launcher: play::Launcher,
+    },
+    /// Packs what the converted game files still hold in the older form again,
+    /// in place, so that the graphics card no longer unpacks it while you play.
+    /// It can be stopped at any time and run again, and you can play in between.
+    #[cfg(windows)]
+    Repack {
         #[command(flatten)]
         launcher: play::Launcher,
     },
@@ -244,14 +297,15 @@ fn init_logging() {
     start_facts();
 }
 
-/// This build's part of the start line. The device open adds the GPU and
+/// This build's part of the start line. The card is added when it is recognised
+/// (`enginehook_d3d12::device::recognise`); the device open adds the rest and
 /// writes the line (`enginehook_d3d12::device`); a stop repeats what is known.
 fn start_facts() {
     use enginehook_contract::sink::add_start_fact;
-    add_start_fact("flavour", enginehook_d3d12::gpu_build::FLAVOUR);
     add_start_fact("commit", env!("ENGINEHOOK_COMMIT"));
     add_start_fact("build", env!("ENGINEHOOK_BUILD"));
     add_start_fact("options", env!("ENGINEHOOK_OPTIONS"));
+    add_start_fact("fork", enginehook_d3d12::gpu_build::BUILD);
     #[cfg(windows)]
     add_start_fact("windows", windows_version());
     if let Some(folder) = std::env::current_exe().ok().as_deref().and_then(std::path::Path::parent) {
@@ -276,6 +330,7 @@ fn windows_version() -> String {
 /// The log's first line: which folder is in use, and what chose it.
 fn say_data_folder(config: &enginehook_host::Config) {
     tracing::info!(folder = %config.data_dir.display(), chosen_by = %config.data_from, "data folder");
+    moved::say();
 }
 
 fn main() -> std::process::ExitCode {
@@ -336,9 +391,12 @@ fn backend_settings() -> Result<()> {
         enginehook_d3d12::device::ask_gpu_validation();
     }
     let mut savings = config.shader_savings.clone();
-    if fine_hair(&config.data_dir) {
+    if fine_hair(&config) {
         // What the file names itself goes before the row of the menu.
         pipeline::FINE_HAIR.iter().for_each(|name| _ = savings.entry((*name).to_owned()).or_insert(true));
+    }
+    if steady_sun(&config) {
+        savings.entry(pipeline::STEADY_SUN.to_owned()).or_insert(true);
     }
     pipeline::set_shader_savings(&savings).map_err(|r| {
         let names = pipeline::shader_saving_names().join(", ");
@@ -350,15 +408,25 @@ fn backend_settings() -> Result<()> {
 /// the store of shaders opens, so that every process makes the same two programs:
 /// the game, the precompile and the prewarm. `ENGINEHOOK_HAIR=game`: as the title
 /// has it, for one run. A settings file that cannot be read is told by the start.
-fn fine_hair(data: &std::path::Path) -> bool {
+fn fine_hair(config: &enginehook_host::Config) -> bool {
     use enginehook_settings::file;
-    let asked = file::load(&data.join(file::FILE_NAME)).is_ok_and(|settings| settings.draws_fine_hair());
+    let asked = file::load(&moved::settings_file(config)).is_ok_and(|settings| settings.draws_fine_hair());
     asked && std::env::var("ENGINEHOOK_HAIR").as_deref() != Ok("game")
+}
+
+/// Whether this start has the sun's shadows without noise, read here for the same
+/// reason. A first start that has not chosen an upscaler yet has them too: with an
+/// NVIDIA card it will be DLSS. `ENGINEHOOK_SUN_SHADOWS=game`: as the title has them,
+/// for one run.
+fn steady_sun(config: &enginehook_host::Config) -> bool {
+    use enginehook_settings::file;
+    let asked = file::load(&moved::settings_file(config)).is_ok_and(|settings| settings.has_steady_sun() || settings.undecided.has(enginehook_settings::model::Field::Upscaler));
+    asked && std::env::var("ENGINEHOOK_SUN_SHADOWS").as_deref() != Ok("game")
 }
 
 fn run_command() -> Result<()> {
     // As administrator, for the launcher: it touches nothing but the driver.
-    #[cfg(all(windows, feature = "nvidia"))]
+    #[cfg(windows)]
     if let Some(done) = shader_heap::asked(std::env::args().skip(1)) {
         return done;
     }
@@ -413,8 +481,14 @@ fn run_command() -> Result<()> {
                 record(&config, e);
             }
         })?;
-        let config = enginehook_host::data_folder::open_for(options.exe.as_deref())?;
+        let config = moved::open_for(options.exe.as_deref())?;
         saves::before_start(&config).inspect_err(|e| record(&config, e))?;
+        // The launcher has seen to them for a start of its own. Without a game
+        // there is nothing to get files for: `prepare` says so.
+        let game = options.exe.as_deref().map_or_else(|| config.game_exe().is_ok(), std::path::Path::is_file);
+        if options.launcher.channel.is_none() && game {
+            launcher::files_first(&config);
+        }
         let ready = play::prepare(options, &config, run::PLAY).inspect_err(|e| record(&config, e))?;
         launcher::controls_from_file(&config);
         init_logging();
@@ -424,6 +498,8 @@ fn run_command() -> Result<()> {
         vise::at_start(options.no_mods);
         play::minimise_console(own_console);
         enginehook_hle::runtime::set_title_args(options.title_args.clone());
+        #[cfg(feature = "telemetry")]
+        options.held.hold();
         return run::run(&ready.exe, false, true, None)
             .inspect_err(|e| enginehook_contract::sink::urgent(&format!("Error: {e:#}\n")));
     }
@@ -435,8 +511,12 @@ fn run_command() -> Result<()> {
     if let Command::Prewarm { exe, limit, dry_run, fresh_driver_cache, for_game, launcher } = &cli.command {
         return prewarm::start(exe, *limit, *dry_run, *fresh_driver_cache, *for_game, launcher.channel.as_deref());
     }
+    #[cfg(windows)]
+    if let Command::Repack { launcher } = &cli.command {
+        return repack::start(launcher.channel.as_deref());
+    }
     let config = match &cli.command {
-        Command::Run { exe, .. } | Command::Precompile { exe } => Some(enginehook_host::data_folder::open_for(Some(exe))?),
+        Command::Run { exe, .. } | Command::Precompile { exe } => Some(moved::open_for(Some(exe))?),
         _ => None,
     };
     init_logging();
@@ -488,10 +568,12 @@ fn run_command() -> Result<()> {
         Command::CheckMod { path } => mods::check(&path),
         Command::CheckLanguage { file } => check_language(&file),
         Command::Precompile { exe } => precompile::offline(&exe),
+        #[cfg(all(windows, feature = "telemetry"))]
+        Command::BlocksTrial { trace, all: _, assets, game, out, threads, dll_dir } => blocks_trial::run(trace.as_deref(), &assets, &game, &out, threads, dll_dir),
         #[cfg(windows)]
         Command::TextureCatalog { exe, out, threads, sample, assets, dll_dir } => texture_catalog::run(&exe, &out, threads, sample, assets, dll_dir),
         #[cfg(windows)]
-        Command::Prewarm { .. } => unreachable!("handled above"),
+        Command::Prewarm { .. } | Command::Repack { .. } => unreachable!("handled above"),
     }
 }
 
@@ -510,8 +592,8 @@ fn show_config() -> Result<()> {
     );
     println!("game_dir    : {}  ({})", status(&Some(cfg.game())), cfg.game_from);
     println!("data_dir    : {}  ({})", cfg.data_dir.display(), cfg.data_from);
-    let cache_from = if cfg.cache_from == enginehook_host::config::Chosen::Default { "in the data folder".to_owned() } else { cfg.cache_from.to_string() };
-    println!("cache_dir   : {}  ({cache_from})", cfg.cache_dir.display());
+    let from = if cfg.game_data_from == enginehook_host::config::Chosen::Default { "the data folder".to_owned() } else { cfg.game_data_from.to_string() };
+    println!("game_data   : {}  ({from})", cfg.game_data_dir.display());
     for t in &cfg.test_titles {
         println!("test_title  : {}", status(&Some(t.clone())));
     }
@@ -519,7 +601,7 @@ fn show_config() -> Result<()> {
         cfg.game_dir
             .iter()
             .chain(&cfg.test_titles)
-            .chain([&cfg.cache_dir, &cfg.data_dir]),
+            .chain([&cfg.game_data_dir, &cfg.data_dir]),
         |line| println!("{line}"),
     )?;
     enginehook_host::data_folder::check_place(&cfg)
@@ -579,22 +661,35 @@ mod tests {
         let option = crate::progress::wire::option(188, 204);
         let parsed = |args: &[&str]| Cli::try_parse_from([&["enginehook"][..], args].concat()).unwrap().command;
         let super::Command::Play(play) = parsed(&["play", &option]) else { panic!("not play") };
-        assert_eq!(play.launcher.channel.as_deref(), Some("2:188:204"));
+        assert_eq!(play.launcher.channel.as_deref(), Some("5:188:204"));
         let super::Command::Prewarm { launcher, .. } = parsed(&["prewarm", "game.exe", &option]) else { panic!("not prewarm") };
-        assert_eq!(launcher.channel.as_deref(), Some("2:188:204"));
+        assert_eq!(launcher.channel.as_deref(), Some("5:188:204"));
         let super::Command::Play(play) = parsed(&["play"]) else { panic!("not play") };
         assert_eq!(play.launcher.channel, None);
         let super::Command::Benchmark(benchmark) = parsed(&["benchmark", &option]) else { panic!("not benchmark") };
-        assert_eq!(benchmark.launcher.channel.as_deref(), Some("2:188:204"));
+        assert_eq!(benchmark.launcher.channel.as_deref(), Some("5:188:204"));
+        let super::Command::Repack { launcher } = parsed(&["repack", &option]) else { panic!("not repack") };
+        assert_eq!(launcher.channel.as_deref(), Some("5:188:204"));
         let alone = |args: &[&str]| match parsed(args) {
             super::Command::Prewarm { for_game, .. } => for_game,
             _ => panic!("not prewarm"),
         };
         assert!(alone(&["prewarm", "game.exe", "--for-game", &option]) && !alone(&["prewarm", "game.exe"]));
-        for name in ["play", "prewarm", "benchmark"] {
+        for name in ["play", "prewarm", "benchmark", "repack"] {
             let help = Cli::command().find_subcommand_mut(name).unwrap().render_long_help().to_string();
             assert!(!help.contains("launcher-channel") && !help.contains("for-game"), "{help}");
         }
+    }
+
+    /// The measuring build holds switches in a normal game too; the product has no such option.
+    #[cfg(windows)]
+    #[test]
+    fn only_the_measuring_build_holds_switches() {
+        let played = |switch: &str| Cli::try_parse_from(["enginehook", "play", "game.exe", "--switch", switch, "--", "-skipToIIS"]);
+        for right in ["storage-blocks=all", "base", "rt-gather-ours=off,storage-blocks=256"] {
+            assert_eq!(played(right).is_ok(), cfg!(feature = "telemetry"), "{right}");
+        }
+        assert!(played("storage-blocks=on").is_err() && played("x").is_err());
     }
 
     #[cfg(windows)]
@@ -637,7 +732,7 @@ mod tests {
     #[test]
     fn config_policy_reports_all_violations() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let paths = [root.join("cache"), root.join("data")];
+        let paths = [root.join("game-data"), root.join("data")];
         let mut lines = Vec::new();
         let error = super::report_policy_violations(&paths, |line| {
             lines.push(line.to_owned());

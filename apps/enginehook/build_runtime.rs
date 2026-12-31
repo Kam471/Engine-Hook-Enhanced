@@ -24,11 +24,6 @@ pub fn place() {
     for (source, beside) in OWN {
         copy(&checkout.join(source), &exe_dir.join(beside));
     }
-    // Left by a build of the other flavour.
-    if std::env::var_os("CARGO_FEATURE_AMD").is_none() {
-        let _ = std::fs::remove_file(exe_dir.join("amd_ags_x64.dll"));
-        let _ = std::fs::remove_dir_all(exe_dir.join("licenses/AGS"));
-    }
 }
 
 /// Copies what is absent or different.

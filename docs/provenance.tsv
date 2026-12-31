@@ -176,8 +176,9 @@ crates/enginehook-game/src/lib.rs	Leila	derived	100	crates/leila-game/src/lib.rs
 crates/enginehook-game/src/prompts.rs	ReVIctory	derived	75	apps/victory/src/prompts.rs	dd307da3d8d33d38b29e1eb2dabd3cb9c9ac0967	Leila	crates/leila-game/src/prompts.rs	8762b1f356356b826ad3133afceac1b41cf3ec7c
 crates/enginehook-game/src/prompts/font.rs	ReVIctory	derived	99	apps/victory/src/prompts/font.rs	dd307da3d8d33d38b29e1eb2dabd3cb9c9ac0967	Leila	crates/leila-game/src/prompts/font.rs	8762b1f356356b826ad3133afceac1b41cf3ec7c
 crates/enginehook-game/src/prompts/hook.rs	ReVIctory	derived	90	apps/victory/src/prompts/hook.rs	dd307da3d8d33d38b29e1eb2dabd3cb9c9ac0967	Leila	crates/leila-game/src/prompts/hook.rs	8762b1f356356b826ad3133afceac1b41cf3ec7c
-crates/enginehook-game/src/prompts/playstation.rs	ReVIctory	derived	97	apps/victory/src/prompts/playstation.rs	dd307da3d8d33d38b29e1eb2dabd3cb9c9ac0967	Leila	crates/leila-game/src/prompts/playstation.rs	8762b1f356356b826ad3133afceac1b41cf3ec7c
-crates/enginehook-game/src/prompts/playstation/tests.rs	ReVIctory	derived	99	apps/victory/src/prompts/playstation.rs	dd307da3d8d33d38b29e1eb2dabd3cb9c9ac0967	Leila	crates/leila-game/src/prompts/playstation.rs	8762b1f356356b826ad3133afceac1b41cf3ec7c
+crates/enginehook-game/src/prompts/playstation.rs	Tequila	derived		native/crates/larp-game/src/prompts/playstation.rs	v1.0.0	Tequila	native/crates/larp-game/src/prompts/playstation.rs	v1.0.0
+crates/enginehook-game/src/prompts/playstation/art.rs	Tequila	derived		native/crates/larp-game/src/prompts/playstation/art.rs	v1.0.0	Tequila	native/crates/larp-game/src/prompts/playstation/art.rs	v1.0.0
+crates/enginehook-game/src/prompts/playstation/tests.rs	Tequila	derived		native/crates/larp-game/src/prompts/playstation.rs	v1.0.0	Tequila	native/crates/larp-game/src/prompts/playstation.rs	v1.0.0
 crates/enginehook-game/src/prompts/live.rs	vodka	rewritten	11	crates/larp-game/src/prompts.rs	0f331e0875b1fec4acfb663a098a4d4bd7bc0fdc	vodka	crates/larp-game/src/prompts.rs	0f331e0875b1fec4acfb663a098a4d4bd7bc0fdc
 crates/enginehook-game/src/prompts/shown.rs	vodka	rewritten	2	crates/larp-game/src/prompts.rs	0f331e0875b1fec4acfb663a098a4d4bd7bc0fdc	vodka	crates/larp-game/src/prompts.rs	0f331e0875b1fec4acfb663a098a4d4bd7bc0fdc
 crates/enginehook-game/src/sgd5.rs	VIctory	derived	52	crates/victory-game/src/sgd5.rs	d9ec3db7aec7280ad078ad847621caa5fcd59337	Leila	crates/leila-game/src/sgd5.rs	8762b1f356356b826ad3133afceac1b41cf3ec7c
@@ -402,6 +403,7 @@ crates/enginehook-game/src/prompts/keys.rs	Tequila	derived		crates/larp-game/src
 crates/enginehook-game/src/prompts/keys/art.rs	Tequila	derived		crates/larp-game/src/prompts/keys/art.rs	v1.0.0	Tequila	crates/larp-game/src/prompts/keys/art.rs	v1.0.0
 crates/enginehook-settings/src/hdr.rs	Tequila	derived		crates/larp-game/src/reno4_rows.rs	v1.0.0	Tequila	crates/larp-game/src/reno4_rows.rs	v1.0.0
 crates/enginehook-shader-tuning/src/fine_hair.rs	LarpSandwich Native	derived				Cobalt	tools/pack/src/changes/strands.rs, tools/pack/src/changes/hair.rs	v1.0.0
+crates/enginehook-shader-tuning/src/steady_sun.rs	Cobalt	derived		tools/pack/src/changes/sunedges.rs	v1.0.0	Cobalt	tools/pack/src/changes/sunedges.rs	v1.0.0
 crates/enginehook-d3d12/shaders/raw_distance.hlsl	Tequila	derived		native/crates/tequila-pc/shaders/raw_distance.hlsl	v1.0.0	Tequila	native/crates/tequila-pc/shaders/raw_distance.hlsl	v1.0.0
 crates/enginehook-d3d12/shaders/raw_energy.hlsl	Tequila	derived		native/crates/tequila-pc/shaders/raw_energy.hlsl	v1.0.0	Tequila	native/crates/tequila-pc/shaders/raw_energy.hlsl	v1.0.0
 crates/enginehook-d3d12/shaders/raw_layers.hlsl	Tequila	derived		native/crates/tequila-pc/shaders/raw_layers.hlsl	v1.0.0	Tequila	native/crates/tequila-pc/shaders/raw_layers.hlsl	v1.0.0
@@ -412,7 +414,16 @@ crates/enginehook-d3d12/shaders/raw_words.hlsl	Tequila	derived		native/crates/te
 crates/enginehook-d3d12/src/streamline/raw.rs	Tequila	derived		native/crates/tequila-pc/src/render/raw.rs	v1.0.0	Tequila	native/crates/tequila-pc/src/render/raw.rs	v1.0.0
 crates/enginehook-adapter/src/max_ray_tracing.rs	Tequila	derived		native/crates/tequila-pc/src/render/raw_title.rs	v1.0.0	Tequila	native/crates/tequila-pc/src/render/raw_title.rs	v1.0.0
 crates/enginehook-shader-tuning/src/raw_rays.rs	Tequila	derived		native/crates/larp-shader/src/rr_raw.rs	v1.0.0	Tequila	native/crates/larp-shader/src/rr_raw.rs	v1.0.0
-crates/enginehook-adapter/src/speed_limiter.rs	Darner	derived		ps5_speed_limiter.rs		Darner	ps5_speed_limiter.rs	
+crates/enginehook-adapter/src/title_capacity/pools.rs	EngineHook Revamped	derived		crates/enginehook-adapter/src/title_capacity/pools.rs	v0.1.4	EngineHook Revamped	crates/enginehook-adapter/src/title_capacity/pools.rs	v0.1.4
+crates/enginehook-adapter/src/title_capacity/given_back.rs	EngineHook Revamped	derived		crates/enginehook-adapter/src/title_capacity/given_back.rs	v0.1.4	EngineHook Revamped	crates/enginehook-adapter/src/title_capacity/given_back.rs	v0.1.4
+crates/enginehook-adapter/src/cpu_heaps/room.rs	EngineHook Revamped	derived		crates/enginehook-adapter/src/cpu_heaps/room.rs	v0.1.4	EngineHook Revamped	crates/enginehook-adapter/src/cpu_heaps/room.rs	v0.1.4
+crates/enginehook-d3d12/src/idle.rs	EngineHook Revamped	derived		crates/enginehook-d3d12/src/idle.rs	v0.1.4	EngineHook Revamped	crates/enginehook-d3d12/src/idle.rs	v0.1.4
+crates/enginehook-d3d12/src/machine/memory/short.rs	EngineHook Revamped	derived		crates/enginehook-d3d12/src/machine/memory/short.rs	v0.1.4	EngineHook Revamped	crates/enginehook-d3d12/src/machine/memory/short.rs	v0.1.4
+crates/enginehook-d3d12/src/present/shown.rs	EngineHook Revamped	derived		crates/enginehook-d3d12/src/present/shown.rs	v0.1.4	EngineHook Revamped	crates/enginehook-d3d12/src/present/shown.rs	v0.1.4
+crates/enginehook-loader/src/report/faults.rs	EngineHook Revamped	derived		crates/enginehook-loader/src/report/faults.rs	v0.1.4	EngineHook Revamped	crates/enginehook-loader/src/report/faults.rs	v0.1.4
+apps/enginehook/src/launcher/downloads.rs	EngineHook Revamped	derived		apps/enginehook/src/launcher/downloads.rs	v0.1.4	EngineHook Revamped	apps/enginehook/src/launcher/downloads.rs	v0.1.4
+apps/enginehook/src/launcher/page_download.rs	EngineHook Revamped	derived		apps/enginehook/src/launcher/page_download.rs	v0.1.4	EngineHook Revamped	apps/enginehook/src/launcher/page_download.rs	v0.1.4
+apps/enginehook/src/vicehook/hotkeys.rs	EngineHook Revamped	derived		apps/enginehook/src/rr_addons/hotkeys.rs	v0.1.4	EngineHook Revamped	apps/enginehook/src/rr_addons/hotkeys.rs	v0.1.4
 crates/enginehook-d3d12/src/console/device/stream.rs	EngineHook (VivaLaVent)	derived		crates/enginehook-d3d12/src/console/device/stream.rs	GTAHub-34-1257531	EngineHook (VivaLaVent)	crates/enginehook-d3d12/src/console/device/stream.rs	GTAHub-34-1257531
 crates/enginehook-d3d12/src/console/list.rs	EngineHook (VivaLaVent)	derived		crates/enginehook-d3d12/src/console/list.rs	GTAHub-34-1257531	EngineHook (VivaLaVent)	crates/enginehook-d3d12/src/console/list.rs	GTAHub-34-1257531
 crates/enginehook-d3d12/src/console/list/refusal.rs	EngineHook (VivaLaVent)	derived		crates/enginehook-d3d12/src/console/list/refusal.rs	GTAHub-34-1257531	EngineHook (VivaLaVent)	crates/enginehook-d3d12/src/console/list/refusal.rs	GTAHub-34-1257531

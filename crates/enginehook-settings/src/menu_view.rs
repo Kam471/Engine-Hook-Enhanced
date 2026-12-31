@@ -7,13 +7,19 @@ use std::borrow::Cow;
 
 use enginehook_text::{m, t};
 
+use crate::achievements::pictures::Picture;
+use crate::achievements::{Grade, Standings};
+use crate::first_start::NO_FSR4;
 use crate::group::{Page, State};
 use crate::hdr::HdrKnob;
 use crate::knobs::KNOBS;
-use crate::layout::{about_text, applies_mark, applies_text, label_text, value_text};
+use crate::layout::{about_text, applies_mark, applies_text, cost_in, label_text, label_with_key, value_text};
 use crate::menu::{Action, Menu, Row, Tab};
 use crate::model::{Applies, Field, Settings};
+use crate::untested::{self, Tried};
 use crate::words::shown;
+
+mod achievements;
 
 /// The menu at scale 1.
 pub const WIDTH: f32 = 1000.0;
@@ -26,7 +32,7 @@ const RIGHT: f32 = WIDTH - PAD;
 const HEAD: f32 = 52.0;
 /// The scrolled rows.
 const LIST_TOP: f32 = 62.0;
-pub const LIST_H: i32 = 546;
+pub const LIST_H: i32 = 522;
 const LIST_END: f32 = LIST_TOP + LIST_H as f32;
 /// The list of places on the left of a tab that has groups.
 const SIDE_W: f32 = 158.0;
@@ -37,10 +43,13 @@ const VALUE_W: f32 = 262.0;
 const VALUE_X: f32 = ROW_RIGHT - 8.0 - VALUE_W;
 const MARK_X: f32 = VALUE_X - 112.0;
 const RESET_X: f32 = MARK_X - 72.0;
+/// The word beside a setting that is not as in the tested preset.
+const TRIED_W: f32 = 86.0;
+const TRIED_X: f32 = RESET_X - TRIED_W - 6.0;
 const ARROW: f32 = 30.0;
 /// The words about the focused row.
 const DETAIL_TOP: f32 = LIST_END + 10.0;
-const DETAIL_H: f32 = 98.0;
+const DETAIL_H: f32 = 122.0;
 
 /// The one line at the top of the Advanced page, in English: the launcher's
 /// until its texts are in the language files too. The menu shows
@@ -90,6 +99,8 @@ pub enum Tone {
     Accent,
     /// A chosen control's ground.
     Chosen,
+    /// The ground of an action, by its look.
+    Action(Look),
     Warn,
     WarnGround,
     /// The marks of when a setting applies: at once, after a pause.
@@ -99,6 +110,18 @@ pub enum Tone {
     Plate,
     /// Something is going wrong, or is being recorded.
     Bad,
+    /// An achievement's medal, and the dots on it.
+    Medal(Grade),
+    MedalDot,
+}
+
+/// How an action looks: as it stands, focused, under the mouse, held down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Look {
+    Rest,
+    Focused,
+    Over,
+    Down,
 }
 
 /// Sizes of letters.
@@ -120,9 +143,13 @@ pub enum Align {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
     Fill { area: Area, radius: f32, tone: Tone },
+    /// A ground with a line of `edge` round it: what can be pressed.
+    Framed { area: Area, radius: f32, edge: Tone, ground: Tone },
     /// One line from, around or up to `x`, its baseline at `y`, at most `most`
     /// wide.
     Text { x: f32, y: f32, align: Align, most: f32, font: Font, tone: Tone, text: Cow<'static, str> },
+    /// A picture in a square with its corner at `x`, `y`; `faint`: less of it.
+    Picture { x: f32, y: f32, side: f32, picture: Picture, faint: bool },
     /// What follows shows only between these heights; `None`: everywhere.
     Clip(Option<(f32, f32)>),
 }
@@ -205,6 +232,14 @@ impl Scene {
         self.place(area, hit);
     }
 
+    /// What does something when pressed: every action of the menu has this
+    /// frame, and nothing else has it. `sure`: it asks once more.
+    fn action(&mut self, area: Area, look: Look, sure: bool, font: Font, text: impl Into<Cow<'static, str>>) {
+        let (edge, ground, ink) = if sure { (Tone::Warn, Tone::WarnGround, Tone::Warn) } else { (Tone::Accent, Tone::Action(look), Tone::Text) };
+        self.shapes.push(Shape::Framed { area, radius: 6.0, edge, ground });
+        self.label(area, (font, ink), text);
+    }
+
     /// A dot and a word: when a change applies.
     fn mark(&mut self, x: f32, y: f32, most: f32, applies: Applies, text: &'static str) {
         let tone = match applies {
@@ -225,18 +260,39 @@ pub struct MenuView<'a> {
     pub live: Option<&'a [u32]>,
     /// Its own ones, read before this run first asked for others.
     pub own: Option<&'a [u32]>,
-    /// Why this PC's graphics card cannot do a member.
-    pub unavailable: &'a [Option<&'static str>],
+    /// The achievements of this PC; `None`: they are not kept in this run.
+    pub achievements: Option<&'a Standings>,
     /// A line for the user (file error, request answer).
     pub status: Option<&'a str>,
 }
 
 impl MenuView<'_> {
+    /// The look of the action row `i`.
+    fn look(&self, i: usize) -> Look {
+        match self.menu {
+            menu if menu.row != i => Look::Rest,
+            menu if menu.down => Look::Down,
+            menu if menu.hover == Some(Hit::Row(i)) => Look::Over,
+            _ => Look::Focused,
+        }
+    }
+
+    /// The look of an action that only the mouse presses.
+    fn under_mouse(&self, hit: Hit) -> Look {
+        if self.menu.hover == Some(hit) { Look::Over } else { Look::Rest }
+    }
+
+    /// The field whose value Left and Right change on the focused row, if any.
+    fn changes(&self) -> Option<Field> {
+        self.menu.field().filter(|field| self.menu.limits.takes(self.settings, *field))
+    }
+
     /// The label of the raw value `values` holds for member `index`.
     fn held(values: Option<&[u32]>, index: usize) -> Option<&'static str> {
         let (bits, knob) = values?.get(index).copied().zip(KNOBS.get(index))?;
-        // Not in this version of the title, or a number no choice names.
-        if knob.span().is_none() || knob.kind.count() == 0 {
+        // Not in this version of the title, a member it does not read, or a
+        // number no choice names.
+        if knob.span().is_none() || knob.ours || knob.kind.count() == 0 {
             return None;
         }
         Some(knob.kind.label_of_bits(bits).map_or(t::F10_VALUE_ANOTHER.get(), |label| shown(plain(label))))
@@ -251,13 +307,7 @@ impl MenuView<'_> {
 
     /// Why the row cannot be used here, although the title has it.
     fn refused(&self, field: Field) -> Option<&'static str> {
-        match field {
-            Field::Title(index) => self.unavailable.get(index).copied().flatten(),
-            _ if let Some(why) = refused_now(self.settings, field) => Some(why),
-            Field::AntiLag => crate::model::no_anti_lag(),
-            Field::FirstPersonFov if !self.settings.first_person => Some(t::F10_ONLY_WITH_FIRST_PERSON.get()),
-            _ => None,
-        }
+        self.menu.limits.refused(self.settings, field)
     }
 }
 
@@ -328,7 +378,7 @@ impl Placed {
 fn second_line(field: Field) -> Option<&'static str> {
     let Field::Title(index) = field else { return None };
     let knob = KNOBS.get(index)?;
-    knob.state.why().or(knob.advanced.map(enginehook_text::Text::get))
+    knob.state.why().or(knob.risk.map(enginehook_text::Text::get))
 }
 
 /// Whether a row shows all its values side by side.
@@ -341,7 +391,8 @@ fn height(row: Row) -> i32 {
         Row::Warning => 52,
         Row::Heading(_) => 38,
         Row::Button(_) => 40,
-        Row::Set(field) if side_by_side(field) => 62,
+        Row::Achievement(_) => 52,
+        Row::Set(field) if side_by_side(field) => 80,
         Row::Set(field) if second_line(field).is_some() => 52,
         Row::Set(_) => 36,
     }
@@ -396,15 +447,22 @@ pub fn build(view: &MenuView<'_>, s: &mut Scene) {
     keys(view, s);
 }
 
+/// The width of each tab against the others: three letters, or a long word.
+const TAB_SHARES: [f32; Tab::ALL.len()] = [1.0, 1.0, 1.0, 0.6, 1.0, 0.8, 1.25];
+
 fn head(view: &MenuView<'_>, s: &mut Scene) {
     s.text(PAD + 4.0, 32.0, 120.0, (Font::Title, Tone::Accent), "EngineHook");
     let mut x = PAD + SIDE_W + 14.0;
-    for tab in Tab::ALL {
-        let area = Area::new(x, 11.0, 100.0, 31.0);
+    let close = Area::new(RIGHT - 70.0, 11.0, 70.0, 31.0);
+    // As wide as the words may be ([`TAB_SHARES`]), side by side up to the button.
+    let step = (close.x - 6.0 - x) / TAB_SHARES.iter().sum::<f32>();
+    for (tab, share) in Tab::ALL.into_iter().zip(TAB_SHARES) {
+        let area = Area::new(x, 11.0, step * share - 6.0, 31.0);
         s.control(view, area, tab == view.menu.tab, Hit::Tab(tab), tab.label());
-        x += 106.0;
+        x += step * share;
     }
-    s.control(view, Area::new(RIGHT - 70.0, 11.0, 70.0, 31.0), false, Hit::Close, t::F10_CLOSE.get());
+    s.action(close, view.under_mouse(Hit::Close), false, Font::Body, t::F10_CLOSE.get());
+    s.place(close, Hit::Close);
     s.fill(Area::new(PAD, HEAD, RIGHT - PAD, 1.0), 0.0, Tone::Rule);
 }
 
@@ -442,12 +500,13 @@ fn rows(view: &MenuView<'_>, s: &mut Scene, left: f32) {
             s.fill(Area::new(left, area.y + 8.0, 3.0, tall - 16.0), 1.5, Tone::Accent);
         }
         match row {
-            Row::Warning => warning(s, area),
+            Row::Warning => warning(view, s, area),
             Row::Heading(group) => {
                 s.text(left + 12.0, area.y + 26.0, 300.0, (Font::Strong, Tone::Accent), group.label());
                 s.fill(Area::new(left + 12.0, area.y + 34.0, area.w - 20.0, 1.0), 0.0, Tone::Rule);
             }
             Row::Button(action) => button(view, s, area, i, action),
+            Row::Achievement(at) => achievements::row(view, s, area, at),
             Row::Set(field) if side_by_side(field) => choices(view, s, area, i, field),
             Row::Set(field) => setting(view, s, area, i, field),
         }
@@ -461,20 +520,30 @@ fn rows(view: &MenuView<'_>, s: &mut Scene, left: f32) {
     }
 }
 
-fn warning(s: &mut Scene, area: Area) {
+fn warning(view: &MenuView<'_>, s: &mut Scene, area: Area) {
     let sign = Area::new(area.x + 4.0, area.y + 4.0, area.w - 8.0, area.h - 12.0);
     s.fill(sign, 6.0, Tone::WarnGround);
     s.text(sign.x + 14.0, sign.y + 25.0, 16.0, (Font::Title, Tone::Warn), "!");
-    s.text(sign.x + 30.0, sign.y + 25.0, sign.w - 40.0, (Font::Body, Tone::Warn), warning_text());
+    if view.menu.tab == Tab::Advanced {
+        s.text(sign.x + 30.0, sign.y + 25.0, sign.w - 40.0, (Font::Body, Tone::Warn), warning_text());
+        return;
+    }
+    // What was tested, and how far these settings are from it.
+    let tone = if view.settings.untested().is_some() { Tone::Warn } else { Tone::Now };
+    s.text(sign.x + 30.0, sign.y + 25.0, sign.w - 290.0, (Font::Strong, Tone::Warn), untested::heading());
+    s.ending(sign.x + sign.w - 14.0, sign.y + 25.0, 236.0, (Font::Body, tone), view.settings.from_tested());
 }
 
 /// The name of a button that is no setting and what it does, here and in the
-/// launcher.
-pub fn action_text(action: Action) -> (&'static str, &'static str) {
+/// launcher; `shown`: the hidden achievements are shown.
+pub fn action_text(action: Action, shown: bool) -> (&'static str, &'static str) {
     let (name, about) = match action {
         Action::GiveBack => (t::F10_GIVE_BACK, t::F10_GIVE_BACK_ABOUT),
         Action::ResetAdvanced => (t::F10_RESET_ADVANCED, t::F10_RESET_ADVANCED_ABOUT),
         Action::Unsupported => (t::F10_UNSUPPORTED, t::F10_UNSUPPORTED_ABOUT),
+        Action::HiddenAchievements if shown => (t::F10_ACHIEVEMENTS_COVER, t::F10_ACHIEVEMENTS_COVER_ABOUT),
+        Action::HiddenAchievements => (t::F10_ACHIEVEMENTS_SHOW, t::F10_ACHIEVEMENTS_SHOW_ABOUT),
+        Action::WindowMode => (t::F10_WINDOW_MODE, t::F10_WINDOW_MODE_ABOUT),
     };
     (name.get(), about.get())
 }
@@ -486,18 +555,24 @@ pub fn unsupported_count() -> usize {
 
 fn button(view: &MenuView<'_>, s: &mut Scene, area: Area, i: usize, action: Action) {
     let menu = view.menu;
-    let (name, _) = action_text(action);
-    if action == Action::Unsupported {
-        s.text(area.x + 12.0, area.y + 25.0, 280.0, (Font::Strong, Tone::Text), m::f10_unsupported_count(unsupported_count()));
-        let what = if menu.unsupported { t::F10_HIDE.get() } else { t::F10_SHOW.get() };
-        s.ending(ROW_RIGHT - 12.0, area.y + 25.0, 80.0, (Font::Body, Tone::Accent), what);
-        return;
+    let mut place = Area::new(area.x + 10.0, area.y + 5.0, 290.0, 30.0);
+    let (mut name, _) = action_text(action, view.settings.show_hidden_achievements);
+    match action {
+        Action::HiddenAchievements => achievements::total(view, s, area),
+        Action::Unsupported => {
+            s.text(area.x + 12.0, area.y + 25.0, 280.0, (Font::Strong, Tone::Text), m::f10_unsupported_count(unsupported_count()));
+            place = Area { x: VALUE_X, w: VALUE_W, ..place };
+            name = if menu.unsupported { t::F10_HIDE.get() } else { t::F10_SHOW.get() };
+        }
+        Action::WindowMode => {
+            s.text(area.x + 12.0, area.y + 25.0, 280.0, (Font::Strong, Tone::Text), name);
+            place = Area { x: VALUE_X, w: VALUE_W, ..place };
+            name = if menu.full_screen { t::F10_TO_WINDOW.get() } else { t::F10_TO_FULL_SCREEN.get() };
+        }
+        Action::GiveBack | Action::ResetAdvanced => {}
     }
     let sure = menu.sure && menu.row == i;
-    let (text, tone) = if sure { (t::F10_PRESS_AGAIN.get(), Tone::Warn) } else { (name, Tone::Text) };
-    let area = Area::new(area.x + 10.0, area.y + 5.0, 290.0, 30.0);
-    s.fill(area, 6.0, if sure { Tone::WarnGround } else { Tone::Raised });
-    s.label(area, (Font::Body, tone), text);
+    s.action(place, view.look(i), sure, Font::Body, if sure { t::F10_PRESS_AGAIN.get() } else { name });
 }
 
 /// A row with all its values side by side, and its state under them.
@@ -509,7 +584,7 @@ fn choices(view: &MenuView<'_>, s: &mut Scene, area: Area, i: usize, field: Fiel
     let now = value_text(view.settings, field);
     let all = view.settings.choices(field);
     let (from, end) = (area.x + 170.0, ROW_RIGHT - 8.0);
-    let y = area.y + 51.0;
+    let y = area.y + 68.0;
     if let Some(why) = refused {
         s.text(from, area.y + 25.0, end - from, (Font::Body, Tone::Off), why);
         return;
@@ -517,11 +592,18 @@ fn choices(view: &MenuView<'_>, s: &mut Scene, area: Area, i: usize, field: Fiel
     let step = (end - from) / all.len().max(1) as f32;
     s.fill(Area::new(from, area.y + 6.0, end - from, 28.0), 6.0, Tone::Raised);
     let mut custom = true;
-    for (n, choice) in all.iter().enumerate() {
+    let tried = untested::tried(field);
+    for (n, (choice, tried)) in all.iter().zip(tried).enumerate() {
         let part = Area::new(from + n as f32 * step, area.y + 6.0, step, 28.0);
         let name = value_text(choice, field);
         custom &= name != now;
         s.control(view, part, name == now, Hit::Choice(i, n), name);
+        let tone = match tried {
+            Tried::Tested => Tone::Now,
+            Tried::Experimental if name == now => Tone::Warn,
+            Tried::Alike | Tried::Experimental => Tone::Dim,
+        };
+        s.label(Area::new(part.x, area.y + 34.0, step, 18.0), (Font::Small, tone), tried.label());
     }
     let note = if field == Field::Profile { t::F10_PROFILE_NOTE.get() } else { t::F10_PRESET_NOTE.get() };
     s.text(from, y, 256.0, (Font::Small, Tone::Dim), note);
@@ -541,22 +623,30 @@ fn setting(view: &MenuView<'_>, s: &mut Scene, area: Area, i: usize, field: Fiel
     let usable = state.adjustable() && refused.is_none();
     let ink = if usable || matches!(state, State::Elsewhere(..)) { Tone::Text } else { Tone::Off };
     let left = area.x + 12.0;
-    s.text(left, area.y + 23.0, RESET_X - left - 4.0, (Font::Body, ink), label_text(field));
+    // At any value and also while the row is not available, always in one place.
+    let experimental = state.adjustable() && untested::marked(field);
+    let room = if experimental { TRIED_X } else { RESET_X } - left - 4.0;
+    s.text(left, area.y + 23.0, room, (Font::Body, ink), label_with_key(field));
+    if experimental {
+        let part = Area::new(TRIED_X, area.y + (area.h - 22.0) / 2.0, TRIED_W, 22.0);
+        s.fill(part, 6.0, Tone::WarnGround);
+        s.label(part, (Font::Small, Tone::Warn), Tried::Experimental.label());
+    }
     let value = Area::new(VALUE_X, area.y + (area.h - 28.0) / 2.0, VALUE_W, 28.0);
     if let Some(why) = second_line(field) {
         let risky = matches!(state, State::Works);
-        let (x, tone) = if risky { (left + 11.0, Tone::Warn) } else { (left, Tone::Off) };
+        let tone = if matches!(state, State::Unseen(_)) { Tone::Dim } else { Tone::Off };
+        let (x, tone) = if risky { (left + 11.0, Tone::Warn) } else { (left, tone) };
         if risky {
             s.text(left, area.y + 41.0, 10.0, (Font::Strong, Tone::Warn), "!");
         }
-        s.text(x, area.y + 41.0, RESET_X - x - 4.0, (Font::Small, tone), why);
+        s.text(x, area.y + 41.0, room - (x - left), (Font::Small, tone), why);
     }
     let middle = value.y + 19.0;
     match state {
-        State::Works => {}
+        State::Works | State::Unseen(_) => {}
         State::Elsewhere(to, _) => {
-            s.fill(value, 6.0, Tone::Raised);
-            s.label(value, (Font::Body, Tone::Accent), m::f10_go_to(label_text(to)));
+            s.action(value, view.look(i), false, Font::Body, m::f10_go_to(label_text(to)));
             return;
         }
         State::NoEffect(_) | State::Locked(_) => {
@@ -574,11 +664,9 @@ fn setting(view: &MenuView<'_>, s: &mut Scene, area: Area, i: usize, field: Fiel
         s.text(MARK_X, middle, 100.0, (Font::Small, Tone::Off), t::F10_MARK_NOT_AVAILABLE.get());
     }
     if usable && view.settings.changed(field) {
-        s.fill(Area::new(left - 9.0, area.y + 15.0, 5.0, 5.0), 2.5, Tone::Accent);
+        s.fill(Area::new(left - 9.0, area.y + 15.0, 5.0, 5.0), 2.5, if view.settings.off_tested(field) { Tone::Warn } else { Tone::Accent });
         let (part, hit) = (Area::new(RESET_X, value.y + 3.0, 56.0, 22.0), Hit::Reset(i));
-        let over = view.menu.hover == Some(hit);
-        s.fill(part, 6.0, if over { Tone::Over } else { Tone::Raised });
-        s.label(part, (Font::Small, Tone::Accent), t::F10_RESET.get());
+        s.action(part, view.under_mouse(hit), false, Font::Small, t::F10_RESET.get());
         s.place(part, hit);
     }
     let mut own = false;
@@ -615,7 +703,7 @@ fn note(view: &MenuView<'_>, s: &mut Scene, left: f32, y: f32) {
         // Written into every settings set the title applies; its own profile
         // save then keeps them.
         Tab::Game => t::F10_NOTE_GAME.get().into(),
-        Tab::Graphics | Tab::Advanced | Tab::Hdr | Tab::Overlay => return,
+        Tab::Graphics | Tab::Advanced | Tab::Hdr | Tab::Overlay | Tab::Achievements => return,
     };
     s.text(left + 12.0, y + 26.0, ROW_RIGHT - left - 24.0, (Font::Body, Tone::Dim), text);
 }
@@ -627,15 +715,18 @@ fn detail(view: &MenuView<'_>, s: &mut Scene) {
     let (x, wide) = (card.x + 14.0, card.w - 28.0);
     let field = match view.menu.focused() {
         Some(Row::Set(field)) => field,
+        Some(Row::Achievement(at)) => return achievements::detail(view, s, card, at),
         Some(Row::Button(action)) => {
-            let (name, about) = action_text(action);
+            let (name, about) = action_text(action, view.settings.show_hidden_achievements);
             s.text(x, card.y + 27.0, wide, (Font::Title, Tone::Text), name);
-            s.text(x, card.y + 52.0, wide, (Font::Body, Tone::Dim), about);
+            let asks = action == Action::HiddenAchievements && view.menu.sure;
+            let (about, tone) = if asks { (t::F10_ACHIEVEMENTS_SHOW_ASK.get(), Tone::Warn) } else { (about, Tone::Dim) };
+            s.text(x, card.y + 52.0, wide, (Font::Body, tone), about);
             return;
         }
         _ => return,
     };
-    s.text(x, card.y + 27.0, 320.0, (Font::Title, Tone::Text), label_text(field));
+    s.text(x, card.y + 27.0, 320.0, (Font::Title, Tone::Text), label_with_key(field));
     s.text(x, card.y + 52.0, wide - 260.0, (Font::Body, Tone::Text), about_text(view.settings, field));
     let end = card.x + card.w - 14.0;
     if let Field::Title(index) = field {
@@ -649,16 +740,24 @@ fn detail(view: &MenuView<'_>, s: &mut Scene) {
             s.ending(end, card.y + 27.0, 210.0, (Font::Body, Tone::Dim), m::f10_default_is(known(view.own)));
         }
     }
-    let y = card.y + 80.0;
+    if let Some(cost) = cost_in(field, enginehook_text::Text::get) {
+        s.text(x, card.y + 75.0, wide, (Font::Body, Tone::Text), cost);
+    }
+    let y = card.y + 104.0;
     let state = MenuView::state(field);
-    if let Some(why) = view.refused(field).or(state.why()) {
+    if let Some(why) = view.refused(field).or(state.why().filter(|_| !state.adjustable())) {
         let tone = if matches!(state, State::Elsewhere(..)) { Tone::Dim } else { Tone::Warn };
         s.text(x, y, wide, (Font::Body, tone), why);
         return;
     }
     s.mark(x, y, 420.0, field.applies(), applies_text(field));
-    if let Some(risk) = second_line(field) {
-        s.ending(end, y, 470.0, (Font::Body, Tone::Warn), m::f10_risk_is(risk));
+    match (state, second_line(field)) {
+        (State::Unseen(_), Some(note)) => s.ending(end, y, 470.0, (Font::Body, Tone::Dim), note),
+        (_, Some(risk)) => s.ending(end, y, 470.0, (Font::Body, Tone::Warn), m::f10_risk_is(risk)),
+        (_, None) => {}
+    }
+    if field == Field::Upscaler && view.menu.limits.no_fsr4 {
+        s.ending(end, y, 470.0, (Font::Body, Tone::Warn), NO_FSR4.get());
     }
 }
 
@@ -666,22 +765,40 @@ fn detail(view: &MenuView<'_>, s: &mut Scene) {
 /// ([`key_width`]): the words differ in length from language to language.
 type Hint = (enginehook_text::Text, enginehook_text::Text);
 
-const KEYS: [Hint; 6] = [
-    (t::F10_KEY_UP_DOWN, t::F10_DOES_CHOOSE),
-    (t::F10_KEY_LEFT_RIGHT, t::F10_DOES_CHANGE),
-    (t::F10_KEY_DEL, t::F10_DOES_DEFAULT),
-    (t::F10_KEY_TAB, t::F10_DOES_NEXT_PAGE),
-    (t::F10_KEY_SHIFT_UP_DOWN, t::F10_DOES_NEXT_GROUP),
-    (t::F10_KEY_ESC, t::F10_DOES_CLOSE),
-];
-const PAD_KEYS: [Hint; 6] = [
-    (t::F10_PAD_DPAD, t::F10_DOES_CHOOSE_CHANGE),
-    (t::F10_PAD_A, t::F10_DOES_PRESS),
-    (t::F10_PAD_X, t::F10_DOES_DEFAULT),
-    (t::F10_PAD_SHOULDERS, t::F10_DOES_PAGE),
-    (t::F10_PAD_TRIGGERS, t::F10_DOES_GROUP),
-    (t::F10_PAD_B, t::F10_DOES_CLOSE),
-];
+/// The keys that do something on the focused row, or the gamepad's buttons.
+fn hints(view: &MenuView<'_>) -> impl Iterator<Item = Hint> {
+    let menu = view.menu;
+    let (change, press, groups) = (view.changes(), menu.on_action(), menu.tab.has_groups());
+    let default = change.is_some_and(|field| {
+        let mut default = view.settings.clone();
+        default.reset(field);
+        default != *view.settings
+    });
+    let change = change.is_some();
+    let all = if menu.by_pad {
+        let choose = if change { t::F10_DOES_CHOOSE_CHANGE } else { t::F10_DOES_CHOOSE };
+        vec![
+            (true, t::F10_PAD_DPAD, choose),
+            // On a value it does what Right does, which the line above says.
+            (press, t::F10_PAD_A, t::F10_DOES_PRESS),
+            (default, t::F10_PAD_X, t::F10_DOES_DEFAULT),
+            (true, t::F10_PAD_SHOULDERS, t::F10_DOES_PAGE),
+            (groups, t::F10_PAD_TRIGGERS, t::F10_DOES_GROUP),
+            (true, t::F10_PAD_B, t::F10_DOES_CLOSE),
+        ]
+    } else {
+        vec![
+            (true, t::F10_KEY_UP_DOWN, t::F10_DOES_CHOOSE),
+            (change, t::F10_KEY_LEFT_RIGHT, t::F10_DOES_CHANGE),
+            (press, t::F10_KEY_ENTER, t::F10_DOES_PRESS),
+            (default, t::F10_KEY_DEL, t::F10_DOES_DEFAULT),
+            (true, t::F10_KEY_TAB, t::F10_DOES_NEXT_PAGE),
+            (groups, t::F10_KEY_SHIFT_UP_DOWN, t::F10_DOES_NEXT_GROUP),
+            (true, t::F10_KEY_ESC, t::F10_DOES_CLOSE),
+        ]
+    };
+    all.into_iter().filter(|(acts, ..)| *acts).map(|(_, key, does)| (key, does))
+}
 
 /// The room a hint's words take at the small size, from how wide its letters
 /// are: about 6.2 units for a narrow one, 12.5 for a wide one of Chinese,
@@ -698,7 +815,7 @@ fn keys(view: &MenuView<'_>, s: &mut Scene) {
         return;
     }
     let mut x = PAD + 4.0;
-    for (key, what) in if view.menu.by_pad { PAD_KEYS } else { KEYS } {
+    for (key, what) in hints(view) {
         let (key, what) = (key.get(), what.get());
         let (wide, room) = (key_width(key), key_width(what));
         s.text(x, y, wide, (Font::Small, Tone::Text), key);

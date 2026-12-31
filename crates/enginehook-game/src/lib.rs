@@ -48,6 +48,14 @@ pub const KNOWN_BUILDS: &[KnownBuild] = &[KnownBuild {
     },
 }];
 
+/// The achievements numbered from 1: rows 1 to 54 of the title's own table,
+/// filled at its start (`docs/achievements.md`).
+pub const ACHIEVEMENTS: u32 = 54;
+
+/// The number of that table's first row: the title reports it by itself once
+/// all of [`ACHIEVEMENTS`] are unlocked.
+pub const LAST_ACHIEVEMENT: u32 = 1000;
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct PackageCheck {
     pub missing: Vec<&'static RequiredFile>,

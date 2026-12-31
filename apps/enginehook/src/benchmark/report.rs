@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 
 use enginehook_adapter::benchmark::{Flown, MEASURED, WARM_UP};
 use enginehook_contract::sink::start_fact;
-use enginehook_settings::group::Group;
 use enginehook_settings::knobs::KNOBS;
 use enginehook_settings::layout::value_text;
 use enginehook_settings::model::{Field, FpsCap, PresentMode, Settings, Upscaler, fsr4_active, own_upscaler};
@@ -71,7 +70,7 @@ impl Pc {
             card,
             driver,
             windows: start_fact("windows").unwrap_or_else(unknown),
-            build: format!("{} ({}, {})", env!("CARGO_PKG_VERSION"), enginehook_d3d12::gpu_build::FLAVOUR, env!("ENGINEHOOK_COMMIT")),
+            build: format!("{} ({}, {})", env!("CARGO_PKG_VERSION"), start_fact("flavour").unwrap_or_else(unknown), env!("ENGINEHOOK_COMMIT")),
             limits: enginehook_d3d12::machine::card::driver_frame_limits(),
         }
     }
@@ -79,6 +78,11 @@ impl Pc {
 
 fn unknown() -> String {
     "unknown".to_owned()
+}
+
+/// The card's name in the start line's fact of it.
+pub(crate) fn card_name(fact: &str) -> String {
+    card(fact).0
 }
 
 /// The name and the driver's version in `"<name>" id=.. driver version=..`.
@@ -90,7 +94,7 @@ pub(super) fn card(fact: &str) -> (String, String) {
 
 /// Whether the picture was set up anew between the start and the end.
 pub(super) fn changed(from: &Settings, to: &Settings) -> bool {
-    let picture = |s: &Settings| (s.fps_cap, s.present, s.internal, s.upscaler, s.render_scale, s.fsr4_model, s.title);
+    let picture = |s: &Settings| (s.fps_cap, s.present, s.internal, s.upscaler, s.render_scale, s.fsr4_model, s.low_video_memory, s.title);
     picture(from) != picture(to)
 }
 
@@ -159,7 +163,7 @@ pub(crate) fn conditions(out: &mut String, settings: &Settings, pc: &Pc) {
     let _ = writeln!(out, "Graphics card     {}\nDriver            {}\nWindows           {}", pc.card, pc.driver, pc.windows);
     let _ = writeln!(out, "Quality           {}", value_text(settings, Field::Preset));
     let _ = writeln!(out, "Console profile   {}", value_text(settings, Field::Profile));
-    for (i, knob) in KNOBS.iter().enumerate().filter(|(_, knob)| knob.group == Group::RayTracing) {
+    for (i, knob) in KNOBS.iter().enumerate().filter(|(_, knob)| knob.key.starts_with("rt_")) {
         let _ = writeln!(out, "{:<25} {}", knob.label.english(), value_text(settings, Field::Title(i)));
     }
 }

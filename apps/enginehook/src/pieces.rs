@@ -1,6 +1,6 @@
 //! The archive piece conversion before play: every zlib piece the title reads into CPU
-//! memory is converted once into the `pieces` store, and every class-B
-//! piece once into a GDeflate entry that DirectStorage loads into VRAM
+//! memory is converted once into the `world` store, and every class-B
+//! piece once into an entry of blocks that DirectStorage loads into VRAM
 //! (`dstorage::piece_store::convert`), and play reads it from there. The boot runs
 //! the step in the foreground, with progress, when the stamp does not name
 //! this image and these archives; the title does not start before it ends
@@ -11,10 +11,11 @@ use std::path::Path;
 use std::time::Instant;
 
 use enginehook_adapter::dstorage::piece_store::convert::{self, Compacted};
+use enginehook_adapter::dstorage::piece_store::settle;
 use enginehook_contract::refusal::Refusal;
 use enginehook_host::conversion_threads;
 
-use crate::progress::{CHECK, PIECES, Progress};
+use crate::progress::{CHECK, Note, PIECES, Progress};
 
 /// The seam a refusal of this step stops under.
 pub(crate) const SEAM: &str = "content/stored-reencoded-reads";
@@ -34,19 +35,26 @@ fn line(archive: &str, index: usize, count: usize, done: u64, total: u64) -> Str
 /// [`crate::convert::compact_stage`]) and returns the stamp play checks at
 /// install and the compaction. `window` is the boot's progress view,
 /// opened here on first need.
-pub(crate) fn ensure(cache: &Path, title_dir: &Path, exe: &Path, image_hash: &str, window: &OnceCell<Progress>) -> Result<(String, Compacted), Refusal> {
-    let stamp = convert::current_stamp(title_dir, image_hash)?;
+pub(crate) fn ensure(assets: &Path, title_dir: &Path, exe: &Path, image_hash: &str, window: &OnceCell<Progress>) -> Result<(String, Compacted), Refusal> {
+    let stamp = convert::current_stamp(assets, title_dir, image_hash)?;
+    settle::wait_readable(assets);
+    // Before the stamp is looked for: it is in the adopted folder.
+    convert::adopt_earlier(assets)?;
     // The window cell (the name `window` is the open window below).
     let cell = window;
     let compact = |window: &OnceCell<Progress>| -> Result<Compacted, Refusal> {
-        if !convert::compaction_wanted(cache) {
+        if !convert::compaction_wanted(assets) {
             return Ok(Compacted::default());
         }
-        Ok(crate::convert::compact_stage("pieces", 0, window, |cancel, progress| convert::compact(cache, cancel, progress)))
+        Ok(crate::convert::compact_stage("pieces", 0, window, |cancel, progress| convert::compact(assets, cancel, progress)))
     };
-    if convert::finished(cache, &stamp) {
+    if convert::finished(assets, &stamp) {
         told!("pieces         converted for these archives");
         return Ok((stamp, compact(cell)?));
+    }
+    if let Some(whole) = convert::finished_whole(assets, &stamp) {
+        told!("pieces         read from the original files (the whole conversion is there too)");
+        return Ok((whole, compact(cell)?));
     }
     let begun = Instant::now();
     let image = std::fs::read(exe).map_err(|_| IMAGE_READ)?;
@@ -66,7 +74,18 @@ pub(crate) fn ensure(cache: &Path, title_dir: &Path, exe: &Path, image_hash: &st
         }
     };
     let cancel = window.cancel_flag();
-    let result = convert::look(cache, title_dir, &image, image_hash, cancel, &progress).and_then(|work| {
+    // The disk filled up while it converted.
+    let mut full = false;
+    let missing = crate::rest::missing(assets, title_dir, image_hash)?;
+    let settled = settle::settle(assets, title_dir, &image, image_hash, &dll_dir, &missing, cancel, &progress);
+    let looked = settled.and_then(|settled| {
+        crate::convert::tell_settled("pieces", settled, window, Note::Pieces);
+        convert::look(assets, title_dir, &image, image_hash, cancel, &progress)
+    });
+    let result = looked.and_then(|work| {
+        if work.short_of_room().is_some() {
+            crate::convert::make_room("pieces", convert::remove_set_aside(assets));
+        }
         if let Some((needed, free)) = work.short_of_room() {
             crate::convert::no_room("pieces", Some(needed), Some(free));
             return Err(convert::DISK_FULL);
@@ -81,8 +100,17 @@ pub(crate) fn ensure(cache: &Path, title_dir: &Path, exe: &Path, image_hash: &st
             window.stage(PIECES, 0);
             threads
         };
-        convert::convert(work, &dll_dir, threads, cancel, &progress).inspect_err(|r| crate::convert::tell_disk_full("pieces", *r, cache))
+        let converted = convert::convert(work, threads, cancel, &progress);
+        full = converted.as_ref().is_err_and(|r| *r == convert::DISK_FULL);
+        converted
     });
+    // The estimate was too low: what was set aside goes, once, and it goes on.
+    if full {
+        if crate::convert::make_room("pieces", convert::remove_set_aside(assets)) {
+            return ensure(assets, title_dir, exe, image_hash, cell);
+        }
+        crate::convert::tell_disk_full("pieces", convert::DISK_FULL, assets);
+    }
     let r = match result {
         Err(c) if c == convert::CANCELLED => {
             told!("pieces         conversion cancelled (stopped); the next launch resumes where it left off");
@@ -92,7 +120,7 @@ pub(crate) fn ensure(cache: &Path, title_dir: &Path, exe: &Path, image_hash: &st
     };
 
     told!(
-        "pieces         {} archives ({} unchanged), {} nested, {} CPU pieces ({} of them CPU-store class B, {} already stored, {} superseded), {} raw + {} LZ4 written ({} MiB -> {} MiB), {} GPU pieces ({} already stored, {} unported) GDeflate ({} MiB -> {} MiB), {} packed BVHs in {} resources ({} archives already stored, {} old entries taken out), {:.1} s",
+        "pieces         {} archives ({} unchanged), {} nested, {} CPU pieces ({} of them CPU-store class B, {} already stored, {} superseded), {} raw + {} LZ4 written ({} MiB -> {} MiB), {} GPU pieces ({} already stored, {} unported) in blocks ({} MiB -> {} MiB), {} packed BVHs in {} resources ({} archives already stored, {} old entries taken out), {:.1} s",
         r.archives,
         r.unchanged,
         r.census.archives,
@@ -115,9 +143,10 @@ pub(crate) fn ensure(cache: &Path, title_dir: &Path, exe: &Path, image_hash: &st
         r.facts_dropped,
         begun.elapsed().as_secs_f64()
     );
-    if !convert::stamp_matches(cache, &stamp) {
+    if !convert::stamp_matches(assets, &stamp) {
         return Err(CHANGED);
     }
-    crate::convert::print_evicted("pieces", convert::evict_older(cache));
+    window.note(None);
+    crate::convert::print_evicted("pieces", convert::evict_older(assets));
     Ok((stamp, compact(cell)?))
 }

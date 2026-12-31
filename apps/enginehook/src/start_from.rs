@@ -8,6 +8,10 @@
 //! room. Play only reads them, and whoever would write into one gets a copy
 //! first (`enginehook_cache`, `store::shared`).
 //!
+//! The other program may be of a version that had the game data in `data/cache/`.
+//! What it has comes here in the places it has there, and [`crate::moved`], which
+//! runs after this, gives everything its present one.
+//!
 //! Each part is made under a name of its own and gets the right one when it is
 //! whole, and [`MARK`] says that all is done: a start that was interrupted goes
 //! on at the next one. What is here already is never replaced.
@@ -47,7 +51,7 @@ pub(crate) fn once() -> Result<()> {
         // The first version of this did not ask for the pipelines.
         if !done.contains(ASKED) {
             let _here = crate::play::hold(&config.data_dir)?;
-            asks(&config.cache_dir)?;
+            asks(&config.game_data_dir)?;
             fs::write(config.data_dir.join(MARK), format!("{done}{ASKED}\n"))?;
         }
         return Ok(());
@@ -63,32 +67,54 @@ pub(crate) fn once() -> Result<()> {
     ensure!(apart, "{FILE} names this program's own folder ({})", theirs.display());
     let _here = crate::play::hold(&config.data_dir)?;
     let _there = crate::play::hold(&from).with_context(|| format!("This version takes over the prepared files and saves of the one in {}. Close that one first, then start this one again", theirs.display()))?;
-    takes(&theirs, &config.program_dir, &config.data_dir, &config.cache_dir)
+    takes(&theirs, &config.program_dir, &config.data_dir, &config.game_data_dir)
         .with_context(|| format!("The prepared files and saves in {} could not be taken over. Nothing there was changed. To let this version prepare its own files (about 190 GB), delete {FILE} beside enginehook.exe", theirs.display()))
 }
 
-fn takes(theirs: &Path, program: &Path, data: &Path, cache: &Path) -> Result<()> {
+fn takes(theirs: &Path, program: &Path, data: &Path, game_data: &Path) -> Result<()> {
     let from = theirs.join(layout::DATA);
-    fs::create_dir_all(data)?;
-    fs::create_dir_all(cache)?;
+    fs::create_dir_all(data.join(layout::SETTINGS))?;
+    fs::create_dir_all(game_data)?;
     file(&theirs.join(UPSCALER), &program.join(UPSCALER))?;
     for name in [enginehook_settings::file::FILE_NAME, layout::KEYS, layout::LAUNCHER_SETTINGS] {
-        file(&from.join(name), &data.join(name))?;
+        // Beside `saves`: where an earlier version had them, here too.
+        if data.join(name).exists() {
+            continue;
+        }
+        let now = from.join(layout::SETTINGS).join(name);
+        let there = if now.is_file() { now } else { from.join(name) };
+        file(&there, &data.join(layout::SETTINGS).join(name))?;
     }
     folder(&from.join(layout::SAVES), &data.join(layout::SAVES), &fs_copy)?;
-    folder(&from.join(layout::CACHE).join(layout::CONVERTED), &cache.join(layout::CONVERTED), &converted)?;
-    asks(cache)?;
+    let old = earlier(&from);
+    if !game_data.join(layout::ASSETS).exists() && !earlier(game_data).is_dir() {
+        if old.is_dir() {
+            fs::create_dir_all(game_data.join(layout::OLD_CACHE))?;
+            folder(&old, &earlier(game_data), &converted)?;
+        } else {
+            // The small part first: with `assets` here all of it is.
+            folder(&layout::compiled(&from), &layout::compiled(game_data), &converted)?;
+            folder(&from.join(layout::ASSETS), &game_data.join(layout::ASSETS), &converted)?;
+        }
+    }
+    asks(game_data)?;
     fs::write(data.join(MARK), format!("{}\n{ASKED}\n", theirs.display()))?;
     Ok(())
+}
+
+/// Where versions before the present folders had the converted files.
+fn earlier(game_data: &Path) -> PathBuf {
+    game_data.join(layout::OLD_CACHE).join(layout::OLD_CONVERTED)
 }
 
 /// Has the listed pipelines prepared for this program before its first game:
 /// the driver may have compiled them for the other one alone, and then each
 /// would be compiled in play, where it is seen.
-fn asks(cache: &Path) -> Result<()> {
-    let pipelines = cache.join(layout::CONVERTED).join("pipelines");
-    if pipelines.is_dir() {
-        fs::write(pipelines.join(enginehook_d3d12::pipeline::TAKEN_OVER), "")?;
+fn asks(game_data: &Path) -> Result<()> {
+    for pipelines in [layout::compiled(game_data).join(layout::PIPELINES), earlier(game_data).join(layout::PIPELINES)] {
+        if pipelines.is_dir() {
+            fs::write(pipelines.join(enginehook_d3d12::pipeline::TAKEN_OVER), "")?;
+        }
     }
     Ok(())
 }
@@ -219,7 +245,7 @@ mod tests {
         // What an interrupted start left.
         fs::create_dir_all(ours.join("data/cache/enginehook.part/assets")).unwrap();
         fs::hard_link(theirs.join("data/cache/enginehook/assets/store.data"), ours.join("data/cache/enginehook.part/assets/store.data")).unwrap();
-        takes(&theirs, &ours, &ours.join("data"), &ours.join("data/cache")).unwrap();
+        takes(&theirs, &ours, &ours.join("data"), &ours.join("data")).unwrap();
         let names: Vec<_> = found(&ours).into_iter().map(|(name, _)| name).collect();
         assert_eq!(
             names,
@@ -230,9 +256,9 @@ mod tests {
                 "data/cache/enginehook/p2/blobs/packs/data-000.pak",
                 "data/cache/enginehook/pipelines/card.walked",
                 "data/cache/enginehook/pipelines/taken-over",
-                "data/enginehook-keys.ini",
-                "data/enginehook-settings.ini",
                 "data/saves/7952987A/saves/x/SARC0001/v1",
+                "data/settings/enginehook-keys.ini",
+                "data/settings/enginehook-settings.ini",
                 "data/started-from.txt",
             ]
         );
@@ -246,6 +272,46 @@ mod tests {
     }
 
     #[test]
+    fn the_present_folders_are_taken_over_in_their_places() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (theirs, ours) = (tmp.path().join("one"), tmp.path().join("two"));
+        for (name, text) in [
+            // What `moved` leaves in the old folder's place.
+            ("data/cache/enginehook", "EngineHook's game data is elsewhere"),
+            ("data/settings/enginehook-settings.ini", "settings"),
+            ("data/saves/enginehook-achievements.txt", "achievements"),
+            ("data/assets/textures.lock", ""),
+            ("data/assets/textures/store.data", "large"),
+            ("data/assets/shaders/p2/blobs/packs/data-000.pak", "pack"),
+            ("data/assets/game/image.ttpf", "rest"),
+            ("data/compiled/pipelines/card.walked", "walked"),
+            ("data/temp/x", "temp"),
+        ] {
+            let path = theirs.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        let before = found(&theirs);
+        fs::create_dir(&ours).unwrap();
+        takes(&theirs, &ours, &ours.join("data"), &ours.join("data")).unwrap();
+        let names: Vec<_> = found(&ours).into_iter().map(|(name, _)| name).collect();
+        assert_eq!(
+            names,
+            [
+                "data/assets/game/image.ttpf",
+                "data/assets/shaders/p2/blobs/packs/data-000.pak",
+                "data/assets/textures/store.data",
+                "data/compiled/pipelines/card.walked",
+                "data/compiled/pipelines/taken-over",
+                "data/saves/enginehook-achievements.txt",
+                "data/settings/enginehook-settings.ini",
+                "data/started-from.txt",
+            ]
+        );
+        assert_eq!(found(&theirs), before);
+    }
+
+    #[test]
     fn what_is_here_already_stays_and_unfinished_files_are_not_taken() {
         let tmp = tempfile::tempdir().unwrap();
         let (theirs, ours) = (tmp.path().join("one"), tmp.path().join("two"));
@@ -253,14 +319,14 @@ mod tests {
         fs::create_dir_all(ours.join("data/saves")).unwrap();
         fs::write(ours.join("data/enginehook-settings.ini"), "mine").unwrap();
         fs::write(theirs.join("data/cache/enginehook/assets/store.writing"), "").unwrap();
-        let refused = takes(&theirs, &ours, &ours.join("data"), &ours.join("data/cache")).unwrap_err();
+        let refused = takes(&theirs, &ours, &ours.join("data"), &ours.join("data")).unwrap_err();
         assert!(format!("{refused:#}").contains("has not ended"), "{refused:#}");
-        assert!(!ours.join("data/cache/enginehook").exists() && !ours.join("data").join(MARK).exists());
+        assert!(!ours.join("data/cache/enginehook").exists() && !ours.join("data/settings/enginehook-settings.ini").exists() && !ours.join("data").join(MARK).exists());
         assert_eq!(fs::read_to_string(ours.join("data/enginehook-settings.ini")).unwrap(), "mine");
         assert_eq!(fs::read_dir(ours.join("data/saves")).unwrap().count(), 0);
         // It ended: the next start goes on.
         fs::remove_file(theirs.join("data/cache/enginehook/assets/store.writing")).unwrap();
-        takes(&theirs, &ours, &ours.join("data"), &ours.join("data/cache")).unwrap();
+        takes(&theirs, &ours, &ours.join("data"), &ours.join("data")).unwrap();
         assert!(ours.join("data/cache/enginehook/assets/store.data").exists() && ours.join("data").join(MARK).exists());
     }
 

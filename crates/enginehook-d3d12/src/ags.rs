@@ -110,6 +110,11 @@ fn context(library: &Path) -> Result<&'static Context, Refusal> {
     CONTEXT.get_or_init(|| initialise(library)).as_ref().map_err(|e| *e)
 }
 
+/// Loads the library and starts it, on the first call of the process.
+pub fn ready(library: &Path) -> Result<(), Refusal> {
+    context(library).map(|_| ())
+}
+
 fn initialise(library: &Path) -> Result<Context, Refusal> {
     use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     let path = HSTRING::from(library.as_os_str());

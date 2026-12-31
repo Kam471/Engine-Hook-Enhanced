@@ -65,9 +65,9 @@ pub(crate) fn a_device_id() -> [u8; 32] {
 }
 
 /// The motors a pad says it has: the two grips, and the two triggers (4 and
-/// 8) unless the player turned those off.
-pub(super) fn rumble_motors(triggers: bool) -> u32 {
-    if triggers { 0xF } else { 0x3 }
+/// 8), without those the player turned off.
+pub(super) fn rumble_motors(allowed: enginehook_pads::motors::Allowed) -> u32 {
+    (if allowed.grips { 0x3 } else { 0 }) | (if allowed.triggers { 0xC } else { 0 })
 }
 
 impl Device {
@@ -80,7 +80,7 @@ impl Device {
             id,
             root_id: id,
             supported_input: kind(index),
-            rumble_motors: if index <= FALLBACK { rumble_motors(enginehook_pads::settings::trigger_motors()) } else { 0 },
+            rumble_motors: if index <= FALLBACK { rumble_motors(enginehook_pads::settings::motors()) } else { 0 },
             ..Default::default()
         };
         Device {

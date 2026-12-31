@@ -1,5 +1,5 @@
 use super::ProcMem;
-use super::categories::{COUNTS, Machine, Reading, compression_store, count_row, rows, tsv};
+use super::categories::{COUNTS, Machine, Reading, card_row, compression_store, count_row, rows, tsv};
 
 fn reading() -> Reading {
     Reading {
@@ -64,4 +64,10 @@ fn every_counter_the_report_reads_is_in_a_list() {
     assert_eq!(crate::measure::counters_dump::events("no/such-counter"), None);
     assert_eq!(count_row("x", None), ("error", "x", -1));
     assert_eq!(count_row("x", Some(3)), ("count", "x", 3));
+}
+
+#[test]
+fn a_card_figure_windows_does_not_tell_is_never_a_zero() {
+    assert_eq!(card_row("moved-out", Some(0)), ("card", "moved-out", 0));
+    assert_eq!(card_row("moved-out", None), ("error", "moved-out", -1));
 }

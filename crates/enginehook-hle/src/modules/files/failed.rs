@@ -48,6 +48,11 @@ fn keeping(log: impl FnOnce(u32, i32)) {
     }
 }
 
+fn failed(call: &'static str, asked: Asked, path: &str, code: Code) {
+    taken_out::not_found(call, asked, path);
+    open_failures::failed(call, asked, path, code);
+}
+
 /// The error state of a refused call: "access denied" both ways.
 pub(super) fn deny() {
     set_denied();
@@ -59,21 +64,21 @@ pub(super) fn deny() {
 #[cold]
 #[inline(never)]
 pub(super) fn win32(call: &'static str, asked: Asked, path: impl FnOnce() -> String) {
-    keeping(|last, _| open_failures::failed(call, asked, &path(), Code::Win32(last)));
+    keeping(|last, _| failed(call, asked, &path(), Code::Win32(last)));
 }
 
 /// A C runtime call failed; its code is `errno`.
 #[cold]
 #[inline(never)]
 pub(super) fn crt(call: &'static str, asked: Asked, path: impl FnOnce() -> String) {
-    keeping(|_, number| open_failures::failed(call, asked, &path(), Code::Errno(number)));
+    keeping(|_, number| failed(call, asked, &path(), Code::Errno(number)));
 }
 
 /// A `*_s` call failed; its code is the value it returns.
 #[cold]
 #[inline(never)]
 pub(super) fn returned(call: &'static str, code: i32, path: impl FnOnce() -> String) {
-    keeping(|_, _| open_failures::failed(call, Asked::Open, &path(), Code::Errno(code)));
+    keeping(|_, _| failed(call, Asked::Open, &path(), Code::Errno(code)));
 }
 
 #[cfg(test)]

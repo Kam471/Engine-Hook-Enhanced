@@ -489,7 +489,7 @@ impl FrameTimer {
                     let pair = (stamp(self.ring, open, false), stamp(self.ring, close, true));
                     account(self.lane, self.frequency, &mut st.last_end, pair, e.submitted, e.waited);
                     report_busy(self.lane, (self.frequency, self.cpu_frequency), st.calibration, pair);
-                    frame_fold(self.lane, self.frequency, &mut st.span, e.frame, Some(pair));
+                    frame_fold(self.lane, (self.frequency, self.cpu_frequency), st.calibration, &mut st.span, e.frame, Some(pair));
                     let span = self.cpu_span(st.calibration, pair);
                     super::executes_on::timed(e.frame, self.waits, e.seq, span);
                     if self.lane == Lane::Direct {
@@ -499,7 +499,7 @@ impl FrameTimer {
                 // An untimed execute sits between its neighbours: no gap across it.
                 None => {
                     st.last_end = 0;
-                    frame_fold(self.lane, self.frequency, &mut st.span, e.frame, None);
+                    frame_fold(self.lane, (self.frequency, self.cpu_frequency), st.calibration, &mut st.span, e.frame, None);
                     if self.lane == Lane::Direct {
                         super::exposed_on::direct(e.frame, None);
                     }
@@ -512,7 +512,7 @@ impl FrameTimer {
     /// An ordered timestamp pair of this queue on the CPU's clock.
     fn cpu_span(&self, calibration: (u64, u64), (begin, end): (u64, u64)) -> Option<(u64, u64)> {
         interval(begin, end)?;
-        let at = |ticks| super::exposed::to_cpu_ns(ticks, calibration, self.frequency, self.cpu_frequency);
+        let at = |ticks| super::to_cpu_ns(ticks, calibration, self.frequency, self.cpu_frequency);
         at(begin).zip(at(end))
     }
 

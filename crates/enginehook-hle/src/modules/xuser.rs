@@ -190,6 +190,8 @@ extern "system" fn resolve_privilege_result(_: This, block: *mut AsyncBlock) -> 
     xasync::XAsyncGetResult(block, (&raw const RESOLVE).cast(), 0, none, none.cast())
 }
 
+/// "This address takes no token": the services library then asks without one.
+pub const NO_TOKEN_REQUIRED: HRESULT = 0x8924_5105_u32 as i32;
 pub const FAILED_TO_GET_TOKEN: HRESULT = 0x8924_5111_u32 as i32;
 
 #[allow(clippy::too_many_arguments)]
@@ -205,10 +207,12 @@ extern "system" fn token_async(
     _body: *const c_void,
     block: *mut AsyncBlock,
 ) -> HRESULT {
-    tracing::info!(
-        url = text(url).unwrap_or_default(),
-        "token and signature: offline"
-    );
+    let url = text(url).unwrap_or_default();
+    // Answered on this PC (`achievements`): that service takes no token.
+    if super::achievements::service::is_ours(&url) {
+        return xasync::finished(block, (&raw const TOKEN).cast(), NO_TOKEN_REQUIRED);
+    }
+    tracing::info!(url, "token and signature: offline");
     xasync::finished(block, (&raw const TOKEN).cast(), FAILED_TO_GET_TOKEN)
 }
 extern "system" fn token_size(_: This, block: *mut AsyncBlock, out: *mut usize) -> HRESULT {
@@ -399,6 +403,20 @@ mod tests {
     #[test]
     fn the_devices_table_has_room_after_its_last_method() {
         crate::modules::xgameruntime::assert_room(&super::DEVICE_VTABLE, 11);
+    }
+
+    #[test]
+    fn the_achievements_kept_here_take_no_token() {
+        type Token = extern "system" fn(This, Handle, u32, *const c_char, *const c_char, usize, *const c_void, usize, *const c_void, *mut AsyncBlock) -> HRESULT;
+        let none: *const c_void = std::ptr::null();
+        for (url, hr) in [
+            (c"https://achievements.xboxlive.com/users/xuid(1)/achievements", NO_TOKEN_REQUIRED),
+            (c"https://presence.example.invalid/users", FAILED_TO_GET_TOKEN),
+        ] {
+            let mut b = AsyncBlock { queue: none.cast(), context: std::ptr::null_mut(), callback: None, internal: [0; 4] };
+            let begun = slot::<Token>(&OBJECT, 0xb8)(&OBJECT, user(), 0, c"GET".as_ptr(), url.as_ptr(), 0, none, 0, none, &mut b);
+            assert_eq!((begun, xasync::XAsyncGetStatus(&mut b, true)), (S_OK, hr), "{url:?}");
+        }
     }
 
     #[test]

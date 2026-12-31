@@ -188,6 +188,17 @@ pub fn host_filter(f: &Filter) -> Result<HostFilter, &'static str> {
     Ok(HostFilter { word: basic | reduction << REDUCTION_SHIFT, base_level_only: f.mip == Mip::None })
 }
 
+/// The most taps a sampler of filter `word` takes: `own`, or `chosen` (the user's
+/// setting) where the title filters it anisotropically with more than one tap. A
+/// comparison, a minimum or a maximum sampler keeps its own: those read depths
+/// and bounds, not a picture.
+pub fn anisotropy(word: u32, own: u32, chosen: Option<u32>) -> u32 {
+    match chosen {
+        Some(chosen) if own > 1 && matches!(word, ANISOTROPIC | ANISOTROPIC_MIP_POINT) => chosen,
+        _ => own,
+    }
+}
+
 /// `word` on a device that does (`aniso_point_mip`) or does not take
 /// `MIN_MAG_ANISOTROPIC_MIP_POINT`: the same word, or the named refusal.
 pub fn device_filter(word: u32, aniso_point_mip: bool) -> Result<u32, &'static str> {

@@ -8,40 +8,55 @@ const AMD: u32 = gpu_build::AMD_VENDOR;
 
 #[test]
 fn a_card_is_told_by_its_driver() {
-    let of = |radv| card(Some((AMD, false, 0, radv, false)));
-    assert_eq!((of(false).driver, of(true).driver), (Driver::Amd, Driver::Radv));
-    assert_eq!(card(Some((0, false, 0, true, false))).driver, Driver::Other);
-    let own = if gpu_build::NVIDIA {
-        Driver::Nvidia
-    } else if gpu_build::INTEL {
-        Driver::Intel
-    } else {
-        Driver::Amd
+    gpu_build::with_each_card(|kind| {
+        let of = |radv| card(Some((AMD, false, 0, radv, false)));
+        assert_eq!((of(false).driver, of(true).driver), (Driver::Amd, Driver::Radv));
+        assert_eq!(card(Some((0, false, 0, true, false))).driver, Driver::Other);
+        assert_eq!(card(None).driver, kind.driver.unwrap_or(Driver::Amd));
+        // NVIDIA's cards have one lane count, Intel's 8 to 32.
+        assert_eq!(of(false).lanes, kind.lanes.unwrap_or((32, 64)));
+        assert_eq!(of(false).last_view, (kind.view_slots != u32::MAX).then_some(999_999));
+        // Another maker's card is none of the column: no form of its driver.
+        let intel = card(Some((0x8086, false, 0, false, false))).driver;
+        assert_eq!(intel, if kind.driver == Some(Driver::Intel) { Driver::Intel } else { Driver::Other });
+    });
+}
+
+/// The players' stores are kept under the identity of the code 3.2 had
+/// (`build.rs`, `SAME_OUTPUT`): each kind of card asks the translator for the
+/// same programs as its own program did.
+#[test]
+fn the_translator_is_told_what_3_2_told_it() {
+    use crate::gpu_build::{AMD_AGS, AMD_PLAIN, NVIDIA};
+    let told = |column, device| {
+        let card = gpu_build::with_card(column, || card(Some(device)));
+        (card.driver, card.lanes, card.fused_by_name, card.points_cut, card.last_view, card.savings == super::super::savings::savings(card.driver))
     };
-    assert_eq!(card(None).driver, own);
-    // One lane count in the flavour whose cards have one; Intel's have 8 to 32.
-    assert_eq!(of(false).lanes.0, if gpu_build::INTEL { 8 } else { 32 });
-    assert_eq!(of(false).lanes.1, if gpu_build::LANES == 0 { 64 } else { 32 });
-    assert_eq!(of(false).last_view, (gpu_build::VIEW_SLOTS != u32::MAX).then_some(999_999));
-    // Another maker's card is no card of the flavour: no form of its driver.
-    let intel = card(Some((0x8086, false, 0, false, false))).driver;
-    assert_eq!(intel, if gpu_build::INTEL { Driver::Intel } else { Driver::Other });
+    let amd = (Driver::Amd, (32, 64), true, false, None, true);
+    assert_eq!(told(&AMD_AGS, (AMD, true, u32::MAX, false, false)), amd);
+    assert_eq!(told(&AMD_PLAIN, (AMD, false, 0, false, false)), amd);
+    assert_eq!(told(&AMD_PLAIN, (AMD, false, 0, true, false)), (Driver::Radv, (32, 64), true, false, None, true));
+    assert_eq!(told(&NVIDIA, (0x10de, false, 0, false, false)), (Driver::Nvidia, (32, 32), false, false, Some(999_999), true));
 }
 
 #[test]
 fn the_vendor_library_answers_for_the_fused_form() {
-    assert_eq!(card(Some((AMD, false, 0, false, false))).fused_by_name, !gpu_build::AGS);
-    assert!(card(Some((AMD, true, u32::MAX, false, false))).fused_by_name);
-    assert!(!card(Some((0, false, 0, false, false))).fused_by_name);
+    gpu_build::with_each_card(|kind| {
+        assert_eq!(card(Some((AMD, false, 0, false, false))).fused_by_name, !kind.ags);
+        assert!(card(Some((AMD, true, u32::MAX, false, false))).fused_by_name);
+        assert!(!card(Some((0, false, 0, false, false))).fused_by_name);
+    });
 }
 
-/// The NVIDIA flavour knows it of its cards, so their stages have one key.
+/// NVIDIA's column knows it of its cards, so their stages have one key.
 #[test]
 fn the_device_answers_for_its_point_samplers() {
-    let of = |vendor, cuts| card(Some((vendor, false, 0, false, cuts))).points_cut;
-    assert_eq!([of(AMD, false), of(AMD, true), of(0, true)], [false, true, true]);
-    assert_eq!(of(0x10de, true), !gpu_build::NVIDIA);
-    assert!(!card(None).points_cut);
+    gpu_build::with_each_card(|kind| {
+        let of = |vendor, cuts| card(Some((vendor, false, 0, false, cuts))).points_cut;
+        assert_eq!([of(AMD, false), of(AMD, true), of(0, true)], [false, true, true]);
+        assert_eq!(of(0x10de, true), kind.driver != Some(Driver::Nvidia));
+        assert!(!card(None).points_cut);
+    });
 }
 
 #[test]

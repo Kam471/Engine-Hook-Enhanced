@@ -3,14 +3,15 @@
 //!
 //! - a title frame: the app's describer (`title+0x<rva> va=0x<va>`);
 //! - a frame of the host executable: `<exe>+0x<offset> <symbol>+0x<disp>`,
-//!   the symbol from the PDB through dbghelp (its own session handle, so it
-//!   never shares state with a panic backtrace);
+//!   the symbol from the PDB through dbghelp (a session handle of our own, so
+//!   it never shares state with a panic backtrace; one for the process);
 //! - any other module: `<module>+0x<offset>`, from a module list read with
 //!   `EnumProcessModules` (a PEB read, no loader lock) at the start of each
 //!   stall;
 //! - an address in no module (generated code): `0x<address>`.
 
 use std::fmt::Write as _;
+use std::sync::{Mutex, PoisonError};
 
 use windows_sys::Win32::Foundation::{HANDLE, HMODULE};
 use windows_sys::Win32::System::Diagnostics::Debug::{
@@ -26,6 +27,11 @@ use windows_sys::Win32::System::Threading::GetCurrentProcess;
 const SESSION: usize = 0x5354_414c;
 const NAME_CHARS: usize = 512;
 
+/// Whether the session has the executable's symbols; `None` before the first
+/// address. The stall watchdog and the hitch report each name addresses, and
+/// dbghelp opens a session id once and must be called by one thread at a time.
+static LOADED: Mutex<Option<bool>> = Mutex::new(None);
+
 #[derive(Clone, Debug)]
 struct Module {
     base: usize,
@@ -40,7 +46,6 @@ pub struct Places {
     modules: Vec<Module>,
     exe: usize,
     exe_name: String,
-    symbols: Option<bool>,
     title: fn(usize) -> Option<String>,
     symbol_buffer: Vec<u64>,
 }
@@ -54,7 +59,6 @@ impl Places {
             modules: Vec::new(),
             exe,
             exe_name: String::new(),
-            symbols: None,
             title,
             symbol_buffer: vec![0u64; (size_of::<SYMBOL_INFOW>() + NAME_CHARS * 2) / 8 + 1],
         };
@@ -139,10 +143,8 @@ impl Places {
 
     /// The host executable's symbol at `address`: name and displacement.
     fn symbol(&mut self, address: usize) -> Option<(String, u64)> {
-        if self.symbols.is_none() {
-            self.symbols = Some(self.load_symbols());
-        }
-        if self.symbols != Some(true) {
+        let mut loaded = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
+        if !*loaded.get_or_insert_with(|| self.load_symbols()) {
             return None;
         }
         let info = self.symbol_buffer.as_mut_ptr().cast::<SYMBOL_INFOW>();
@@ -162,7 +164,7 @@ impl Places {
     }
 
     /// Opens the dbghelp session and loads the executable's PDB (found
-    /// beside it). Once.
+    /// beside it). Once in a process.
     fn load_symbols(&self) -> bool {
         let Some(exe) = self.modules.iter().find(|m| m.base == self.exe) else {
             return false;

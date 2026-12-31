@@ -42,9 +42,12 @@ const ROOT_NOT_PLAIN: Refusal = Refusal::new("shipped-list-root-not-plain");
 const ROOT_MISSING: Refusal = Refusal::new("shipped-list-root-missing");
 /// The lists were recorded on cards the translator is told different things of.
 const OTHER_DEVICE: Refusal = Refusal::new("shipped-list-other-device");
-/// No finished preparation of this build made anything of the list: what is left
-/// over from old translations and trials cannot be told from the rest.
+/// No preparation of this build ended in the folder, or none made anything of the list:
+/// what is left over from old translations and trials cannot be told from the rest.
 const NOT_PREPARED: Refusal = Refusal::new("shipped-list-not-prepared");
+/// A preparation ran with a screen effect off: it made other shaders of the final
+/// image, and the list would come out without the title's own.
+const EFFECT_OFF: Refusal = Refusal::new("shipped-list-screen-effect-off");
 /// The file could not be packed.
 const NOT_PACKED: Refusal = Refusal::new("shipped-list-not-packed");
 /// The file is not a list of this program version's form.

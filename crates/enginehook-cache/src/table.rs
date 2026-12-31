@@ -2,7 +2,7 @@
 //! record, sorted by a 64-bit mix of the key, read once at startup in chunks.
 //! A store that is written or listed holds the record without what the key
 //! already says ([`HELD`]): the mix is computed again where a lookup needs
-//! it, the padding is dropped. Play holds less ([`Play`]).
+//! it. Play holds less ([`Play`]).
 //!
 //! Layout (little endian): a 64-byte header (`EHASSETM`, version, flags
 //! [bit 0: final, bit 1: dead bytes known, bit 2: no pass can reclaim them,
@@ -10,7 +10,9 @@
 //! reads neither of the last two and writes them clear], entry count, data-file length,
 //! checksum of the records, dead bytes, data-file generation, checksum of
 //! the header), then `count` records of 56 bytes: mix, key words `a`/`b`,
-//! offset, payload checksum, stored length, raw length, kind, padding.
+//! offset, payload checksum, stored length, raw length, kind, and the original
+//! the payload was made of ([`Owner`]; an earlier program wrote zeros and does not
+//! look).
 //!
 //! Dead bytes: bytes of the data file no record names (payloads a later
 //! entry superseded), counted when the manifest is written so the
@@ -26,6 +28,7 @@
 
 use std::collections::HashSet;
 use std::io::Read;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use enginehook_contract::refusal::Refusal;
 use xxhash_rust::xxh3::Xxh3;
@@ -33,17 +36,19 @@ use xxhash_rust::xxh3::Xxh3;
 use crate::checksum::checksum;
 use crate::index::Entry;
 use crate::key::Key;
+use crate::owner::Owner;
 use crate::refusals::{CACHE_IO, CACHE_STORE_CORRUPT};
 
 pub const MAGIC: [u8; 8] = *b"EHASSETM";
 pub const VERSION: u32 = 1;
 pub const HEADER_LEN: usize = 64;
 pub const REC: usize = 56;
-/// The mix, first in a record of the file, and the padding, last in it.
+/// The mix, first in a record of the file.
 const MIX_LEN: usize = 8;
-const PAD_LEN: usize = 7;
-/// Bytes of one record in RAM: the file's without mix and padding.
-pub const HELD: usize = REC - MIX_LEN - PAD_LEN;
+/// Bytes of one record in RAM: the file's without the mix.
+pub const HELD: usize = REC - MIX_LEN;
+/// The owner, last in both.
+const OWNER_AT: usize = 41;
 /// Records read from the file at a time.
 const READ_RECORDS: usize = 16 << 10;
 const FLAG_FINAL: u32 = 1;
@@ -106,7 +111,7 @@ fn scan(mut from: impl Read, len: u64, mut each: impl FnMut(u64, &[u8])) -> Resu
         from.read_exact(part).map_err(|_| CACHE_IO)?;
         sum.update(part);
         for r in part.chunks_exact(REC) {
-            let kept = &r[MIX_LEN..REC - PAD_LEN];
+            let kept = &r[MIX_LEN..];
             filed &= u64_at(r, 0) == mix(key_of(kept));
             each(u64_at(r, 0), kept);
         }
@@ -211,6 +216,7 @@ impl Table {
             stored_len: stored_len(r),
             raw_len: u32_at(r, 36),
             kind: r[40],
+            owner: Owner::from_bytes(&r[OWNER_AT..]),
         };
         (key, entry)
     }
@@ -248,16 +254,20 @@ impl Table {
     }
 
     pub fn get(&self, key: Key) -> Option<Entry> {
+        self.position(key).map(|i| Self::decode(self.rec(i)).1)
+    }
+
+    /// Where the record of `key` is, in the order of [`Table::iter`].
+    pub fn position(&self, key: Key) -> Option<usize> {
         if self.count == 0 {
             return None;
         }
         let target = mix(key);
         let mut i = self.lower_bound(target);
         while i < self.count {
-            let r = self.rec(i);
-            let at = key_of(r);
+            let at = key_of(self.rec(i));
             if at == key {
-                return Some(Self::decode(r).1);
+                return Some(i);
             }
             if mix(at) != target {
                 return None;
@@ -276,12 +286,13 @@ impl Table {
     /// entry (superseded). `fresh` is sorted here. The header records the
     /// dead bytes: `data_len` less the bytes the records name.
     pub fn encode(base: &Table, fresh: &mut Vec<(Key, Entry)>, data_len: u64, final_: bool, generation: u64) -> Vec<u8> {
-        Self::encode_without(base, &HashSet::new(), fresh, data_len, final_, generation)
+        Self::encode_without(base, &HashSet::new(), &[], fresh, data_len, final_, generation)
     }
 
     /// [`Table::encode`] without the entries of `base` whose keys are `gone`:
-    /// their bytes count as dead.
-    pub fn encode_without(base: &Table, gone: &HashSet<Key>, fresh: &mut Vec<(Key, Entry)>, data_len: u64, final_: bool, generation: u64) -> Vec<u8> {
+    /// their bytes count as dead. `claims`: the owners that take the place of
+    /// those the records name, by [`Table::position`]; 0 leaves it.
+    pub fn encode_without(base: &Table, gone: &HashSet<Key>, claims: &[AtomicU64], fresh: &mut Vec<(Key, Entry)>, data_len: u64, final_: bool, generation: u64) -> Vec<u8> {
         let mut add: Vec<(u64, Key, Entry)> = fresh.drain(..).map(|(k, e)| (mix(k), k, e)).collect();
         add.sort_unstable_by_key(|(m, k, _)| (*m, k.words()));
         let mut out = Vec::with_capacity(HEADER_LEN + (base.count + add.len()) * REC);
@@ -310,8 +321,13 @@ impl Table {
                 let r = base.rec(i);
                 live += u64::from(stored_len(r));
                 out.extend_from_slice(&base.mix_at(i).to_le_bytes());
-                out.extend_from_slice(r);
-                out.extend_from_slice(&[0; PAD_LEN]);
+                match claims.get(i).map_or(Owner::NONE, |claim| Owner::from_word(claim.load(Ordering::Relaxed))) {
+                    Owner::NONE => out.extend_from_slice(r),
+                    owner => {
+                        out.extend_from_slice(&r[..OWNER_AT]);
+                        out.extend_from_slice(&owner.bytes());
+                    }
+                }
                 i += 1;
             } else {
                 let (m, k, e) = &add[j];
@@ -325,7 +341,7 @@ impl Table {
                 out.extend_from_slice(&e.stored_len.to_le_bytes());
                 out.extend_from_slice(&e.raw_len.to_le_bytes());
                 out.push(e.kind);
-                out.extend_from_slice(&[0; PAD_LEN]);
+                out.extend_from_slice(&e.owner.bytes());
                 j += 1;
             }
         }

@@ -13,25 +13,21 @@ use std::mem::offset_of;
 
 use windows::core::{GUID, HRESULT, IUnknown, PCSTR, PCWSTR};
 
-/// `DSTORAGE_QUEUE_DESC1`: the queue with the one compression format it
-/// serves (it takes uncompressed requests too).
+/// `DSTORAGE_QUEUE_DESC`: a queue of `CreateQueue`, which takes uncompressed,
+/// GDeflate and every application format on one queue.
 #[repr(C)]
-pub struct QueueDesc1 {
+pub struct QueueDesc {
     pub source_type: u64,
     pub capacity: u16,
     pub priority: i8,
     pub name: *const u8,
     pub device: *mut c_void,
-    pub compression_format: u8,
-    /// `BOOL`, Zstd queues only.
-    pub uses_gacl_shuffle: i32,
 }
 
 const _: () = {
-    assert!(size_of::<QueueDesc1>() == 40);
-    assert!(offset_of!(QueueDesc1, capacity) == 8 && offset_of!(QueueDesc1, priority) == 10);
-    assert!(offset_of!(QueueDesc1, name) == 16 && offset_of!(QueueDesc1, device) == 24);
-    assert!(offset_of!(QueueDesc1, compression_format) == 32 && offset_of!(QueueDesc1, uses_gacl_shuffle) == 36);
+    assert!(size_of::<QueueDesc>() == 32);
+    assert!(offset_of!(QueueDesc, capacity) == 8 && offset_of!(QueueDesc, priority) == 10);
+    assert!(offset_of!(QueueDesc, name) == 16 && offset_of!(QueueDesc, device) == 24);
 };
 
 /// `DSTORAGE_QUEUE_INFO`: the creation descriptor, then the queue's empty
@@ -63,6 +59,9 @@ pub const MIN_CAPACITY: u16 = 0x80;
 pub const MAX_CAPACITY: u16 = 0x2000;
 /// `DSTORAGE_COMPRESSION_FORMAT_GDEFLATE`.
 pub const FORMAT_GDEFLATE: u64 = 1;
+/// `DSTORAGE_CUSTOM_COMPRESSION_0`: here blocks that threads of
+/// ours unpack (`cpu.rs`).
+pub const FORMAT_CPU: u64 = 0x80;
 /// `DSTORAGE_REQUEST_DESTINATION_BUFFER`.
 pub const DESTINATION_BUFFER: u64 = 1;
 /// `DSTORAGE_REQUEST_DESTINATION_MULTIPLE_SUBRESOURCES_RANGE`.
@@ -113,12 +112,50 @@ const _: () = {
     assert!(offset_of!(ErrorRecord, request) == 600);
 };
 
+/// `DSTORAGE_CUSTOM_DECOMPRESSION_REQUEST`: a read that landed in the runtime's
+/// memory and waits for its unpacked bytes.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CustomRequest {
+    pub id: u64,
+    pub format: u8,
+    pub _reserved: [u8; 3],
+    /// [`DEST_IN_UPLOAD_HEAP`].
+    pub flags: u32,
+    pub src_size: u64,
+    pub src: *const u8,
+    pub dst_size: u64,
+    pub dst: *mut u8,
+}
+
+const _: () = {
+    assert!(size_of::<CustomRequest>() == 48);
+    assert!(offset_of!(CustomRequest, format) == 8 && offset_of!(CustomRequest, flags) == 12);
+    assert!(offset_of!(CustomRequest, src_size) == 16 && offset_of!(CustomRequest, src) == 24);
+    assert!(offset_of!(CustomRequest, dst_size) == 32 && offset_of!(CustomRequest, dst) == 40);
+};
+
+/// `DSTORAGE_CUSTOM_DECOMPRESSION_RESULT`.
+#[repr(C)]
+pub struct CustomResult {
+    pub id: u64,
+    pub result: HRESULT,
+}
+
+const _: () = assert!(size_of::<CustomResult>() == 16 && offset_of!(CustomResult, result) == 8);
+
+/// `DSTORAGE_GET_REQUEST_FLAG_SELECT_CUSTOM`.
+pub const SELECT_CUSTOM: u32 = 1;
+/// `DSTORAGE_CUSTOM_DECOMPRESSION_FLAG_DEST_IN_UPLOAD_HEAP`.
+#[cfg(test)]
+pub const DEST_IN_UPLOAD_HEAP: u32 = 1;
+
 /// `DSTORAGE_COMMAND_TYPE_REQUEST`.
 pub const COMMAND_REQUEST: i32 = 0;
 
 #[windows::core::interface("6924ea0c-c3cd-4826-b10a-f64f4ed927c1")]
 pub unsafe trait IDStorageFactory: IUnknown {
-    pub unsafe fn CreateQueue(&self, desc: *const c_void, riid: *const GUID, out: *mut *mut c_void) -> HRESULT;
+    pub unsafe fn CreateQueue(&self, desc: *const QueueDesc, riid: *const GUID, out: *mut *mut c_void) -> HRESULT;
     pub unsafe fn OpenFile(&self, path: PCWSTR, riid: *const GUID, out: *mut *mut c_void) -> HRESULT;
     pub unsafe fn CreateStatusArray(&self, capacity: u32, name: PCSTR, riid: *const GUID, out: *mut *mut c_void) -> HRESULT;
     pub unsafe fn SetDebugFlags(&self, flags: u32);
@@ -128,7 +165,7 @@ pub unsafe trait IDStorageFactory: IUnknown {
 /// Version 1.4 (`dstorage.h`: SDK version 400) and later.
 #[windows::core::interface("1e0da17e-b6d9-4c17-91b0-e57ae9bda12e")]
 pub unsafe trait IDStorageFactory1: IDStorageFactory {
-    pub unsafe fn CreateQueue1(&self, desc: *const QueueDesc1, riid: *const GUID, out: *mut *mut c_void) -> HRESULT;
+    pub unsafe fn CreateQueue1(&self, desc: *const c_void, riid: *const GUID, out: *mut *mut c_void) -> HRESULT;
 }
 
 #[windows::core::interface("5de95e7b-955a-4868-a73c-243b29f4b8da")]
@@ -170,6 +207,20 @@ pub unsafe trait IDStorageQueue1: IDStorageQueue {
 pub unsafe trait IDStorageQueue2: IDStorageQueue1 {
     /// `DSTORAGE_COMPRESSION_SUPPORT` flags for a compression format.
     pub unsafe fn GetCompressionSupport(&self, format: u8) -> u32;
+}
+
+/// The reads in an application format, handed out for unpacking. The factory
+/// answers it to `QueryInterface`.
+#[windows::core::interface("97179b2f-2c21-49ca-8291-4e1bf4a160df")]
+pub unsafe trait IDStorageCustomDecompressionQueue: IUnknown {
+    pub unsafe fn GetEvent(&self) -> *mut c_void;
+    pub unsafe fn GetRequests(&self, max: u32, requests: *mut CustomRequest, count: *mut u32) -> HRESULT;
+    pub unsafe fn SetRequestResults(&self, count: u32, results: *const CustomResult) -> HRESULT;
+}
+
+#[windows::core::interface("0d47c6c9-e61a-4706-93b4-68bfe3f4aa4a")]
+pub unsafe trait IDStorageCustomDecompressionQueue1: IDStorageCustomDecompressionQueue {
+    pub unsafe fn GetRequests1(&self, flags: u32, max: u32, requests: *mut CustomRequest, count: *mut u32) -> HRESULT;
 }
 
 /// `DSTORAGE_CONFIGURATION`: every field zero is DirectStorage's default.

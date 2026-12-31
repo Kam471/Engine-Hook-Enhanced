@@ -403,6 +403,19 @@ impl Nodes {
         Some(format!("{tops}; freed and waiting: {} of {:#x} bytes, at most {:#x}", inner.held.len(), inner.held_bytes, inner.held_peak))
     }
 
+    /// Where the bottom-level structure at `va` stands.
+    #[cfg(feature = "telemetry")]
+    pub(super) fn presence(&self, va: u64) -> super::Presence {
+        let inner = self.lock();
+        if inner.storage.contains_key(&va) {
+            super::Presence::Published
+        } else if inner.held.contains_key(&va) {
+            super::Presence::Waiting
+        } else {
+            super::Presence::Unknown
+        }
+    }
+
     /// Published nodes (a freed one is not published, waiting or not).
     pub fn len(&self) -> usize {
         let inner = self.lock();

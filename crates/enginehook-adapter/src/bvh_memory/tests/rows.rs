@@ -131,3 +131,27 @@ fn the_rows_cover_the_titles_loop_and_say_where_it_goes_on() {
     let table = SiteTable::parse(include_str!("../../../sites/bvh-memory.toml")).unwrap();
     assert_eq!(super::super::install::loop_exit_of(&table), Ok(0x758db));
 }
+
+#[cfg(feature = "telemetry")]
+#[test]
+fn odd_rows_are_counted_and_only_those_of_the_list() {
+    let source = |address: u64, bad: Option<f32>, member: u64| {
+        let mut transform = [[1.0; 4]; 4];
+        // The fourth number of a column is not in a descriptor.
+        transform[0][3] = f32::NAN;
+        if let Some(bad) = bad {
+            transform[3][1] = bad;
+        }
+        Source { transform, id: 0, unused: 0, word: member << MEMBER_SHIFT, address, rest: 0 }
+    };
+    let ask = |sources: &[Source]| {
+        let asked = request(sources.as_ptr().cast(), sources.len(), 1);
+        // SAFETY: a request over live sources, laid out as `LIST` says.
+        unsafe { odd(asked.as_ptr().cast(), &LIST) }
+    };
+    assert_eq!(ask(&[source(0x100, None, 1), source(0x200, None, 3)]), None);
+    assert_eq!(ask(&[source(0x101, Some(f32::NAN), 2)]), None, "a row of another list");
+    let all = [source(0x100, None, 1), source(0, None, 1), source(0x101, None, 2), source(0x340, None, 1), source(0x400, Some(f32::INFINITY), 1)];
+    assert_eq!(ask(&all), Some(Odd { rows: 4, no_structure: 1, not_aligned: 1, not_finite: 1, first: Some((2, 0x340)) }));
+    assert_eq!(ask(&[source(0, None, 1)]), Some(Odd { rows: 1, no_structure: 1, ..Odd::default() }));
+}

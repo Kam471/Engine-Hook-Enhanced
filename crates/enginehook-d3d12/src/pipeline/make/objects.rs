@@ -18,6 +18,9 @@ pub struct RootSignatureObject {
     /// The index of the masked variant's quad-mask root constant the create
     /// appended after the engine's parameters, or [`super::super::NO_MASK_PARAM`].
     pub(crate) mask_param: u32,
+    /// Every bind writes that constant ([`crate::gpu_build::Card::mask_in_every_stage`]):
+    /// asked of the card once, at the create.
+    mask_at_bind: bool,
     /// The index of the view-words root SRV the derived signature carries,
     /// or [`super::super::NO_WORDS_PARAM`].
     pub(crate) words_param: u32,
@@ -51,6 +54,7 @@ impl RootSignatureObject {
             placeholders: super::super::measure::reads::placeholders(&host.root),
             host: host.root,
             mask_param,
+            mask_at_bind: crate::gpu_build::card().mask_in_every_stage && mask_param != super::super::NO_MASK_PARAM,
             words_param,
             table_cbvs,
             mesh_limit_param: super::super::NO_MESH_LIMIT_PARAM,
@@ -62,6 +66,12 @@ impl RootSignatureObject {
     pub fn with_mesh_limit_param(mut self, param: u32) -> Self {
         self.mesh_limit_param = param;
         self
+    }
+
+    /// Whether a bind of this signature writes a full quad mask too.
+    #[inline]
+    pub(crate) fn mask_at_bind(&self) -> bool {
+        self.mask_at_bind
     }
 
     /// The record address's index, or [`super::super::NO_MESH_LIMIT_PARAM`].
@@ -162,7 +172,8 @@ pub struct PipelineObject {
     /// The variants a list has bound, by their bits
     /// ([`super::super::measure::first_used`]).
     pub(crate) variants_used: std::sync::atomic::AtomicU8,
-    /// The host pipelines a bind has returned from, where the card needs them.
+    /// The host pipelines a bind has returned from, where the card needs them:
+    /// `None` otherwise, which is all a bind reads.
     pub(crate) first_binds: super::first_bind::FirstBinds,
     /// Input retained for a compute dispatch with X and Y exchanged.
     pub(crate) sideways: Option<super::super::Sideways>,
@@ -237,7 +248,7 @@ impl PipelineObject {
             bias: None,
             prepared: std::sync::atomic::AtomicBool::new(false),
             variants_used: std::sync::atomic::AtomicU8::new(0),
-            first_binds: Default::default(),
+            first_binds: super::first_bind::FirstBinds::of_card(),
             sideways: None,
             #[cfg(feature = "telemetry")]
             masked_named: std::sync::atomic::AtomicBool::new(false),
@@ -359,7 +370,7 @@ impl PipelineObject {
     }
 
     /// Binds `host`, this object's pipeline or a variant of it, on an open host
-    /// list, as the build's card needs it (`first_bind.rs`).
+    /// list, as the card needs it (`first_bind.rs`).
     #[inline]
     pub(crate) fn bind_host(&self, list: &windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList, host: &ID3D12PipelineState) {
         // SAFETY: a live, open host list and a live host pipeline this object

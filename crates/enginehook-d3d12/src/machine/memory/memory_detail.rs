@@ -29,6 +29,9 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{SyncSender, sync_channel};
 
+use enginehook_core::budget::GAUGE;
+use enginehook_core::title_loads::{Ask, REFUSED};
+
 use crate::resource::alloc::{CategoryStats, HeapCategory, HeapKind};
 use super::memory_line::{category_name, class_name, gib, local_class};
 use crate::residency::VideoMemory;
@@ -323,6 +326,7 @@ fn emit(request: &Request) {
     let (cache_line, cache_tsv) = render_caches(&read_caches(), now_ms);
     line.push_str(&cache_line);
     tsv.push_str(&cache_tsv);
+    title_rows(&mut tsv, now_ms, GAUGE.budget().saturating_sub(GAUGE.title_used()), REFUSED.read());
     enginehook_contract::elog!(perf, info, "{line}");
     if let Some(path) = FILE.get() {
         append(path, &tsv);
@@ -351,10 +355,19 @@ fn pool_rows(tsv: &mut String, t: u64, rows: &[CategoryStats]) {
         let (Some(class), Some(category)) = (s.class, s.category) else { continue };
         let name = format!("{}.{}", class_name(class), category_name(category));
         let note = format!(
-            "used={} empty-blocks={} sparse-blocks={} sparse-free={}",
-            s.used_bytes, s.empty_blocks, s.sparse_blocks, s.sparse_free_bytes
+            "used={} empty-blocks={} sparse-blocks={} sparse-free={} part-free={}",
+            s.used_bytes, s.empty_blocks, s.sparse_blocks, s.sparse_free_bytes, s.part_free_bytes
         );
         row(tsv, t, "pool", &name, s.blocks, s.heap_bytes, &note);
+    }
+}
+
+/// The room the title is told it has, and how often it found none for a texture
+/// whose level must change, by what the texture asked for.
+fn title_rows(tsv: &mut String, t: u64, room: u64, refused: [u64; Ask::ALL.len()]) {
+    row(tsv, t, "title-loads", "room", 0, room, "");
+    for (ask, times) in Ask::ALL.into_iter().zip(refused) {
+        row(tsv, t, "title-loads", &format!("refused-{}", ask.name()), times, 0, "");
     }
 }
 

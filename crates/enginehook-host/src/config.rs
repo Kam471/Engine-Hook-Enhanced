@@ -3,8 +3,12 @@
 //! | Folder | First that is set |
 //! |---|---|
 //! | data  | `ENGINEHOOK_HOME`, `[paths].data_dir`, `data` beside the program |
-//! | cache | `ENGINEHOOK_CACHE_DIR`, `[paths].cache_dir`, `cache` in the data folder |
+//! | game data | `ENGINEHOOK_GAME_DATA_DIR`, `[paths].game_data_dir`, the data folder |
 //! | game  | the command's argument, `ENGINEHOOK_GAME_DIR`, `[paths].game_dir`, `game` beside the program |
+//!
+//! `ENGINEHOOK_CACHE_DIR` and `cache_dir` are the names the game data folder had
+//! before: still read, never together with the new ones. The first start
+//! writes the new key in place of the old one ([`Config::name_game_data`]).
 //!
 //! "Beside the program" is `EngineHook-play` beside the source code for a
 //! program in cargo's `target` ([`crate::policy::play_folder`]).
@@ -27,7 +31,13 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 
 use crate::layout;
-use crate::policy::{ensure_outside_repo, is_within, play_folder};
+use crate::policy::{ensure_outside_repo, play_folder};
+
+/// The names of the game data folder, and those it had before.
+const ENV: &str = "ENGINEHOOK_GAME_DATA_DIR";
+const KEY: &str = file::Folder::GameData.key();
+const OLD_ENV: &str = "ENGINEHOOK_CACHE_DIR";
+const OLD_KEY: &str = "cache_dir";
 
 /// What chose a folder.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -39,6 +49,13 @@ pub enum Chosen {
     Env(&'static str),
     /// A key under `[paths]` of the settings file.
     File(&'static str),
+}
+
+impl Chosen {
+    /// Not by a name of before.
+    fn is_new(&self) -> bool {
+        !matches!(self, Chosen::Env(OLD_ENV) | Chosen::File(OLD_KEY))
+    }
 }
 
 impl fmt::Display for Chosen {
@@ -56,8 +73,10 @@ pub struct Config {
     /// The game folder, when one was set ([`Config::game`] has the default).
     pub game_dir: Option<PathBuf>,
     pub game_from: Chosen,
-    pub cache_dir: PathBuf,
-    pub cache_from: Chosen,
+    /// The game's data converted and prepared for this PC: `assets`,
+    /// `compiled` and `temp`. The data folder, when nothing else was named.
+    pub game_data_dir: PathBuf,
+    pub game_data_from: Chosen,
     /// The data folder: everything the program writes.
     pub data_dir: PathBuf,
     pub data_from: Chosen,
@@ -110,6 +129,8 @@ struct FileShaders {
 #[serde(deny_unknown_fields)]
 struct FilePaths {
     game_dir: Option<PathBuf>,
+    game_data_dir: Option<PathBuf>,
+    /// The name `game_data_dir` had before.
     cache_dir: Option<PathBuf>,
     data_dir: Option<PathBuf>,
     #[serde(default)]
@@ -123,6 +144,7 @@ impl FilePaths {
         let one = |p: Option<PathBuf>| p.filter(|p| !p.as_os_str().is_empty()).map(at);
         FilePaths {
             game_dir: one(self.game_dir),
+            game_data_dir: one(self.game_data_dir),
             cache_dir: one(self.cache_dir),
             data_dir: one(self.data_dir),
             test_titles: self.test_titles.into_iter().map(at).collect(),
@@ -157,7 +179,7 @@ impl Config {
                     path.display()
                 );
                 // Read from here by earlier versions: its folders would be
-                // left out in silence, and a new cache made.
+                // left out in silence, and everything converted again.
                 if let Some(stray) = cwd.map(|cwd| cwd.join(layout::CONFIG)).filter(|stray| stray.is_file()) {
                     anyhow::bail!(
                         "{} is not read: the settings file is {}. Move it there, or name it with ENGINEHOOK_CONFIG",
@@ -223,23 +245,25 @@ impl Config {
         };
         let (data_dir, data_from) = choose("ENGINEHOOK_HOME", "data_dir", file.data_dir)
             .unwrap_or_else(|| (program.join(layout::DATA), Chosen::Default));
-        let (cache_dir, cache_from) = choose("ENGINEHOOK_CACHE_DIR", "cache_dir", file.cache_dir)
-            .unwrap_or_else(|| (data_dir.join(layout::CACHE), Chosen::Default));
+        let old = env_path(OLD_ENV);
+        if env_path(ENV).is_some() && old.is_some() {
+            anyhow::bail!("{ENV} and {OLD_ENV} are both set: {OLD_ENV} is the earlier name of the same folder. Remove it");
+        }
+        if file.game_data_dir.is_some() && file.cache_dir.is_some() {
+            anyhow::bail!("{} has both `{KEY}` and `{OLD_KEY}`, the earlier name of the same folder. Remove the line of `{OLD_KEY}`", at.display());
+        }
+        let (game_data_dir, game_data_from) = choose(ENV, KEY, file.game_data_dir)
+            .or_else(|| choose(OLD_ENV, OLD_KEY, file.cache_dir))
+            // The default folder of before is the data folder now.
+            .filter(|(dir, from)| from.is_new() || *dir != data_dir.join(layout::OLD_CACHE))
+            .unwrap_or_else(|| (data_dir.clone(), Chosen::Default));
         let (game_dir, game_from) = choose("ENGINEHOOK_GAME_DIR", "game_dir", file.game_dir)
             .map_or((None, Chosen::Default), |(dir, from)| (Some(dir), from));
-        if is_within(&data_dir, &cache_dir)? {
-            anyhow::bail!(
-                "data_dir ({}) must not be the cache_dir ({}) or inside it: the cache may be \
-                 deleted at any time",
-                data_dir.display(),
-                cache_dir.display()
-            );
-        }
         Ok(Config {
             game_dir,
             game_from,
-            cache_dir,
-            cache_from,
+            game_data_dir,
+            game_data_from,
             data_dir,
             data_from,
             test_titles,
@@ -276,21 +300,44 @@ impl Config {
     /// Names `to` as `folder` in the settings file (`None`: the default
     /// again) and returns the configuration then in force ([`file`]).
     pub fn set_folder(&self, folder: file::Folder, to: Option<&Path>) -> Result<Self> {
-        let next = file::set(self, folder, to, |k| std::env::var_os(k))?;
+        self.set_folder_with(folder, to, |k| std::env::var_os(k))
+    }
+
+    /// Writes `game_data_dir` in place of the key's earlier name in the
+    /// settings file, whose line stays as it is otherwise; nothing without
+    /// that key. The answer: whether the file was changed.
+    pub fn name_game_data(&self) -> Result<bool> {
+        file::name_game_data(self)
+    }
+
+    /// [`Config::set_folder`] with the environment given.
+    pub fn set_folder_with(&self, folder: file::Folder, to: Option<&Path>, env: impl Fn(&str) -> Option<OsString>) -> Result<Self> {
+        let next = file::set(self, folder, to, env)?;
         crate::privacy::config(&next);
         Ok(next)
     }
 
-    /// A folder in the cache, made: never in the game folder.
-    pub fn cache_subdir(&self, sub: &str) -> Result<PathBuf> {
+    /// A folder in the game data folder, made: never in the game folder.
+    pub fn game_data_subdir(&self, sub: &str) -> Result<PathBuf> {
         crate::data_folder::outside_game(self, &self.game())?;
-        subdir(&self.cache_dir, sub)
+        subdir(&self.game_data_dir, sub)
     }
 
     /// A folder in the data folder, made: never in the game folder.
     pub fn data_subdir(&self, sub: &str) -> Result<PathBuf> {
         crate::data_folder::outside_game(self, &self.game())?;
         subdir(&self.data_dir, sub)
+    }
+
+    /// The game data folder, made: never in the game folder.
+    pub fn game_data(&self) -> Result<PathBuf> {
+        crate::data_folder::outside_game(self, &self.game())?;
+        checked_dir(self.game_data_dir.clone())
+    }
+
+    /// The folder of the settings files: not made here, who saves makes it.
+    pub fn settings_dir(&self) -> PathBuf {
+        self.data_dir.join(layout::SETTINGS)
     }
 
     /// The logs folder: also crash records and telemetry.

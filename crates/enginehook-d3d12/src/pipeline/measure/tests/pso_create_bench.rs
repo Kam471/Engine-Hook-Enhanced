@@ -2,9 +2,9 @@
 //! the hybrid PSO policy.
 //!
 //! Ignored: it needs a GPU and the product caches a run wrote under
-//! `enginehook/` in the configured cache folder: the
-//! pre-create list (`pso-list/precreate.list`) and the stage store
-//! (`p2/`). Both are copied once into `<repo>/target/pso-bench/cache` and only
+//! the configured game data folder: the
+//! pre-create list (`compiled/pipeline-lists/precreate.list`) and the stage store
+//! (`assets/shaders/p2/`). Both are copied once into `<repo>/target/pso-bench/cache` and only
 //! the copy is opened, so the bench never clears, rewrites or adds to the product
 //! caches, and never touches the driver's own cache folder.
 //!
@@ -59,8 +59,9 @@ use super::super::prepare::precreate::list::{self, Compute, Graphics, Mesh, Reco
 use super::super::prepare::precreate::{self as pre, StageKey};
 use super::super::{
     RootSignature, RootSignaturePlan, ShaderStage, make::{bounds, mesh_stream, rect},
-    stage::{replace, stage_store, stages},
+    stage::stages,
 };
+use super::super::prepare::folders;
 use super::super::stage::stage_store::StageStore;
 
 // ---- setup ----------------------------------------------------------------
@@ -70,7 +71,7 @@ fn bench_dir() -> PathBuf {
 }
 
 fn product_cache() -> PathBuf {
-    enginehook_host::Config::load().expect("the configuration that names the cache").cache_dir.join("enginehook")
+    enginehook_host::Config::load().expect("the configuration that names the game data").game_data_dir
 }
 
 /// Bench parameter: edit the constant at the call site to change it.
@@ -101,18 +102,18 @@ fn copy_caches() {
         std::fs::remove_dir_all(&to).expect("old bench copy");
     }
     let begun = Instant::now();
-    copy_dir(&stage_store::folder(&from), &stage_store::folder(&to));
-    std::fs::create_dir_all(to.join("pso-list")).expect("pso-list copy dir");
-    std::fs::copy(from.join("pso-list").join(list::FILE), to.join("pso-list").join(list::FILE)).expect("precreate.list");
+    copy_dir(&folders::store(&from), &folders::store(&to));
+    std::fs::create_dir_all(folders::lists(&to)).expect("pso-list copy dir");
+    std::fs::copy(folders::lists(&from).join(list::FILE), folders::lists(&to).join(list::FILE)).expect("precreate.list");
     println!("copied stage store and list from {} in {:.1} s", from.display(), begun.elapsed().as_secs_f64());
 }
 
 /// The biggest set of the copied store: the one a whole precompile filled.
 fn open_stage_copy() -> StageStore {
     let root = bench_dir().join("cache");
-    let sets = enginehook_cache::sets::list(&stage_store::folder(&root)).expect("the copied sets");
+    let sets = enginehook_cache::sets::list(&folders::store(&root)).expect("the copied sets");
     let (set, _) = sets.into_iter().max_by_key(|(_, bytes)| *bytes).expect("a set of translated shaders");
-    StageStore::open(&root, set).expect("open copied stage store")
+    StageStore::open(&folders::shaders(&root), set).expect("open copied stage store")
 }
 
 fn read_list() -> Vec<Record> {
@@ -179,10 +180,9 @@ struct Entry<'a> {
     name: Vec<u16>,
 }
 
-/// The stored stage under `key` as the create would use it (a listed native
-/// replacement in place of the translation), if it is the stage `want`.
+/// The stored stage under `key`, if it is the stage `want`.
 fn stage(shaders: &StageStore, key: &StageKey, want: ShaderStage) -> Option<Arc<[u8]>> {
-    let stage = replace::resolve(key, stages::stored_stage(Some(shaders), key)?).ok()?;
+    let stage = stages::stored_stage(Some(shaders), key)?;
     (stage.stage == want && !stage.dxil.is_empty()).then_some(stage.dxil)
 }
 

@@ -25,6 +25,8 @@
 //!   `STRICT STOP` with seam `rt-native-dxr`.
 
 pub mod arena_geometry;
+#[cfg(feature = "telemetry")]
+pub(crate) mod build_watch;
 pub mod capacity;
 pub mod decode;
 pub mod hit_positions;
@@ -580,6 +582,10 @@ unsafe fn try_build(list: This, count: u32, descs: *const u8) -> Result<(), Refu
                 .built(owner.book(), entry.dest, planned.result, allow_update, &geometries[range.clone()], range.start, kept)
                 .map_err(|refusal| plain(refusal).at(i, planned))?;
         }
+        #[cfg(feature = "telemetry")]
+        let watched = build_watch::sources(entries, geometries);
+        #[cfg(all(feature = "telemetry", feature = "diagnostics"))]
+        build_watch::inputs::ask(owner.book(), list as usize, entries, &watched);
         let mut place = BuildPlace { allocator: AllocatorPlace(allocator, recording), kept };
         allocator.start_again(recording, native);
         // The injected decode, then the builds of the batch's one level, timed
@@ -648,6 +654,8 @@ unsafe fn try_build(list: This, count: u32, descs: *const u8) -> Result<(), Refu
                 count_build(decoded.level, &geometries[decoded.start..end], decoded.flags);
             }
         }
+        #[cfg(feature = "telemetry")]
+        build_watch::recorded(owner.book(), list as usize, false, entries, geometries, watched);
         decoder.finish(native);
         span.end(native);
         Ok(())
@@ -735,5 +743,10 @@ fn try_copy(list: This, dest: u64, source: u64, mode: u32) -> Result<(), (Refusa
     static_indices::copied(dest, source).map_err(|refusal| (refusal, "-"))?;
     enginehook_d3d12::console::list::time_other(list, native, enginehook_d3d12::console::list::TimeOther::AccelCopy);
     enginehook_d3d12::acceleration::record_copy(native, dest, source, CopyMode::Compact)
-        .map_err(|e| (backend(e), "-"))
+        .map_err(|e| (backend(e), "-"))?;
+    #[cfg(feature = "telemetry")]
+    if let Some(owner) = crate::device::owner() {
+        build_watch::copied(owner.book(), list as usize, dest, source);
+    }
+    Ok(())
 }

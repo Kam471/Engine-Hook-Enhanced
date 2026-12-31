@@ -95,7 +95,7 @@ pub(crate) fn dxc_cache() -> Option<PathBuf> {
 }
 
 fn ledger_path() -> Option<PathBuf> {
-    Some(enginehook_host::Config::load().ok()?.cache_dir.join(enginehook_host::layout::DRIVER_NAMES))
+    Some(enginehook_host::Config::load().ok()?.game_data_dir.join(enginehook_host::layout::COMPILED).join(enginehook_host::layout::DRIVER_NAMES))
 }
 
 /// Boot, before the device is made: returns the application name of

@@ -22,6 +22,8 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use enginehook_telemetry::ab_on;
+
 /// One process-wide gauge.
 pub struct Gauge {
     budget: AtomicU64,
@@ -38,7 +40,12 @@ pub struct Gauge {
     spare: AtomicU64,
     /// [`Gauge::used`] when they were read.
     used_at_spare: AtomicU64,
-    /// Bytes held of what the title let go of ([`keep_bound`]).
+    /// Bytes of the sampled-texture heaps when they were read, less the fewest
+    /// they were since the process came to the OS budget; 0 under it.
+    grown_past: AtomicU64,
+    /// [`Gauge::grown_past`]'s fewest bytes; 0 under the OS budget.
+    held_least: AtomicU64,
+    /// Bytes held of what the title let go of ([`keep_rooms`]).
     kept: AtomicU64,
     /// The card is a small one ([`Room::SMALL`]).
     small: AtomicBool,
@@ -49,8 +56,13 @@ pub struct Gauge {
     holes: AtomicU64,
     /// [`Gauge::used`] when it was read.
     used_at_holes: AtomicU64,
+    /// Somebody reads it: what the title may load into holes goes by what fits
+    /// beside the rest, and not by [`share_room`], which knows nothing of that.
+    holes_read: AtomicBool,
     /// Bytes marked to leave the card first ([`Gauge::publish_first_out`]).
     first_out: AtomicU64,
+    /// Nothing the title let go of is to be held ([`Gauge::keep_nothing`]).
+    none_kept: AtomicBool,
 }
 
 /// How often the OS is asked again without news of the budget
@@ -215,20 +227,72 @@ impl LiveMark {
     }
 }
 
-/// The most dropped content that stays on any card ([`keep_bound`]). Replay
-/// of a recorded city flight: the first GiB saves 58 MiB/s of reads, 2.5 GiB
-/// more only 32, and their blocks keep twice the free room.
+/// The part of the free room in the texture heaps that the title is told of in
+/// one frame when nothing is left under the OS budget ([`share_room`]). The room
+/// is read once a second, so this is also how much of it 120 frames can ask for
+/// between two readings: half.
+const HOLE_SHARE: u64 = 256;
+
+/// The bytes of texture heaps that loads without a hole of their size may add
+/// past the OS budget: two 64 MiB blocks. Then the title loads into holes no
+/// more until heaps went back.
+pub const PAST_GROWTH: u64 = 128 << 20;
+
+/// The room of one frame in the holes of the texture heaps, whatever the OS
+/// budget says: the memory is held already, and a texture placed there takes
+/// nothing from the card. Without it a card that other memory filled up to the
+/// OS budget loads no texture although hundreds of MiB lie free in its heaps.
+///
+/// `grown_past`: what the texture heaps grew since the process came to the OS
+/// budget, that is what the loads told here took beside the holes.
+const fn share_room(spare: u64, grown_past: u64) -> u64 {
+    if grown_past >= PAST_GROWTH { 0 } else { spare / HOLE_SHARE }
+}
+
+/// The most bytes of what the title let go of that stay on any card
+/// ([`keep_rooms`]). Replay of a recorded city flight: the first GiB saves
+/// 58 MiB/s of reads, 2.5 GiB more only 32, and their blocks keep twice the
+/// free room.
 ///
 /// It is also a safety limit: the title is told this room is free, and before
 /// any of it comes back a burst of loads may take it all. It must stay under
 /// [`MARGIN_MIN`]: a larger one needs a larger margin first.
-pub const KEEP_MOST: u64 = 1 << 30;
+pub const KEEP_MOST: u64 = 1152 << 20;
+
+/// The largest dropped entry that counts as small content, in bytes on the
+/// card. Below it an entry costs a read of its own and holds almost nothing.
+pub const SMALL_MOST: u64 = 64 << 10;
+
+/// The room small content keeps when the title is at its limit
+/// ([`small_floor`]). Beside [`REUSE_KEEP`] the margin has no room for more.
+pub const SMALL_LEAST: u64 = 160 << 20;
 
 /// The most bytes of shorter textures made in place of longer ones and not
 /// exchanged yet: for that time both are on the card.
 pub const SHRINK_IN_FLIGHT: u64 = 64 << 20;
 
 const _: () = assert!(KEEP_MOST + SHRINK_IN_FLIGHT < MARGIN_MIN);
+// At the limit the title has filled all the free heap room it is told of, and
+// the floor of the small content lies on top.
+const _: () = assert!(SMALL_LEAST + SPARE_MOST + SHRINK_IN_FLIGHT + REUSE_KEEP < MARGIN_MIN);
+
+/// The room of small dropped content (up to [`SMALL_MOST`]) and that of all
+/// the rest the title let go of. A side may use what the other leaves free.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rooms {
+    pub small: u64,
+    pub large: u64,
+}
+
+impl Rooms {
+    /// Nothing stays.
+    pub const NONE: Self = Self { small: 0, large: 0 };
+
+    /// What both sides hold at most together.
+    pub const fn total(self) -> u64 {
+        self.small.saturating_add(self.large)
+    }
+}
 
 /// What stays free under the OS budget, and how much of what the title let go
 /// of may stay, by the card's size.
@@ -276,20 +340,46 @@ const fn spare_beside(room: Room, kept: u64, spare: u64) -> u64 {
     if spare < most { spare } else { most }
 }
 
-/// The most bytes of what the title let go of that stay for its next ask, dropped
-/// content and the levels of a lowered texture together:
-/// the card's [`Room::keep`], a sixth of the title's limit when that is less, and never
-/// more than half of what is free under it. `used` is without the retained
-/// bytes.
+const fn least(a: u64, b: u64) -> u64 {
+    if a < b { a } else { b }
+}
+
+/// `most` bytes, a sixth of the title's limit when that is less, and never
+/// more than half of what is free under it.
+const fn share_of_free(most: u64, budget: u64, used: u64) -> u64 {
+    least(least(most, budget / 6), budget.saturating_sub(used) / 2)
+}
+
+/// The most bytes of what the title let go of that stay for its next ask:
+/// small dropped content on one side, larger content and the levels of a
+/// lowered texture on the other. Together the card's
+/// [`Room::keep`], or [`share_of_free`]
+/// when that is less, a third of it for the small side, and there never less
+/// than [`small_floor`]. `used` is without the retained bytes.
 ///
 /// The title is told the retained bytes as free ([`Gauge::title_used`]), so
 /// what it loads may need them: half stays free for the frame in which it
-/// does, and the bound that follows gives back the rest. At the limit nothing
-/// is retained.
-pub const fn keep_bound(room: Room, budget: u64, used: u64) -> u64 {
-    let share = if budget / 6 < room.keep { budget / 6 } else { room.keep };
-    let free = budget.saturating_sub(used) / 2;
-    if share < free { share } else { free }
+/// does, and the bound that follows gives back the rest. At the limit only
+/// the floor of the small side is retained, inside the margin.
+pub const fn keep_rooms(room: Room, os_budget: u64, budget: u64, used: u64) -> Rooms {
+    let bound = share_of_free(room.keep, budget, used);
+    let (third, floor) = (bound / 3, small_floor(os_budget, budget, used));
+    Rooms { small: if third > floor { third } else { floor }, large: bound - third }
+}
+
+/// What small content keeps however full the card is: [`SMALL_LEAST`], less on
+/// a small card, and never what is not left under the OS budget past
+/// [`REUSE_KEEP`] and the replacements in flight. Nothing when the OS budget
+/// does not cover the margin.
+const fn small_floor(os_budget: u64, budget: u64, used: u64) -> u64 {
+    let left = os_budget.saturating_sub(used).saturating_sub(REUSE_KEEP + SHRINK_IN_FLIGHT);
+    least(least(SMALL_LEAST, budget / 6), left)
+}
+
+/// Whether small content has a room of its own. Measuring build: a flight with
+/// the switch held off keeps one list of 1 GiB by age, as before the rooms.
+pub(crate) fn small_apart() -> bool {
+    ab_on!("kept-small-apart", true)
 }
 
 /// What the engine may not fill: a tenth of the OS budget, at least
@@ -310,7 +400,8 @@ pub const fn margin(room: Room, os_budget: u64) -> u64 {
 }
 
 /// The budget the engine sees: the OS budget less [`margin`], 0 when the OS
-/// budget does not even cover the margin (the reader refuses 0 by name).
+/// budget does not even cover the margin. The backend refuses such a card at the
+/// start; in play it is published as [`NO_ROOM`].
 pub const fn engine_budget(room: Room, os_budget: u64) -> u64 {
     os_budget.saturating_sub(margin(room, os_budget))
 }
@@ -326,6 +417,11 @@ const fn lent(room: Room, first_out: u64) -> u64 {
     let most = if half < LENT_MOST { half } else { LENT_MOST };
     if first_out < most { first_out } else { most }
 }
+
+/// The engine's budget while Windows gives less than the margin: not 0, which
+/// says that nobody published one, and less than the 64 KiB in which the title
+/// counts its room. The title divides its use by it.
+pub const NO_ROOM: u64 = 1;
 
 /// The process's local usage now: the OS usage at the last query moved by
 /// the allocator's heap bytes since then (up or down). Never below 0.
@@ -348,12 +444,16 @@ impl Gauge {
             heap_at_query: AtomicU64::new(0),
             spare: AtomicU64::new(0),
             used_at_spare: AtomicU64::new(0),
+            grown_past: AtomicU64::new(0),
+            held_least: AtomicU64::new(0),
             kept: AtomicU64::new(0),
             small: AtomicBool::new(false),
             windows: AtomicU64::new(0),
             holes: AtomicU64::new(0),
             used_at_holes: AtomicU64::new(0),
+            holes_read: AtomicBool::new(false),
             first_out: AtomicU64::new(0),
+            none_kept: AtomicBool::new(false),
         }
     }
 
@@ -410,7 +510,7 @@ impl Gauge {
         self.heap_at_query.store(heap_now, Ordering::Relaxed);
         self.used.store(os_usage, Ordering::Relaxed);
         self.os_budget.store(os_budget, Ordering::Relaxed);
-        self.budget.store(self.engine_budget(os_budget), Ordering::Relaxed);
+        self.budget.store(self.engine_budget(os_budget).max(NO_ROOM), Ordering::Relaxed);
     }
 
     /// Publish the Windows budget itself, before a governor's ceiling.
@@ -454,9 +554,19 @@ impl Gauge {
         self.used.store(used, Ordering::Relaxed);
     }
 
-    /// Publish the free bytes inside the sampled-texture heaps (once a second).
-    pub fn publish_spare(&self, bytes: u64) {
-        self.used_at_spare.store(self.used(), Ordering::Relaxed);
+    /// Publish the free bytes inside the sampled-texture heaps and the bytes of
+    /// those heaps (once a second).
+    pub fn publish_spare(&self, bytes: u64, held: u64) {
+        let used = self.used();
+        let past = used.saturating_add(REUSE_KEEP) > self.os_budget.load(Ordering::Relaxed);
+        let least = match self.held_least.load(Ordering::Relaxed) {
+            _ if !past => 0,
+            0 => held,
+            least => least.min(held),
+        };
+        self.held_least.store(least, Ordering::Relaxed);
+        self.grown_past.store(if past { held - least } else { 0 }, Ordering::Relaxed);
+        self.used_at_spare.store(used, Ordering::Relaxed);
         self.spare.store(bytes, Ordering::Relaxed);
     }
 
@@ -470,6 +580,7 @@ impl Gauge {
     pub fn publish_holes(&self, bytes: u64) {
         self.used_at_holes.store(self.used(), Ordering::Relaxed);
         self.holes.store(bytes, Ordering::Relaxed);
+        self.holes_read.store(true, Ordering::Relaxed);
     }
 
     /// The room for loads into holes, as last published.
@@ -489,9 +600,23 @@ impl Gauge {
         self.kept.store(bytes, Ordering::Relaxed);
     }
 
-    /// The most of those bytes to hold now ([`keep_bound`]).
-    pub fn keep_bound(&self) -> u64 {
-        keep_bound(self.room(), self.budget(), self.used().saturating_sub(self.kept.load(Ordering::Relaxed)))
+    /// The PC is nearly out of commit, which card memory counts to: from now on
+    /// (`true`) nothing the title let go of is held, as past its limit.
+    pub fn keep_nothing(&self, nothing: bool) {
+        self.none_kept.store(nothing, Ordering::Relaxed);
+    }
+
+    /// The most of those bytes to hold now ([`keep_rooms`]).
+    pub fn keep_rooms(&self) -> Rooms {
+        if self.none_kept.load(Ordering::Relaxed) {
+            return Rooms::NONE;
+        }
+        let used = self.used().saturating_sub(self.kept.load(Ordering::Relaxed));
+        if small_apart() {
+            keep_rooms(self.room(), self.os_budget.load(Ordering::Relaxed), self.budget(), used)
+        } else {
+            Rooms { small: 0, large: share_of_free(1 << 30, self.budget(), used) }
+        }
     }
 
     /// Publish both numbers as they are (tests and the engine-side tests of
@@ -527,28 +652,31 @@ impl Gauge {
     ///
     /// Past the limit by more than that the title still keeps
     /// [`reuse_room`], so an eviction always gives something back. Up to the
-    /// limit that room is the smaller of the two and changes nothing.
+    /// limit that room is the smaller of the two and changes nothing. With
+    /// nothing left under the OS budget it is [`share_room`].
     ///
-    /// With nothing left under the OS budget that room is nothing, and the
-    /// title keeps [`hole_room`] instead: what it evicts it can load again
+    /// With nothing left under the OS budget that room is next to nothing, and the
+    /// title keeps [`hole_room`] as well: what it evicts it can load again
     /// into the holes, without a byte more of the card.
     ///
     /// What the title let go of and is still held does not count: it is given
     /// back when the title needs the room. That takes some frames for the levels
-    /// of a lowered texture, so never more than [`keep_bound`] is left out, also
+    /// of a lowered texture, so never more than [`keep_rooms`] is left out, also
     /// while more than that is on its way back.
     #[inline]
     pub fn title_used(&self) -> u64 {
-        let kept = self.kept.load(Ordering::Relaxed).min(self.keep_bound());
+        let kept = self.kept.load(Ordering::Relaxed).min(self.keep_rooms().total());
         let (all, spare) = (self.used(), spare_beside(self.room(), kept, self.spare()));
         let held = all.saturating_sub(kept).saturating_sub(spare);
         // Heaps made since the room was read took what no hole could.
         let grown = all.saturating_sub(self.used_at_spare.load(Ordering::Relaxed));
-        let room = reuse_room(self.os_budget.load(Ordering::Relaxed), all, spare.saturating_sub(grown));
+        let free = spare.saturating_sub(grown);
+        let share = if self.holes_read.load(Ordering::Relaxed) { 0 } else { share_room(free, self.grown_past.load(Ordering::Relaxed)) };
+        let room = reuse_room(self.os_budget.load(Ordering::Relaxed), all, free).max(share);
         // The same for the holes: a heap made since they were read took that room.
         let grown = all.saturating_sub(self.used_at_holes.load(Ordering::Relaxed));
         let holes = self.holes.load(Ordering::Relaxed).saturating_sub(grown);
-        held.min(self.budget().saturating_sub(if room > holes { room } else { holes }))
+        held.min(self.budget().saturating_sub(room.max(holes)))
     }
 }
 
@@ -579,6 +707,18 @@ mod tests {
         assert_eq!((g.budget(), g.used()), (0, 0));
         g.publish(8 << 30, 1 << 30);
         assert_eq!((g.budget(), g.used()), (8 << 30, 1 << 30));
+    }
+
+    #[test]
+    fn nothing_is_kept_while_the_pc_is_nearly_out_of_memory() {
+        let g = Gauge::new();
+        g.publish_query(15 * GIB, 5 * GIB, 5 * GIB);
+        g.publish_kept(GIB / 2);
+        assert_eq!((g.keep_rooms().total(), g.title_used()), (KEEP_MOST, 5 * GIB - GIB / 2));
+        g.keep_nothing(true);
+        assert_eq!((g.keep_rooms().total(), g.title_used()), (0, 5 * GIB), "what is held counts until it is gone");
+        g.keep_nothing(false);
+        assert_eq!(g.keep_rooms().total(), KEEP_MOST);
     }
 
     #[test]
@@ -644,14 +784,14 @@ mod tests {
         // At the title's limit, 200 MiB of it free inside texture heaps.
         g.publish_query(os, engine_budget(Room::USUAL, os), 9 * GIB);
         assert_eq!(g.title_used(), g.budget());
-        g.publish_spare(200 << 20);
+        g.publish_spare(200 << 20, 4 * GIB);
         assert_eq!(g.budget() - g.title_used(), 200 << 20);
         assert_eq!(g.used(), g.budget(), "the reserve still sees what is held");
         // The room is gone and heaps were made: no room, from any stale figure.
         g.publish_heap(9 * GIB + (200 << 20));
         assert_eq!(g.title_used(), g.budget());
         // However much is free, the process stays under the OS budget.
-        g.publish_spare(8 * GIB);
+        g.publish_spare(8 * GIB, 4 * GIB);
         assert!(g.budget() + SPARE_MOST <= os - MARGIN_MIN / 2);
         assert_eq!(g.title_used(), g.used() - SPARE_MOST);
         g.publish(GIB, 0);
@@ -675,7 +815,7 @@ mod tests {
         for os in [7 * GIB, 11 * GIB, 12 * GIB + 700 * MIB, 15 * GIB, 22 * GIB + 512 * MIB] {
             for spare in [0, 5 * MIB, 200 * MIB, SPARE_MOST, 3 * GIB] {
                 let g = Gauge::new();
-                g.publish_spare(spare);
+                g.publish_spare(spare, 4 * GIB);
                 let mut used = 0;
                 while used <= engine_budget(Room::USUAL, os) {
                     g.publish_query(os, used, used);
@@ -696,17 +836,18 @@ mod tests {
                 g.publish_query(os, used, used);
                 let mut last = 0;
                 for spare in [0, 5 * MIB, 200 * MIB, SPARE_MOST, 3 * GIB] {
-                    g.publish_spare(spare);
+                    g.publish_spare(spare, 4 * GIB);
                     let now = room(&g);
                     assert!(now >= room_before(&g).max(last), "never less than before, nor less for more free room");
                     if used + REUSE_KEEP < os && spare > 0 {
                         assert!(now > 0, "os {os} used {used} spare {spare}");
                     }
-                    if now > room_before(&g) {
+                    let holes = spare.min(SPARE_MOST) / HOLE_SHARE;
+                    if now > room_before(&g).max(holes) {
                         assert!(used + now + REUSE_KEEP <= os, "a load that fits no hole stays under the OS budget");
                     }
                     if used >= os {
-                        assert_eq!(now, 0, "past the OS budget nothing is added");
+                        assert_eq!(now, holes, "past the OS budget only the holes, a part a frame");
                     }
                     last = now;
                 }
@@ -719,30 +860,83 @@ mod tests {
     fn a_budget_windows_lowers_in_play_leaves_room_only_under_it() {
         let g = Gauge::new();
         g.publish_query(14 * GIB + 600 * MIB, 12 * GIB + 300 * MIB, 0);
-        g.publish_spare(700 * MIB);
+        g.publish_spare(700 * MIB, 4 * GIB);
         assert_eq!(room(&g), room_before(&g));
         // Another program takes 1.9 GiB: over the limit, under the budget.
         g.publish_query(12 * GIB + 700 * MIB, 12 * GIB + 300 * MIB, 0);
-        assert_eq!((room_before(&g), room(&g)), (0, 0), "400 MiB under the budget is what is kept");
+        assert_eq!((room_before(&g), room(&g)), (0, 700 * MIB / HOLE_SHARE), "400 MiB under the budget is what is kept");
         g.publish_query(13 * GIB, 12 * GIB + 300 * MIB, 0);
         assert_eq!((room_before(&g), room(&g)), (0, 106 * MIB), "half of the 212 MiB left past it");
         // Then more than the process holds.
         g.publish_query(12 * GIB, 12 * GIB + 300 * MIB, 0);
+        assert_eq!(room(&g), 700 * MIB / HOLE_SHARE, "the holes alone");
+    }
+
+    /// The holes hold no texture of the size that is asked, so each load makes
+    /// a heap: they end at two, and heaps that go back make room for new ones.
+    #[test]
+    fn past_the_os_budget_the_texture_heaps_grow_by_two_blocks_at_most() {
+        let block = 64 * MIB;
+        let g = Gauge::new();
+        let os = 7 * GIB;
+        let read = |used, held| {
+            g.publish_query(os, used, 0);
+            g.publish_spare(400 * MIB, held);
+            room(&g) > 0
+        };
+        assert!(read(os - GIB, GIB), "under the budget nothing is measured");
+        assert!(read(os + GIB, 3 * GIB), "other memory came: this is where the growth starts");
+        assert!(read(os + GIB + block, 3 * GIB + block));
+        assert!(!read(os + GIB + 2 * block, 3 * GIB + 2 * block));
+        assert!(!read(os + 3 * GIB, 3 * GIB + 2 * block));
+        assert!(read(os + GIB, 3 * GIB + block), "one went back");
+        assert!(read(os, 3 * GIB - 4 * block));
+        assert!(!read(os, 3 * GIB - 2 * block), "counted from the fewest");
+        assert!(read(os - GIB, 4 * GIB) && read(os, 4 * GIB), "room in between: from the start");
+        // A heap made since the reading takes its bytes off at once.
+        g.publish_heap(400 * MIB);
         assert_eq!(room(&g), 0);
     }
 
     #[test]
     fn the_room_for_dropped_content_is_a_share_and_half_of_what_is_free() {
-        assert_eq!(keep_bound(Room::USUAL, 20 * GIB, 0), KEEP_MOST);
-        assert_eq!(keep_bound(Room::USUAL, 3 * GIB, 0), GIB / 2, "a sixth of the limit");
-        assert_eq!(keep_bound(Room::USUAL, 12 * GIB, 11 * GIB), GIB / 2, "half of what is free");
-        assert_eq!(keep_bound(Room::USUAL, 12 * GIB, 12 * GIB), 0);
-        assert_eq!(keep_bound(Room::USUAL, 12 * GIB, 13 * GIB), 0, "past the limit");
+        let rooms = |budget, used| keep_rooms(Room::USUAL, budget + MARGIN_MIN, budget, used);
+        let of = |small, large| Rooms { small: small * MIB, large: large * MIB };
+        assert_eq!(rooms(20 * GIB, 0), of(384, 768));
+        assert_eq!(rooms(20 * GIB, 0).total(), KEEP_MOST);
+        assert_eq!(rooms(6 * GIB, 0).total(), GIB, "a sixth of the limit");
+        assert_eq!(rooms(12 * GIB, 12 * GIB - 1800 * MIB), of(300, 600), "half of what is free");
         // What is held already does not count against itself.
         let g = Gauge::new();
-        g.publish(12 * GIB, 11 * GIB + GIB / 2);
+        g.publish_query(13 * GIB + GIB / 2, 12 * GIB - 800 * MIB, 0);
         g.publish_kept(GIB);
-        assert_eq!(g.keep_bound(), 3 * GIB / 4);
+        assert_eq!(g.keep_rooms(), of(304, 608));
+    }
+
+    #[test]
+    fn small_content_keeps_its_floor_on_a_full_card_and_never_past_the_os_budget() {
+        let rooms = |os, used| keep_rooms(Room::USUAL, os, engine_budget(Room::USUAL, os), used);
+        let floor = Rooms { small: SMALL_LEAST, large: 0 };
+        for os in [7 * GIB, 11 * GIB, 12 * GIB + 700 * MIB, 15 * GIB, 22 * GIB + 512 * MIB] {
+            let limit = engine_budget(Room::USUAL, os);
+            assert_eq!(rooms(os, limit), floor, "at the limit");
+            assert_eq!(rooms(os, limit + SPARE_MOST), floor, "all the free heap room taken as well");
+            // The floor is on top: the large side has what the bound gives it.
+            assert_eq!(rooms(os, limit - 600 * MIB), Rooms { small: SMALL_LEAST, large: 200 * MIB });
+            // Past the limit it goes before the OS budget is reached.
+            let mut used = limit;
+            while used <= os + GIB {
+                let kept = rooms(os, used).total();
+                assert!(kept == 0 || used + kept + SHRINK_IN_FLIGHT + REUSE_KEEP <= os, "os {os} used {used}");
+                used += 50 * MIB;
+            }
+            assert_eq!(rooms(os, os), Rooms::NONE);
+        }
+        // A budget that does not cover the margin, or that leaves next to nothing.
+        for os in [0, GIB, MARGIN_MIN] {
+            assert_eq!(rooms(os, 0), Rooms::NONE);
+        }
+        assert!(rooms(MARGIN_MIN + 60 * MIB, 0).small <= 10 * MIB, "a sixth of the limit");
     }
 
     #[test]
@@ -753,10 +947,15 @@ mod tests {
         assert_eq!(g.title_used(), 9 * GIB + GIB / 2);
         assert_eq!(g.used(), 10 * GIB, "the reserve still sees what is held");
         // More than the bound is on its way back and not there yet.
-        for kept in [GIB, 2 * GIB, 11 * GIB] {
+        for kept in [KEEP_MOST, 2 * GIB, 11 * GIB] {
             g.publish_kept(kept);
-            assert_eq!(g.title_used(), 9 * GIB, "kept {kept}");
+            assert_eq!(g.title_used(), 10 * GIB - KEEP_MOST, "kept {kept}");
         }
+        // At the limit the floor of the small content is free to it as well.
+        let limit = engine_budget(Room::USUAL, 15 * GIB);
+        g.publish_query(15 * GIB, limit + SMALL_LEAST, 0);
+        g.publish_kept(SMALL_LEAST);
+        assert_eq!(g.title_used(), limit);
         g.publish_query(15 * GIB, 0, 0);
         assert_eq!(g.title_used(), 0, "never wraps");
     }
@@ -766,15 +965,19 @@ mod tests {
     #[test]
     fn all_the_room_told_at_once_stays_under_the_os_budget() {
         for os in [7 * GIB, 11 * GIB, 12 * GIB + 700 * MIB, 15 * GIB, 22 * GIB + 512 * MIB] {
-            for kept in [0, 100 * MIB, GIB / 2, GIB, 3 * GIB] {
+            for kept in [0, 100 * MIB, SMALL_LEAST, GIB / 2, KEEP_MOST, 3 * GIB] {
                 for spare in [0, 200 * MIB, 500 * MIB, SPARE_MOST, 3 * GIB] {
                     let mut used = kept;
                     while used + SHRINK_IN_FLIGHT <= os {
                         let g = Gauge::new();
                         g.publish_query(os, used, used);
-                        g.publish_spare(spare);
+                        g.publish_spare(spare, 4 * GIB);
                         g.publish_kept(kept);
-                        assert!(used + room(&g) + SHRINK_IN_FLIGHT <= os, "os {os} used {used} kept {kept} spare {spare}");
+                        let holes = spare.min(SPARE_MOST) / HOLE_SHARE;
+                        assert!(
+                            used + room(&g) + SHRINK_IN_FLIGHT <= os || room(&g) <= holes,
+                            "os {os} used {used} kept {kept} spare {spare}"
+                        );
                         used += 100 * MIB;
                     }
                 }
@@ -783,12 +986,12 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_that_loads_half_the_free_room_stays_inside_the_limit() {
+    fn a_frame_that_loads_half_the_free_room_stays_inside_the_limit_and_the_floor() {
         let budget = engine_budget(Room::USUAL, 15 * GIB);
         let mut used = 0;
         while used <= budget {
-            let after = used + keep_bound(Room::USUAL, budget, used) + (budget - used) / 2;
-            assert!(after <= budget, "used {used}");
+            let after = used + keep_rooms(Room::USUAL, 15 * GIB, budget, used).total() + (budget - used) / 2;
+            assert!(after <= budget + SMALL_LEAST, "used {used}");
             used += 100 * MIB;
         }
     }
@@ -800,8 +1003,8 @@ mod tests {
     fn with_nothing_left_under_the_budget_the_holes_are_still_room() {
         let g = Gauge::new();
         g.publish_query(8637 * MIB, 8500 * MIB, 6000 * MIB);
-        g.publish_spare(880 * MIB);
-        assert_eq!((g.left(), room(&g)), (0, 0), "what the title was told: nothing it dropped comes back");
+        g.publish_spare(880 * MIB, 4 * GIB);
+        assert_eq!((g.left(), room(&g)), (0, SPARE_MOST / HOLE_SHARE), "next to nothing of what it dropped comes back");
         g.publish_holes(HOLE_ROOM);
         assert_eq!(room(&g), HOLE_ROOM);
         assert_eq!(g.used(), 8500 * MIB, "the reserve still sees what is held");
@@ -809,10 +1012,10 @@ mod tests {
         g.publish_heap(6000 * MIB + 16 * MIB);
         assert_eq!(room(&g), HOLE_ROOM - 16 * MIB);
         g.publish_heap(6064 * MIB);
-        assert_eq!(room(&g), 0);
+        assert_eq!(room(&g), 0, "and the share without a reading is not added");
         // Where the budget has more room than that, it is the room as before.
         g.publish_query(9400 * MIB, 8500 * MIB, 6064 * MIB);
-        g.publish_spare(880 * MIB);
+        g.publish_spare(880 * MIB, 4 * GIB);
         g.publish_holes(HOLE_ROOM);
         assert_eq!(room(&g), room_before_holes(&g));
         assert!(room(&g) > HOLE_ROOM);
@@ -822,7 +1025,7 @@ mod tests {
     fn room_before_holes(g: &Gauge) -> u64 {
         let other = Gauge::new();
         other.publish_query(g.os_budget.load(Ordering::Relaxed), g.used(), 0);
-        other.publish_spare(g.spare());
+        other.publish_spare(g.spare(), 4 * GIB);
         room(&other)
     }
 
@@ -950,17 +1153,18 @@ mod tests {
                         let g = Gauge::new();
                         g.set_small_card(true);
                         g.publish_query(os, used, used);
-                        g.publish_spare(spare);
+                        g.publish_spare(spare, 3 * GIB);
                         g.publish_kept(kept);
                         let now = room(&g);
+                        let holes = spare / HOLE_SHARE;
                         if used + SHRINK_IN_FLIGHT <= os {
-                            assert!(used + now + SHRINK_IN_FLIGHT <= os, "os {os} used {used} kept {kept} spare {spare}");
+                            assert!(used + now + SHRINK_IN_FLIGHT <= os || now <= holes, "os {os} used {used} kept {kept} spare {spare}");
                         }
                         if kept == 0 && spare > 0 && used + REUSE_KEEP < os {
                             assert!(now > 0, "an eviction gives room: os {os} used {used} spare {spare}");
                         }
                         if used >= os + kept {
-                            assert_eq!(now, 0, "past the OS budget nothing is added");
+                            assert!(now <= holes, "past the OS budget only the holes, a part a frame");
                         }
                         used += 50 * MIB;
                     }
@@ -994,8 +1198,8 @@ mod tests {
         g.set_small_card(true);
         g.publish_windows_budget(os);
         g.publish_query(os - 256 * MIB, os - 300 * MIB, 0);
-        g.publish_spare(384 * MIB);
-        assert_eq!((g.left(), room(&g)), (0, 0));
+        g.publish_spare(384 * MIB, 3 * GIB);
+        assert_eq!((g.left(), room(&g)), (0, 384 * MIB / HOLE_SHARE));
         g.publish_holes(HOLE_ROOM);
         assert_eq!(room(&g), HOLE_ROOM);
         assert!(g.critical(), "and it is full all the same");

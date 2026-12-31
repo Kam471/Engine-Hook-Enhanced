@@ -37,6 +37,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::Interface;
 
+use crate::idle::Left;
 use super::inputs::held;
 use super::surfaces;
 use crate::descriptor::identity::{self, IdentityHeap};
@@ -330,7 +331,7 @@ struct Ours {
     seen: *const u32,
     now: Option<Kept>,
     set: u32,
-    old: Vec<(u64, Kept)>,
+    old: Left<Kept>,
     failed: bool,
 }
 
@@ -406,7 +407,7 @@ impl Ours {
             heap.device().CreateUnorderedAccessView(&seen, None, Some(&view), heap.visible_cpu(SEEN_SLOT));
             seen
         };
-        Ok(Ours { _told: told, words: words.cast(), _seen: seen, seen: numbers.cast(), now: None, set: 0, old: Vec::new(), failed: false })
+        Ok(Ours { _told: told, words: words.cast(), _seen: seen, seen: numbers.cast(), now: None, set: 0, old: Left::new(), failed: false })
     }
 
     /// What a pass left: how often, the size it met, four things it saw.
@@ -431,7 +432,7 @@ impl Ours {
         }
     }
 
-    fn resize(&mut self, heap: &IdentityHeap, size: [u32; 2], now: u64) -> Result<(), String> {
+    fn resize(&mut self, heap: &IdentityHeap, size: [u32; 2]) -> Result<(), String> {
         let texture = |format| {
             let desc = D3D12_RESOURCE_DESC {
                 Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
@@ -461,7 +462,7 @@ impl Ours {
             }
         }
         if let Some(old) = self.now.replace(Kept { textures, size }) {
-            self.old.push((now, old));
+            self.old.push(old);
         }
         SIZE[0].store(size[0], Release);
         SIZE[1].store(size[1], Release);
@@ -496,9 +497,9 @@ pub(super) fn picture(render: [u32; 2], now: u64) -> Option<Trace> {
         }
     }
     let ours = ours.as_mut()?;
-    ours.old.retain(|(since, _)| now < since + super::rays::GONE);
+    ours.old.sweep();
     if ours.now.as_ref().is_none_or(|kept| kept.size != render) && !ours.failed {
-        if let Err(why) = ours.resize(heap, render, now) {
+        if let Err(why) = ours.resize(heap, render) {
             tracing::warn!("max ray tracing: without its own passes: {why}");
             ours.failed = true;
         }

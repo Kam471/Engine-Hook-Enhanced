@@ -3,6 +3,7 @@
 //! what the title's scripts are told of the cap is answered here.
 
 mod install;
+mod rate;
 #[cfg(test)]
 mod tests;
 
@@ -37,6 +38,9 @@ extern "system" fn title_state(machine: usize, state: i32, event: usize, kind: i
             tracing::error!(reason = name, "frame-start: the frame cap could not hold a frame");
             stop(SEAM, HOLD_FAILED);
         }
+        if in_game {
+            rate::frame();
+        }
     }
     let address = match ORIGINAL.load(Ordering::Acquire) {
         0 => stop(SEAM, NOT_INSTALLED),
@@ -47,18 +51,15 @@ extern "system" fn title_state(machine: usize, state: i32, event: usize, kind: i
     original(machine, state, event, kind)
 }
 
-/// In place of the title's "frames per second of the cap": the user's cap now.
+/// In place of the title's "frames per second of the cap": the user's cap now,
+/// or the rate the game runs at without one.
 extern "system" fn cap_reader() -> usize {
-    whole_fps(pacer::cap_period_ns()) as usize
+    pacer::cap_period_ns().map_or_else(rate::now, whole_fps) as usize
 }
 
-/// The rate the title is told: the cap rounded up, its own ceiling without one.
-pub fn whole_fps(period_ns: Option<i64>) -> u32 {
-    use crate::pacing::CEILING;
-    match period_ns {
-        // A whole cap's own period is cut to a nanosecond: 1e12 over it is a
-        // hair above the number, never the next one.
-        Some(ns) if ns > 0 => ((1_000_000_000_000 / ns + 990) / 1000).min(i64::from(CEILING)) as u32,
-        _ => CEILING,
-    }
+/// The rate the title is told of a cap: rounded up.
+pub fn whole_fps(period_ns: i64) -> u32 {
+    // A whole cap's own period is cut to a nanosecond: 1e12 over it is a hair
+    // above the number, never the next one.
+    ((1_000_000_000_000 / period_ns.max(1) + 990) / 1000).min(i64::from(crate::pacing::CEILING)) as u32
 }

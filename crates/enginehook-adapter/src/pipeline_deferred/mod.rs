@@ -10,11 +10,15 @@
 //! - its draw setup, at the test that leaves the draw out, runs the title's own
 //!   create of a put-off entry first (`hooks::missing`), and the draw is made.
 //!
+//! The first draw that finds the title's own create not begun runs it, if the
+//! process holds the pipeline (an earlier session drew with it, so it was made
+//! before play): then nothing is left out and nothing waits for the driver.
+//!
 //! A put-off entry is never a reason to leave a draw out. The title waits at the
 //! end of its load until every create it posted has ended, and counts on it: it
 //! draws the tables its lights are read from once, in the first frame of play,
-//! and never looks whether they were drawn. Only an entry whose create the title
-//! itself still has under way is left out, as the title does.
+//! and never looks whether they were drawn. Only a draw with a pipeline the
+//! process has yet to make is left out, as the title does.
 //!
 //! While the title takes its off-screen portrait it waits, in a loop, until the
 //! entry is created. That loop runs the create itself (`hooks::portrait_wait`).
@@ -50,6 +54,11 @@ counters! {
     pub MISSING = "pipeline/missing";
     // Draws that made a put-off pipeline, or waited for the draw that did; timed.
     pub WANTED = "pipeline/wanted";
+    // Creates of the title a draw ran before their job did, if the process held
+    // the pipeline; those that go on to MISSING found that it did not. Timed.
+    pub TRIED = "pipeline/tried-at-draw";
+    // Draws that waited for another one's try; timed.
+    pub WAITED = "pipeline/waited-for-try";
     // Creates the portrait ran, or waited for, on its own thread.
     pub PORTRAIT = "pipeline/portrait-create";
 }

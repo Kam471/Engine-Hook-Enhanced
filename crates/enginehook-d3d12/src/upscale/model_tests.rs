@@ -55,6 +55,23 @@ fn a_model_runs_only_where_the_dll_checks_say_so() {
     assert_eq!(first([false; 4]), None);
 }
 
+/// Where the DLL has nothing for the GPU, the SDK's list of versions decides.
+#[test]
+fn a_card_without_any_fsr4_is_refused_and_one_with_the_drivers_goes_on() {
+    let listed = |names: &[&str]| Ok(names.iter().map(|name| Provider { id: 1, name: (*name).to_owned() }).collect());
+    for model in [Model::Auto, Model::Int8, Model::Int8Lite] {
+        for none in [&["3.1.6", "2.3.4"][..], &[]] {
+            assert_eq!(without_the_dlls(model, listed(none)), Err(CARD_UNSUPPORTED), "{model:?} {none:?}");
+        }
+    }
+    let driver = || listed(&["FSR 4.2.0 *", "3.1.6"]);
+    assert_eq!(without_the_dlls(Model::Auto, driver()), Ok(AUTO_DRIVER));
+    assert_eq!(without_the_dlls(Model::Int8Lite, driver()), Err(MODEL_UNSUPPORTED), "the driver's has no such model");
+    // A question that failed is not a card without FSR 4: the create answers.
+    assert_eq!(without_the_dlls(Model::Auto, Err(3)), Ok(AUTO_NOT_TOLD));
+    assert_eq!(without_the_dlls(Model::Int8, Err(3)), Err(MODEL_UNSUPPORTED));
+}
+
 /// A tiny fake effect module: the row's table, provider objects and vtables
 /// in host memory at small RVAs.
 struct FakeModule {
@@ -159,9 +176,9 @@ fn the_vendored_dll_is_the_known_build_and_lite_can_be_forced() {
 fn the_first_start_asks_the_dll_and_a_missing_dll_is_a_refusal() {
     let device = crate::texture::gpu_detile::tests::warp_device();
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/fidelityfx-sdk-2.4.0/Kits/FidelityFX/signedbin");
-    let answer = offer(&dir, &device);
+    let answer = offer(&dir, &device, true);
     println!("software device: {answer:?}");
-    assert!(matches!(answer, Ok(Offer::Shipped { .. })), "{answer:?}");
-    assert_eq!(offer(&dir, &device), answer);
-    assert_eq!(offer(&dir.join("absent"), &device), Err(super::super::ffx::UPSCALER_MISSING));
+    assert_eq!(answer, Ok(Offer::Nothing));
+    assert_eq!(offer(&dir, &device, true), answer, "the DLLs load again after they were unloaded");
+    assert_eq!(offer(&dir.join("absent"), &device, true), Err(super::super::ffx::UPSCALER_MISSING));
 }

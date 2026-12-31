@@ -43,6 +43,7 @@ fn silent(origin: Origin) -> Sdk {
         loader: PathBuf::new(),
         upscaler: PathBuf::new(),
         upscaler_version: None,
+        loader_base: 0,
         upscaler_base: 0,
         upscaler_blake3: String::new(),
         origin,
@@ -106,7 +107,7 @@ fn the_signed_sdk_creates_an_fsr4_context() {
     let device = crate::device::open(crate::device::AdapterRequest::Default, crate::device::DeviceRequirements::NATIVE) // card-check: allow(inside the card test)
         .expect("a device");
     let plan = CreatePlan { flags: 1 | 8, max_render: (1706, 960), max_upscale: (2560, 1440), version: 0x0100_1001 };
-    for version in sdk.versions(device.device()) {
+    for version in sdk.versions(device.device()).expect("the SDK's list") {
         println!("offered {} id={:#x}", version.name, version.id);
     }
     let (context, provider) = sdk.create(device.device(), &plan).expect("an FSR 4 context");

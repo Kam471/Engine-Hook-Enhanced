@@ -5,14 +5,14 @@
 //!
 //! Counting opens the driver's files, and the driver of a game that starts
 //! must find them free. So a start first ends the count and waits until its
-//! file is closed ([`release`]).
+//! file is closed ([`release`]). The count of what is left to pack again
+//! ([`super::repack`]) reads the converted files under the same rule ([`held`]).
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 
 use enginehook_d3d12::pipeline::{self, DriverFile};
-use enginehook_host::layout;
 
 /// A count has to end.
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -33,11 +33,17 @@ pub(super) fn allow() {
     STOP.store(false, Relaxed);
 }
 
+/// What `read` finds in files a game that starts must find free; `None` once a start
+/// has asked for them.
+pub(super) fn held<T>(read: impl FnOnce() -> T) -> Option<T> {
+    let _open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+    (!STOP.load(Relaxed)).then(read)
+}
+
 /// The RAM a clean cache frees; for a thread that may wait for the disk. A
 /// cache that cannot be read offers nothing: it costs no more than RAM.
 pub(super) fn look(cache: &Path) -> u64 {
-    let _open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
-    pipeline::driver_files(&cache.join(layout::CONVERTED), &STOP).map_or(0, |files| freed(&files))
+    held(|| pipeline::driver_files(cache, &STOP).map_or(0, |files| freed(&files))).unwrap_or(0)
 }
 
 fn freed(files: &[DriverFile]) -> u64 {

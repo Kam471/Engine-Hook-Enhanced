@@ -188,7 +188,7 @@ impl Run<'_> {
     }
 
     /// The resource a binding names. One of the heap has its number for slot.
-    fn named(&self, on: Binding, lane: usize) -> usize {
+    pub(super) fn named(&self, on: Binding, lane: usize) -> usize {
         match (on.index, &self.p.resources[on.resource.0 as usize].bound) {
             (Some(v), Bound::Heap) => self.value(v, lane)[0] as usize,
             (None, _) => on.resource.0 as usize,

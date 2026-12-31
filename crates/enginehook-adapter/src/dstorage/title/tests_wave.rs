@@ -76,6 +76,24 @@ fn parallel_decode_completes_every_status_after_its_reads() {
     }
 }
 
+/// A file that was taken out is read from its rest, where its bytes are at other
+/// offsets; a read that was not kept fails by name.
+#[test]
+fn a_file_that_was_taken_out_is_read_from_its_rest() {
+    let (_dir, archive, rest) = crate::dstorage::rest::tests::kept();
+    let mut file = com::File::taken_out(rest);
+    let file: *mut std::ffi::c_void = (&raw mut file).cast();
+    let mut out = [vec![0; 0x1000], vec![0; 16]];
+    let [page, slot] = &mut out;
+    let requests = [request(file, 0, 0x1_4000, 0x1000, page), request(file, 0, 0x1_0000, 16, slot)];
+    run(&requests.each_ref().map(|r| read_command(file, r)), &ProofCell::default()).expect("both are kept");
+    assert!(out[0] == archive[0x1_4000..0x1_5000] && out[1] == archive[0x1_0000..0x1_0010]);
+    let mut packed = vec![0; 16];
+    let failed = run(&[read_command(file, &request(file, 0, 0x1_0010, 16, &mut packed))], &ProofCell::default()).unwrap_err();
+    assert_eq!(failed.refusal, crate::dstorage::rest::NOT_KEPT);
+    com::our_file(file).unwrap().close();
+}
+
 /// BCPack and zlib + BCPack reads of every BC format in one batch decode on
 /// the pool to the kept bytes.
 #[test]
@@ -196,4 +214,33 @@ fn no_source_buffer_stays_with_the_ring() {
     commands.insert(50, read_command(rig.file, &request(rig.file, options::ZLIB, bad_at, 64, &mut bad)));
     run(&commands, &ProofCell::default()).expect_err("a corrupt stream does not land");
     assert_eq!(held(), 0);
+}
+
+#[test]
+fn gpu_stream_decodes_into_scratch_and_drains_when_upload_fails() {
+    let data = streams(1);
+    let rig = rig(&data.file);
+    let (offset, size) = data.spans[0];
+    let mut token = vec![0x5au8; data.raws[0].len()];
+    let req = request(rig.file, options::ZLIB, offset, size, &mut token);
+    let stream = Command::Stream {
+        read: decode(&req).unwrap(),
+        file: rig.file.cast::<com::File>().cast_const(),
+        key: enginehook_core::resources::Key { index: u32::MAX, generation: 0 },
+        offset: 0,
+    };
+    let proof = ProofCell::default();
+    // No device is installed in this file-only fixture.
+    run(&[stream], &proof).expect_err("no upload is possible");
+    assert!(token.iter().all(|&b| b == 0x5a));
+    assert!(proof.read().is_none());
+    CONTEXT.with_borrow(|cell| {
+        let ctx = cell.as_ref().unwrap();
+        assert_eq!(ctx.staging_bytes, 0);
+        assert_eq!(ctx.issued, ctx.retired);
+        assert_eq!(&ctx.slots[0].decoded[..data.raws[0].len()], data.raws[0].as_slice());
+    });
+    // A normal CPU read must be able to reuse that same slot immediately.
+    run(&[read_command(rig.file, &req)], &proof).unwrap();
+    assert_eq!(token, data.raws[0]);
 }

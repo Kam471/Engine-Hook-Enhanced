@@ -14,6 +14,7 @@ use std::fmt::Write as _;
 
 use enginehook_text::{m, t};
 
+use crate::achievements::pictures::Picture;
 use crate::menu_view::{Align, Area, Font, Shape, Tone};
 
 /// The corner of the output the counter stands in.
@@ -145,12 +146,14 @@ pub enum Level {
 /// The counter's figures; `None`: not known yet.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rates {
-    /// The mean time of the last second's frames, milliseconds.
+    /// The mean time of the last second's frames, milliseconds: the game's own,
+    /// without generated ones.
     pub ms: Option<f32>,
+    /// Pictures a second on the screen, generated ones among them; `None`
+    /// without Frame Generation.
+    pub shown: Option<f32>,
     /// Frames a second over the slowest hundredth of the last minute.
     pub low: Option<f32>,
-    /// The frames shown for one of the game's, while some are generated.
-    pub shown: Option<f32>,
 }
 
 /// Something the port says for a while.
@@ -170,11 +173,15 @@ pub enum Notice {
     Saved(String),
     /// A frame log was not written.
     NotSaved,
+    /// This achievement ([`crate::achievements`]) was unlocked now.
+    Unlocked { id: u32 },
+    /// So many were in the loaded save, not kept until now.
+    Found { count: u32 },
 }
 
 impl Notice {
     /// Kinds of notice: each keeps the width of its own value.
-    const KINDS: usize = 7;
+    const KINDS: usize = 9;
 
     const fn kind(&self) -> usize {
         match self {
@@ -185,6 +192,8 @@ impl Notice {
             Notice::Recording { .. } => 4,
             Notice::Saved(_) => 5,
             Notice::NotSaved => 6,
+            Notice::Unlocked { .. } => 7,
+            Notice::Found { .. } => 8,
         }
     }
 
@@ -192,7 +201,7 @@ impl Notice {
     const fn tone(&self) -> Tone {
         match self {
             Notice::Compiling { .. } | Notice::Pipelines { .. } | Notice::Loading { .. } => Tone::Accent,
-            Notice::Ready | Notice::Saved(_) => Tone::Now,
+            Notice::Ready | Notice::Saved(_) | Notice::Unlocked { .. } | Notice::Found { .. } => Tone::Now,
             Notice::Recording { .. } => Tone::Bad,
             Notice::NotSaved => Tone::Warn,
         }
@@ -226,6 +235,14 @@ impl Notice {
                 t::HUD_SAVED
             }
             Notice::NotSaved => t::HUD_NOT_SAVED,
+            Notice::Unlocked { id } => {
+                match crate::achievements::by_id(*id) {
+                    Some(known) => value.push_str(known.name.get()),
+                    None => _ = write!(value, "#{id}"),
+                }
+                t::HUD_UNLOCKED
+            }
+            Notice::Found { count } => return (Cow::Owned(m::hud_found(*count)), value),
         };
         (Cow::Borrowed(label.get()), value)
     }
@@ -340,16 +357,21 @@ fn template(text: &str, least: &str) -> String {
 /// top corner.
 struct Plate {
     wide: f32,
+    high: f32,
     shapes: Vec<Shape>,
 }
 
 impl Plate {
     fn new() -> Plate {
-        Plate { wide: 0.0, shapes: Vec::new() }
+        Plate { wide: 0.0, high: PLATE, shapes: Vec::new() }
     }
 
     fn text(&mut self, x: f32, align: Align, most: f32, font: Font, tone: Tone, text: impl Into<Cow<'static, str>>) {
-        self.shapes.push(Shape::Text { x, y: BASE, align, most, font, tone, text: text.into() });
+        self.line(x, BASE, align, most, (font, tone), text);
+    }
+
+    fn line(&mut self, x: f32, y: f32, align: Align, most: f32, (font, tone): (Font, Tone), text: impl Into<Cow<'static, str>>) {
+        self.shapes.push(Shape::Text { x, y, align, most, font, tone, text: text.into() });
     }
 }
 
@@ -364,10 +386,12 @@ fn figure(value: Option<f32>, decimals: usize) -> String {
 fn counter(level: Level, rates: Rates, measure: &mut dyn FnMut(Font, &str) -> f32) -> Plate {
     let fps = rates.ms.filter(|ms| *ms > 0.0).map(|ms| 1000.0 / ms);
     let low: Cow<'static, str> = Cow::Borrowed(t::HUD_LOW.get());
-    let mut parts: Vec<(String, &str, Cow<'static, str>)> = vec![(figure(fps, 0), "000", Cow::Borrowed("FPS"))];
-    // The game's own rate first, it is what the hands feel; then the shown one.
-    if let Some(shown) = rates.shown {
-        parts.push((figure(fps.map(|fps| fps * shown), 0), "000", Cow::Borrowed(t::HUD_SHOWN.get())));
+    let mut parts: Vec<(String, &str, Cow<'static, str>)> = Vec::with_capacity(4);
+    if rates.shown.is_some() {
+        parts.push((figure(fps, 0), "000", Cow::Borrowed(t::HUD_REAL.get())));
+        parts.push((figure(rates.shown, 0), "000", Cow::Borrowed(t::HUD_DISPLAYED.get())));
+    } else {
+        parts.push((figure(fps, 0), "000", Cow::Borrowed("FPS")));
     }
     if level == Level::Details {
         parts.push((figure(rates.ms, 1), "00.0", Cow::Borrowed("ms")));
@@ -394,7 +418,28 @@ fn counter(level: Level, rates: Rates, measure: &mut dyn FnMut(Font, &str) -> f3
     plate
 }
 
+/// An achievement: its picture, and its name under what is said of it.
+fn unlocked(id: u32, (label, name): (Cow<'static, str>, String), measure: &mut dyn FnMut(Font, &str) -> f32) -> Plate {
+    const PICTURE: f32 = 48.0;
+    const AROUND: f32 = 6.0;
+    const WORDS: f32 = AROUND + PICTURE + 11.0;
+    let mut plate = Plate { high: PICTURE + 2.0 * AROUND, ..Plate::new() };
+    plate.shapes.push(Shape::Picture { x: AROUND, y: AROUND, side: PICTURE, picture: Picture::Of(id), faint: false });
+    let most = WIDEST - WORDS - PAD;
+    for (y, font, tone, text) in [(25.0, Font::Body, Tone::Now, label), (45.0, Font::Strong, Tone::Text, name.into())] {
+        let wide = measure(font, &text).min(most);
+        plate.line(WORDS, y, Align::Left, wide + 1.0, (font, tone), text);
+        plate.wide = plate.wide.max(WORDS + wide + PAD);
+    }
+    plate
+}
+
 fn notice(notice: &Notice, kept: &mut Kept, measure: &mut dyn FnMut(Font, &str) -> f32) -> Plate {
+    if let Notice::Unlocked { id } = notice
+        && crate::achievements::by_id(*id).is_some()
+    {
+        return unlocked(*id, notice.words(), measure);
+    }
     const MARK: f32 = 8.0;
     const WORDS: f32 = 19.0;
     let (label, value) = notice.words();
@@ -446,9 +491,9 @@ pub fn build(
     }
     // Whole pixels for every plate, so that none is blurred.
     let px = |units: f32| (units * k).round().max(1.0);
-    let (tall, between) = (px(PLATE), px(BETWEEN));
+    let between = px(BETWEEN);
     let wide = plates.iter().map(|p| px(p.wide)).fold(0.0, f32::max);
-    let high = tall * plates.len() as f32 + between * (plates.len() - 1) as f32;
+    let high = plates.iter().map(|p| px(p.high)).sum::<f32>() + between * (plates.len() - 1) as f32;
     let size = (wide as u32, high as u32);
     let margin = margin(output, windows);
     // After the panel along the output's side, or beside it where that side is
@@ -461,8 +506,11 @@ pub fn build(
         }
     };
     let at = place(hud.corner, output, size, margin, after);
-    for (i, plate) in plates.into_iter().enumerate() {
-        let row = if hud.corner.bottom() { (size.1 as f32 - tall) - i as f32 * (tall + between) } else { i as f32 * (tall + between) };
+    let mut along = 0.0;
+    for plate in plates {
+        let tall = px(plate.high);
+        let row = if hud.corner.bottom() { size.1 as f32 - along - tall } else { along };
+        along += tall + between;
         let own = px(plate.wide);
         let left = if hud.corner.right() { wide - own } else { 0.0 };
         let (x, y) = (left / k, row / k);
@@ -477,7 +525,11 @@ pub fn build(
         for shape in plate.shapes {
             shapes.push(match shape {
                 Shape::Fill { area, radius, tone } => Shape::Fill { area: Area::new(area.x + x, area.y + y, area.w, area.h), radius, tone },
+                Shape::Framed { area, radius, edge, ground } => {
+                    Shape::Framed { area: Area::new(area.x + x, area.y + y, area.w, area.h), radius, edge, ground }
+                }
                 Shape::Text { x: tx, y: ty, align, most, font, tone, text } => Shape::Text { x: tx + x, y: ty + y, align, most, font, tone, text },
+                Shape::Picture { x: px, y: py, side, picture, faint } => Shape::Picture { x: px + x, y: py + y, side, picture, faint },
                 clip @ Shape::Clip(_) => clip,
             });
         }

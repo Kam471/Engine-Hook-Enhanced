@@ -6,7 +6,7 @@ default-members = ["apps/enginehook"]
 exclude = ["tests/fixtures"]
 
 [workspace.package]
-version = "3.2.0"
+version = "3.4.0"
 edition = "2024"
 rust-version = "1.100"
 license = "GPL-3.0-or-later"

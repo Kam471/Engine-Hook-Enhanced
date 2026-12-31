@@ -459,16 +459,23 @@ mod rings {
         let own = crate::perf::thread_id();
         let on = super::stay_on(None);
         let since = crate::stamp();
+        let (tell, told) = std::sync::mpsc::channel();
+        let (end, ended) = std::sync::mpsc::channel::<()>();
         let guard = LOCK.lock().unwrap();
         let waiter = std::thread::spawn(move || {
             super::stay_on(Some(on));
             *LOCK.lock().unwrap() += 1;
-            crate::perf::thread_id()
+            tell.send(crate::perf::thread_id()).unwrap();
+            // Alive until its events are read: then its ring goes to the next
+            // new thread, and a made-up old event of another test hides them.
+            let _ = ended.recv();
         });
-        std::thread::sleep(std::time::Duration::from_millis(30));
+        STATS.until_waited_for(1);
         drop(guard);
-        let tid = waiter.join().unwrap();
+        let tid = told.recv().unwrap();
         let threads = ring::threads(since);
+        drop(end);
+        waiter.join().unwrap();
         let waited = threads.iter().find(|t| t.tid == tid).unwrap().events.iter().find(|e| e.kind == Kind::Lock).unwrap();
         assert_eq!((waited.name, waited.value), ("test/hitch-lock", u64::from(own)));
         assert!(waited.cycles != 0);

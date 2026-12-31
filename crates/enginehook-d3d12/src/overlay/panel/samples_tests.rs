@@ -101,6 +101,14 @@ pub fn slow(slices: usize) -> Figures {
     f
 }
 
+/// Frame Generation at 4x, with the widest figures and a pad.
+pub fn generated(slices: usize) -> Figures {
+    let mut f = short_of_memory(slices);
+    f.frames = frames(13.9, 30.0, slices);
+    f.frames.shown = Some(286.0);
+    f
+}
+
 /// The panel over the scene at `output` on a monitor at `windows` scaling.
 fn screen(figures: fn(usize) -> Figures, output: (u32, u32), windows: f32) -> Vec<u8> {
     // What the settings ask at the medium size.
@@ -131,7 +139,7 @@ fn screen(figures: fn(usize) -> Figures, output: (u32, u32), windows: f32) -> Ve
 
 /// Writes every state at every size into `folder`.
 pub fn write_all(folder: &Path) {
-    let states: [(&str, fn(usize) -> Figures); 3] = [("normal", normal), ("memory", short_of_memory), ("slow", slow)];
+    let states: [(&str, fn(usize) -> Figures); 4] = [("normal", normal), ("generated", generated), ("memory", short_of_memory), ("slow", slow)];
     let outputs = [("1080p", (1920, 1080), 1.0), ("1080p-150", (1920, 1080), 1.5), ("1440p", (2560, 1440), 1.0), ("4k-150", (3840, 2160), 1.5)];
     for (state, figures) in states {
         for (name, output, windows) in outputs {

@@ -43,7 +43,8 @@ DLSS is the example. For another one only steps 5 and 6 change.
    - **DLSS:** `Dx12Upscaler=dlss`
    - **XeSS:** `Dx12Upscaler=xess`
    - **On an AMD or Intel card** also write `Dxgi=false` under `[Spoofing]`. Otherwise
-     OptiScaler tells EngineHook that the card is an NVIDIA one.
+     OptiScaler tells EngineHook that the card is an NVIDIA one, and the game stops at its start
+     with `nvidia-lane-count`.
 7. Start the game. F10 shows "Your own upscaler". The Insert key opens OptiScaler's menu,
    which shows the upscaler in use and can change it.
 
@@ -64,6 +65,10 @@ To take it out, delete OptiScaler's files and the file of the upscaler from the 
 - **F10 does not show "Your own upscaler":** OptiScaler is not loaded. Look at the name
   `dxgi.dll` and its folder. If both are right, name the file `winmm.dll` instead.
 - **The game stops with `fsr4-model-own-upscaler`:** set **FSR 4 model** to Auto (step 1).
+- **The game stops with `fsr4-card-unsupported`:** OptiScaler is not loaded, and the card has no
+  FSR 4 of its own. See the point about F10 above for the file's name.
+- **The game stops with `nvidia-lane-count`, or the launcher names an NVIDIA card you do not
+  have:** write `Dxgi=false` under `[Spoofing]` in `OptiScaler.ini` (step 6).
 - **Linux:** OptiScaler's menu, and some of its shaders, are compiled while the game runs. If
   its log shows shader errors, or it closes the game, install Microsoft's compiler in the
   Proton prefix: `protontricks <app id> d3dcompiler_47`. EngineHook itself does not need it.
@@ -74,5 +79,5 @@ To take it out, delete OptiScaler's files and the file of the upscaler from the 
 
 If you have other FidelityFX DLLs in place of ours (`amd_fidelityfx_loader_dx12.dll` and
 `amd_fidelityfx_upscaler_dx12.dll`), put both in a folder and name it in
-`data/enginehook-settings.ini`: `fsr4_dll_dir = "D:/my-upscaler"`. This does not work for
+`data/settings/enginehook-settings.ini`: `fsr4_dll_dir = "D:/my-upscaler"`. This does not work for
 OptiScaler, which has to be beside `enginehook.exe`.

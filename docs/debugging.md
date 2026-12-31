@@ -61,15 +61,16 @@ and what to include.
 
 ## Frame log on a key (every build)
 
-For developers and testers. **F6** in the game starts a recording and the same key
+For developers and testers. **F5**, unless you chose another key, starts a recording and the same key
 ends it. While it runs the screen says `Recording frames` with the time; at the end it
 names the file, for ten seconds. The file is `enginehook-frames-<time>.csv` in the
 logs folder, beside the game's log (the `Log:` line names the folder). The twenty
 newest are kept.
 
-- **The key** is `frame_log_key` in `enginehook-settings.ini`: `F1` to `F6`, `F12` or
-  `off`, read at the start. The game no longer gets the key named there. F6 is never
-  a key of the keys file.
+- **The key** is `RecordFrames` in `enginehook-keys.ini`, and on the launcher's Keys
+  page: another key, or `none`. It counts when the file is saved. The game does not get
+  it. In versions up to 3.2 it was `frame_log_key` in `enginehook-settings.ini`: that
+  line is taken over once. F6 opens Kerosene's menu.
 - **A row for each presented frame.** `time_s` and `frame_ms` are measured at the
   present. `gpu_wait_ms`, `gpu_busy`, `over_vram_budget` and `driver_compile` are the
   marks of the late frames' line in the log, for this
@@ -109,7 +110,7 @@ text had, so the same error on two computers gives the same line
 | Token | Stands for |
 | --- | --- |
 | `<data>` | the data folder: `data` beside the program, or the place chosen instead |
-| `<cache>` | the cache folder, wherever it is (by default `cache` in `<data>`) |
+| `<game-data>` | the game data folder, when it is not `<data>` |
 | `<saves>` | the saves folder, wherever it is (by default `saves` in `<data>`) |
 | `<game>` | the game's folder |
 | `<exe>` | the program's folder, when it is not `<game>` |
@@ -138,5 +139,5 @@ text had, so the same error on two computers gives the same line
   text report. The test `privacy_sinks` lists every other writer with the reason
   it needs no filter, and fails on a new one.
 - Not text, so not filtered: `stall-screen.png` (the game's picture at a stall).
-- The settings files (`enginehook-settings.txt`, `enginehook.toml`) hold the real
+- The settings files (`settings/enginehook-settings.txt`, `enginehook.toml`) hold the real
   folders, because the program reads them back. Do not attach them.

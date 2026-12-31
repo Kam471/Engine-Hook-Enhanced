@@ -96,33 +96,34 @@ fn srv_range(first: u32) -> D3D12_DESCRIPTOR_RANGE1 {
 
 #[test]
 fn every_parameter_kind_keeps_its_index_at_the_translator_register() {
-    let ranges = [srv_range(0)];
-    let (host, words, _) = derive_root_signature(&title(&ranges)).expect("derived");
-    assert_eq!(words, 5, "the view words follow the title's five parameters");
-    let layout = RootLayout::from_blob(&host).expect("layout");
-    let at = |class, space, register| Binding { class, space, register };
-    // Root SRV 0, CBV 3, UAV 4 at their index in space 1.
-    assert!(layout.covers(at(Class::Srv, ROOT_VIEW_SPACE, 0), ANY_STAGE));
-    assert!(layout.covers(at(Class::Cbv, ROOT_VIEW_SPACE, 3), ANY_STAGE));
-    assert!(layout.covers(at(Class::Uav, ROOT_VIEW_SPACE, 4), ANY_STAGE));
-    // Constants 1 at `b1` in the constants space; table 2 at `b2` in the
-    // table space; nothing at the title's own registers.
-    assert!(layout.covers(at(Class::Cbv, ROOT_CONSTANT_SPACE, 1), 1));
-    assert!(layout.covers(at(Class::Cbv, TABLE_SPACE, 2), 5));
-    assert!(!layout.covers(at(Class::Srv, 3, 0), ANY_STAGE));
-    assert!(!layout.covers(at(Class::Srv, 0, 0), ANY_STAGE), "the table's range is gone");
-    assert!(!layout.covers(at(Class::Sampler, 0, 0), ANY_STAGE), "title static samplers are not kept");
-    // The view words: root SRV t255 in space 1.
-    assert!(layout.covers(at(Class::Srv, ROOT_VIEW_SPACE, enginehook_decompiler::engine::layout::VIEW_WORDS.index), ANY_STAGE));
-    // Heap flags on, the title's own flag kept.
-    assert_eq!(layout.flags & 0xC01, 0xC01);
-    // The AMD driver-extension UAV, `u0` in its space, for every stage; the
-    // standard flavour has none.
-    let amd_ext = super::AMD_EXT_SPACE;
-    assert_eq!(layout.covers(at(Class::Uav, amd_ext, 0), 5), crate::gpu_build::AGS);
+    crate::gpu_build::with_each_card(|card| {
+        let ranges = [srv_range(0)];
+        let (host, words, _) = derive_root_signature(&title(&ranges)).expect("derived");
+        assert_eq!(words, 5, "the view words follow the title's five parameters");
+        let layout = RootLayout::from_blob(&host).expect("layout");
+        let at = |class, space, register| Binding { class, space, register };
+        // Root SRV 0, CBV 3, UAV 4 at their index in space 1.
+        assert!(layout.covers(at(Class::Srv, ROOT_VIEW_SPACE, 0), ANY_STAGE));
+        assert!(layout.covers(at(Class::Cbv, ROOT_VIEW_SPACE, 3), ANY_STAGE));
+        assert!(layout.covers(at(Class::Uav, ROOT_VIEW_SPACE, 4), ANY_STAGE));
+        // Constants 1 at `b1` in the constants space; table 2 at `b2` in the
+        // table space; nothing at the title's own registers.
+        assert!(layout.covers(at(Class::Cbv, ROOT_CONSTANT_SPACE, 1), 1));
+        assert!(layout.covers(at(Class::Cbv, TABLE_SPACE, 2), 5));
+        assert!(!layout.covers(at(Class::Srv, 3, 0), ANY_STAGE));
+        assert!(!layout.covers(at(Class::Srv, 0, 0), ANY_STAGE), "the table's range is gone");
+        assert!(!layout.covers(at(Class::Sampler, 0, 0), ANY_STAGE), "title static samplers are not kept");
+        // The view words: root SRV t255 in space 1.
+        assert!(layout.covers(at(Class::Srv, ROOT_VIEW_SPACE, enginehook_decompiler::engine::layout::VIEW_WORDS.index), ANY_STAGE));
+        // Heap flags on, the title's own flag kept.
+        assert_eq!(layout.flags & 0xC01, 0xC01);
+        // The AMD driver-extension UAV, `u0` in its space, for every stage; a card
+        // without AGS has none.
+        let amd_ext = super::AMD_EXT_SPACE;
+        assert_eq!(layout.covers(at(Class::Uav, amd_ext, 0), 5), card.ags);
+    });
 }
 
-#[cfg(feature = "amd")]
 #[test]
 fn the_amd_ext_table_needs_a_dword_beside_the_mask() {
     let constants = |words| D3D12_ROOT_PARAMETER1 {
@@ -142,35 +143,34 @@ fn the_amd_ext_table_needs_a_dword_beside_the_mask() {
 
 #[test]
 fn parameter_types_sizes_and_visibility_are_the_titles() {
-    let ranges = [srv_range(0), srv_range(8)];
-    let (host, _, _) = derive_root_signature(&title(&ranges)).expect("derived");
-    let (params, _) = decode(&host);
-    let kinds: Vec<_> = params.iter().map(|p| p.ParameterType).collect();
-    assert_eq!(
-        kinds,
-        [
+    crate::gpu_build::with_each_card(|card| {
+        let ranges = [srv_range(0), srv_range(8)];
+        let (host, _, _) = derive_root_signature(&title(&ranges)).expect("derived");
+        let (params, _) = decode(&host);
+        let kinds: Vec<_> = params.iter().map(|p| p.ParameterType).collect();
+        // The AMD driver-extension UAV (`append_amd_ext`).
+        let extension = card.ags.then_some(D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE);
+        let title = [
             D3D12_ROOT_PARAMETER_TYPE_SRV,
             D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
             D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
             D3D12_ROOT_PARAMETER_TYPE_CBV,
             D3D12_ROOT_PARAMETER_TYPE_UAV,
             D3D12_ROOT_PARAMETER_TYPE_SRV,
-            // The AMD driver-extension UAV (`append_amd_ext`).
-            #[cfg(feature = "amd")]
-            D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
-            // The views of the SRV-only table (`table_cbv_param.rs`).
-            D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
-        ]
-    );
-    // SAFETY: the types above name the arms read.
-    unsafe {
-        assert_eq!(params[1].Anonymous.Constants.Num32BitValues, 6);
-        assert_eq!(params[2].Anonymous.Constants.Num32BitValues, 1, "a table is one word");
-        let kept = if crate::gpu_build::NVIDIA { D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE } else { D3D12_ROOT_DESCRIPTOR_FLAG_DATA_STATIC };
-        assert_eq!(params[0].Anonymous.Descriptor.Flags, kept);
-    }
-    assert_eq!(params[1].ShaderVisibility, D3D12_SHADER_VISIBILITY_VERTEX);
-    assert_eq!(params[2].ShaderVisibility, D3D12_SHADER_VISIBILITY_PIXEL);
+        ];
+        // Last the views of the SRV-only table (`table_cbv_param.rs`).
+        let views = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+        assert_eq!(kinds, title.into_iter().chain(extension).chain([views]).collect::<Vec<_>>());
+        // SAFETY: the types above name the arms read.
+        unsafe {
+            assert_eq!(params[1].Anonymous.Constants.Num32BitValues, 6);
+            assert_eq!(params[2].Anonymous.Constants.Num32BitValues, 1, "a table is one word");
+            let kept = if card.root_data_volatile { D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE } else { D3D12_ROOT_DESCRIPTOR_FLAG_DATA_STATIC };
+            assert_eq!(params[0].Anonymous.Descriptor.Flags, kept);
+        }
+        assert_eq!(params[1].ShaderVisibility, D3D12_SHADER_VISIBILITY_VERTEX);
+        assert_eq!(params[2].ShaderVisibility, D3D12_SHADER_VISIBILITY_PIXEL);
+    });
 }
 
 #[test]
@@ -222,5 +222,30 @@ fn decode(blob: &[u8]) -> (Vec<D3D12_ROOT_PARAMETER1>, u32) {
     unsafe {
         let desc = &(*deserializer.GetRootSignatureDescAtVersion(D3D_ROOT_SIGNATURE_VERSION_1_1).expect("desc")).Anonymous.Desc_1_1;
         (std::slice::from_raw_parts(desc.pParameters, desc.NumParameters as usize).to_vec(), desc.Flags.0 as u32)
+    }
+}
+
+/// The players' stores are kept under the identity of the code 3.2 had
+/// (`build.rs`, `SAME_OUTPUT`): what the code makes of a signature, the mask
+/// constant included, is what 3.2's three programs made, to the byte. The third
+/// signature has no DWORD left for what the cards differ in.
+#[test]
+fn the_host_signatures_are_those_of_3_2() {
+    use crate::gpu_build::{AMD_AGS, AMD_PLAIN, NVIDIA, with_card};
+    use crate::pipeline::variant::mask_param::append_mask_param;
+    let filled = |words| serialize(&[constants(0, 0, words, D3D12_SHADER_VISIBILITY_ALL)], &[], D3D12_ROOT_SIGNATURE_FLAGS(0));
+    let titles = [title(&[srv_range(0), srv_range(8)]), filled(60), filled(62)];
+    const FULL: u128 = 0x7075_5297_9ef5_820e_7f03_e454_c34a_b4d9;
+    for (card, made) in [
+        (&AMD_AGS, [0x434b_9f09_0c22_0d1c_bc6c_07cb_e6bb_b6cb, 0x9e56_bea4_387e_cd4d_9b47_d8a4_485a_a030, FULL]),
+        (&AMD_PLAIN, [0x60ab_5294_3dd5_ce94_87b4_7e53_21a1_a38d, 0x0fae_77d6_35c9_9b91_023c_261b_e510_6ce6, FULL]),
+        (&NVIDIA, [0x6c68_5705_34af_2bd6_4fb0_4770_358f_1ac2, 0x4641_5e1e_7c00_bc23_53fa_7c1a_ad71_9666, FULL]),
+    ] {
+        with_card(card, || {
+            for (title, want) in titles.iter().zip(made) {
+                let host = append_mask_param(&derive_root_signature(title).unwrap().0).unwrap().0;
+                assert_eq!(xxhash_rust::xxh3::xxh3_128(&host), want, "{}: a new row in `SAME_OUTPUT` would be wrong", card.name);
+            }
+        });
     }
 }

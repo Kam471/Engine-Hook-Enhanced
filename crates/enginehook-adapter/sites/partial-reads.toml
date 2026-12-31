@@ -1,0 +1,50 @@
+# Site table of the seam content/partial-device-reads.
+
+format = 1
+
+[image]
+blake3 = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93"
+sha256 = "e95020b2fa4a721db3df59fdecf75621730ac559d8835252f6c3b658d5a08993"
+size = 120181760
+
+[[site]]
+seam = "content/partial-device-reads"
+name = "stream_read"
+rva = 0x13308e0
+bytes = "41574156565755534883ec38"
+blake3 = "a54f7d39b88e92809b678866b421b01c65a72ffaee51b060ee0f98ca4afb0596"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "detour"
+
+[[site]]
+seam = "content/partial-device-reads"
+name = "whole_pieces"
+rva = 0x13307e0
+bytes = "4157415641554154565755534883ec484889d6488b9208000100"
+blake3 = "94008695255cc98d1521d33aed412ff6c7dba454d3b4240e18fd6b13141c77c2"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "callee"
+
+[[site]]
+seam = "content/partial-device-reads"
+name = "range_ready"
+rva = 0x141d8a0
+bytes = "4157415641554154565755534883ec3848833db8945d0600"
+blake3 = "11e23595896ce8e76e80f3925261899ab7672801cc14faf7d8d8209b7ec6738b"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "callee"

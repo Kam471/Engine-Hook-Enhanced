@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 
 use enginehook_core::budget::{GAUGE, LiveMark, content_fit};
+use enginehook_core::title_loads::{Ask, REFUSED};
 use windows::Win32::Foundation::LUID;
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
@@ -34,7 +35,7 @@ use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount
 use crate::resource::alloc::Allocator;
 use crate::resource::alloc::streamed::STREAMED;
 use crate::machine::card::{card_clocks, card_tuning};
-use crate::machine::card::card_windows::{self, Card, Window};
+use crate::machine::card::card_windows::{self, Card, Window, CLASSES};
 use super::cold_targets;
 use super::held;
 use super::memory_line::gib;
@@ -75,6 +76,9 @@ pub(crate) const RAM_LOW: u64 = GIB;
 /// System memory the card reads: 2.0 to 2.7 GiB in every measured run. Past
 /// this Windows has moved card memory out.
 pub(crate) const SHARED_HIGH: u64 = 4 * GIB;
+/// Card memory moved out from which the log says so: the smallest heap block of
+/// ours, so at least one whole block is out.
+const MOVED_TOLD: u64 = 8 << 20;
 
 /// What the system says about RAM, commit and this process.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -152,6 +156,40 @@ pub(crate) fn video_last() -> (u64, u64) {
     (LAST[1].load(Ordering::Relaxed), LAST[0].load(Ordering::Relaxed))
 }
 
+/// What the graphics kernel said last of the card's own memory: what of the game
+/// Windows moved out of it, what all programs hold in it and what nobody holds
+/// (`MAX`: not told).
+static KERNEL: [AtomicU64; 3] = [const { AtomicU64::new(u64::MAX) }; 3];
+/// The first of them by the kernel's five priority classes.
+static MOVED: [AtomicU64; 5] = [const { AtomicU64::new(u64::MAX) }; 5];
+
+fn keep_kernel(card: Option<&Card>) {
+    KERNEL[0].store(card.and_then(Card::moved_all).unwrap_or(u64::MAX), Ordering::Relaxed);
+    let classes = card.and_then(|c| c.moved).unwrap_or([u64::MAX; 5]);
+    MOVED.iter().zip(classes).for_each(|(kept, bytes)| kept.store(bytes, Ordering::Relaxed));
+    KERNEL[1].store(card.map_or(u64::MAX, |c| c.all), Ordering::Relaxed);
+    KERNEL[2].store(card.map_or(u64::MAX, Card::free), Ordering::Relaxed);
+}
+
+/// The card's rows of `memory.tsv`, as last read; `None`: not told.
+pub fn card_rows() -> [(&'static str, Option<u64>); 9] {
+    let told = |kept: &AtomicU64| Some(kept.load(Ordering::Relaxed)).filter(|bytes| *bytes != u64::MAX);
+    let (kernel, moved) = (|at: usize| told(&KERNEL[at]), |class: usize| told(&MOVED[class]));
+    let (usage, budget) = video_last();
+    let left = Some(budget.saturating_sub(usage)).filter(|_| budget != 0);
+    [
+        ("moved-out", kernel(0)),
+        ("moved-out-minimum", moved(0)),
+        ("moved-out-low", moved(1)),
+        ("moved-out-normal", moved(2)),
+        ("moved-out-high", moved(3)),
+        ("moved-out-maximum", moved(4)),
+        ("all-programs", kernel(1)),
+        ("free", kernel(2)),
+        ("budget-left", left),
+    ]
+}
+
 /// The adapter, and its count of resets when the game started.
 static ADAPTER: OnceLock<(LUID, u32)> = OnceLock::new();
 /// The fullest window as last read (number, size, taken, ours) and the most
@@ -204,6 +242,9 @@ pub fn report() -> String {
     window_text(&mut out, window_now());
     super::shared_ledger::report(&mut out);
     let _ = write!(out, "; {}; {}; {}", ray_tracing_memory::report(), card_clocks::report(), card_tuning::report());
+    if let Some(counted) = counted_text() {
+        let _ = write!(out, "; {counted}");
+    }
     out
 }
 
@@ -287,18 +328,20 @@ pub(crate) fn started(budget: &Budget) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Cause {
     Card,
+    Given,
     Shared,
     Commit,
     Ram,
     Window,
 }
 
-const CAUSES: [Cause; 5] = [Cause::Card, Cause::Shared, Cause::Commit, Cause::Ram, Cause::Window];
+const CAUSES: [Cause; 6] = [Cause::Card, Cause::Given, Cause::Shared, Cause::Commit, Cause::Ram, Cause::Window];
 
 impl Cause {
     fn holds(self, video: &VideoMemory, s: &System, window: Option<&Window>) -> bool {
         match self {
             Cause::Card => video.local.budget != 0 && video.local.usage > video.local.budget,
+            Cause::Given => GAUGE.engine_budget(video.local.budget) == 0,
             Cause::Shared => video.shared.usage > SHARED_HIGH,
             Cause::Commit => s.commit_limit != 0 && s.commit_left < COMMIT_LOW,
             Cause::Ram => s.ram != 0 && s.ram_free < RAM_LOW,
@@ -309,12 +352,28 @@ impl Cause {
     fn text(self, video: &VideoMemory, s: &System) -> Cow<'static, str> {
         Cow::Borrowed(match self {
             Cause::Card => "the game uses more card memory than Windows gives it, so Windows moves part of it to slower system memory",
+            Cause::Given => "Windows gives the game almost no card memory now, as when another program is in front or needs it, so the game loads no textures until it gets some back",
             Cause::Shared => "the card reads much of its data from system memory, which is slower",
             Cause::Commit => return Cow::Owned(commit_text(video.local.usage + video.shared.usage, s)),
             Cause::Ram => "almost no RAM is free, so Windows takes memory from running programs",
             Cause::Window => "a window through which the card reads system memory is almost full; other projects saw RX 6000 cards lose the device when it fills",
         })
     }
+}
+
+/// The line on card memory Windows moved out; none below [`MOVED_TOLD`].
+fn moved_text(card: &Card, video: &VideoMemory) -> Option<String> {
+    let moved = card.moved_all().filter(|bytes| *bytes >= MOVED_TOLD)?;
+    let classes: Vec<String> = card.moved?.iter().zip(CLASSES).filter(|(bytes, _)| **bytes != 0).map(|(bytes, name)| format!("{name} {}", bytes >> 20)).collect();
+    Some(format!(
+        "Windows moved {} MiB of the game's card memory out to slower system memory (by priority: {}; game {:.1} of {:.1} GiB, all programs {:.1}, free {:.1}); told once",
+        moved >> 20,
+        classes.join(", "),
+        gib(video.local.usage),
+        gib(video.local.budget),
+        gib(card.all),
+        gib(card.free())
+    ))
 }
 
 /// Who holds the commit and what the player can do. `card` is what the game
@@ -373,6 +432,8 @@ struct Flow {
     waiting: u64,
     /// Share of the readings in which the title had no room on the card.
     held_percent: u64,
+    /// Times the title found no room for a texture, by [`Ask`].
+    refused: [u64; Ask::ALL.len()],
 }
 
 fn flow(before: &Reading, now: &Reading, ms: u64) -> Flow {
@@ -402,11 +463,22 @@ fn line(video: &VideoMemory, title: Told, s: &System, flow: Option<&Flow>, windo
             f.waiting,
             f.held_percent
         );
+        refused_text(&mut out, f.refused);
     }
     let _ = write!(out, "; handles {}", s.handles);
     window_text(&mut out, window);
     super::governor::text(&mut out);
     out
+}
+
+/// Which textures found no room, and how often: one that waits counts once a
+/// frame. Nothing when all found it.
+fn refused_text(out: &mut String, refused: [u64; Ask::ALL.len()]) {
+    let mut before = ", no room for";
+    for (ask, times) in Ask::ALL.into_iter().zip(refused).filter(|&(_, times)| times != 0) {
+        let _ = write!(out, "{before} {} {times}x", ask.name());
+        before = ",";
+    }
 }
 
 /// The main holders of RAM the crates above book themselves, and their bytes.
@@ -416,6 +488,29 @@ static HOLDERS: OnceLock<Holders> = OnceLock::new();
 /// Names who tells the holders for the minute's line; the first caller stays.
 pub fn name_holders(holders: Holders) {
     let _ = HOLDERS.set(holders);
+}
+
+/// How full what the title keeps to a fixed size is, for the same line.
+type Room = fn() -> Option<String>;
+static ROOM: OnceLock<Room> = OnceLock::new();
+
+/// Names who tells it; the first caller stays.
+pub fn name_room(room: Room) {
+    let _ = ROOM.set(room);
+}
+
+/// Counts of the title's own that the crates above read: once a second, and as
+/// text (`None`: nothing to say yet).
+static COUNTED: OnceLock<(fn(), fn() -> Option<String>)> = OnceLock::new();
+
+/// Names who reads such counts and who words them for the minute's line and a
+/// stop; the first caller stays.
+pub fn name_counted(read: fn(), text: fn() -> Option<String>) {
+    let _ = COUNTED.set((read, text));
+}
+
+fn counted_text() -> Option<String> {
+    COUNTED.get().and_then(|(_, text)| text())
 }
 
 /// The holders as committed, largest first, and the driver's pipelines: they
@@ -451,9 +546,13 @@ pub(crate) struct Watch {
     before: Option<(Reading, u64)>,
     readings: u64,
     without_room: u64,
+    /// The title's refusals at the last line.
+    refused: [u64; Ask::ALL.len()],
     warned: Warned,
     ledger: Ledger,
     late: late::Reader,
+    /// The log said that Windows moved card memory out.
+    moved_told: bool,
     /// How long the game is over its budget, and when its empty GPU-written
     /// blocks may be asked back again.
     over: u32,
@@ -490,6 +589,7 @@ impl Watch {
             before: os_memory::read().map(|r| (r, now)),
             readings: 0,
             without_room: 0,
+            refused: REFUSED.read(),
             warned: Warned::default(),
             ledger: Ledger::default(),
             late: late::Reader::new(),
@@ -501,6 +601,7 @@ impl Watch {
             live: 0,
             fit: u64::MAX,
             lines: 0,
+            moved_told: false,
         }
     }
 
@@ -537,9 +638,13 @@ impl Watch {
             return;
         }
         self.next_read = now + READ_MS;
+        if let Some((read, _)) = COUNTED.get() {
+            read();
+        }
         let allocator = self.allocator.upgrade();
         if let Some(allocator) = &allocator {
-            GAUGE.publish_spare(allocator.free_texture_bytes());
+            let (free, held) = allocator.texture_block_bytes();
+            GAUGE.publish_spare(free, held);
             ray_tracing_memory::read(allocator);
         }
         // The adapter answers, not the device: a refusal leaves the last
@@ -586,8 +691,16 @@ impl Watch {
         self.readings += 1;
         self.without_room += u64::from(title.used >= title.limit);
         let system = system();
+        super::short::read(&system);
         self.late.read(now, late::Room { vram: video.local.usage, budget: video.local.budget, commit_left: system.commit_left });
         let card = ADAPTER.get().and_then(|(adapter, _)| card_windows::read(*adapter));
+        keep_kernel(card.as_ref());
+        if !self.moved_told
+            && let Some(text) = card.as_ref().and_then(|card| moved_text(card, &video))
+        {
+            self.moved_told = true;
+            enginehook_contract::elog!(perf, warn, "{text}");
+        }
         let windows = || card.as_ref().map_or_else(String::new, card_windows::places);
         self.ledger.read(now, &video, allocator.as_deref(), windows);
         let window = card.as_ref().and_then(Card::fullest);
@@ -614,9 +727,11 @@ impl Watch {
         if now >= self.next_line {
             self.next_line = now + LINE_MS;
             let disk = os_memory::read();
+            let refused = REFUSED.read();
             let flow = self.before.zip(disk).map(|((before, at), disk)| Flow {
                 waiting: enginehook_contract::pending::count_of("dstorage"),
                 held_percent: self.without_room * 100 / self.readings.max(1),
+                refused: std::array::from_fn(|i| refused[i].wrapping_sub(self.refused[i])),
                 ..flow(&before, &disk, now - at)
             });
             enginehook_contract::elog!(perf, info, "{}", line(&video, title, &system, flow.as_ref(), window_now()));
@@ -644,11 +759,17 @@ impl Watch {
             if let Some(holders) = HOLDERS.get() {
                 enginehook_contract::elog!(perf, info, "{}", holders_text(holders(), super::shared_ledger::pipelines()));
             }
+            if let Some(room) = ROOM.get().and_then(|room| room()) {
+                enginehook_contract::elog!(perf, info, "{room}");
+            }
             if cold_targets::on() {
                 enginehook_contract::elog!(perf, info, "{}", super::target_use::cold_line());
             }
+            if let Some(counted) = counted_text() {
+                enginehook_contract::elog!(perf, info, "{counted}");
+            }
             self.before = disk.map(|disk| (disk, now));
-            (self.readings, self.without_room) = (0, 0);
+            (self.readings, self.without_room, self.refused) = (0, 0, refused);
         }
     }
 }

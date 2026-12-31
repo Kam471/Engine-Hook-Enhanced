@@ -6,12 +6,12 @@ use std::time::{Duration, Instant};
 use enginehook_cache::pipeline_logs::{KEEP_DAYS, RECIPES_FILE, Recipes, Used, Writer, today};
 
 use super::*;
-use crate::pipeline::prepare::precreate::merge::Merged;
+use crate::pipeline::prepare::precreate::merge::{self, Merged};
 use crate::pipeline::prepare::precreate::shipped::format;
-use crate::pipeline::prepare::precreate::stored;
-use crate::pipeline::stage::stage_store;
+use crate::pipeline::prepare::precreate::{LIST_IDENTITY, limit_roots, stored};
+use crate::pipeline::prepare::folders;
 
-/// A player's cache folder, and the file beside the program.
+/// A player's game data folder, and the file beside the program.
 struct Player(tempfile::TempDir);
 
 impl Player {
@@ -24,7 +24,7 @@ impl Player {
     }
 
     fn logs(&self) -> PathBuf {
-        stage_store::folder(&self.cache())
+        folders::store(&self.cache())
     }
 
     fn ships(&self, bytes: &[u8]) -> ShippedList {
@@ -126,4 +126,36 @@ fn a_new_list_adds_what_it_has_more() {
     assert_eq!(player.prepare(&player.ships(&format::write(&contents(&[&a], &first)).unwrap())).added, 2);
     assert_eq!(player.prepare(&player.ships(&format::write(&contents(&[&a], &second)).unwrap())).added, 1);
     assert_eq!(player.listed(), [key(&compute(1, &a)), key(&compute(2, &a))]);
+}
+
+#[test]
+fn what_another_pc_drew_counts_with_its_list_once() {
+    let (a, player) = (root(4), Player::new());
+    let records = [Record::Root(a.clone()), mesh(5, &a, false), mesh(5, &a, true), mesh(6, &a, true)];
+    let lists = folders::lists(&player.cache());
+    std::fs::create_dir_all(&lists).unwrap();
+    std::fs::write(lists.join("other.pso-list"), merge::file_bytes(LIST_IDENTITY, &records)).unwrap();
+    let join = || stored::merge_extras(&player.cache(), None).unwrap();
+    let drawn = |ids: &[u128]| std::fs::write(lists.join("other.drawn"), ids.iter().map(|id| format!("{id:032x}\n")).collect::<String>()).unwrap();
+    let newest = || Used::read(&player.logs()).unwrap().newest();
+
+    std::fs::write(lists.join("other.drawn"), "not an id\n").unwrap();
+    assert_eq!(join().added, 4, "the list is taken without it");
+    assert!(newest().is_empty());
+
+    // By the ids of that file: this build has them on another root signature. A base
+    // counts for nothing, nor does an id the list has not.
+    drawn(&[key(&records[1]), key(&records[2]), 7]);
+    assert_eq!(join().added, 0);
+    let held = limit_roots::moved(records.to_vec());
+    assert_ne!(key(&held[2]), key(&records[2]));
+    assert_eq!(newest(), [(key(&held[2]), 0b100)]);
+
+    let used = || std::fs::read(player.logs().join(enginehook_cache::pipeline_logs::USED_FILE)).unwrap();
+    let before = used();
+    join();
+    assert_eq!(used(), before, "once");
+    drawn(&[key(&records[3])]);
+    join();
+    assert_eq!(newest().len(), 2, "another content is another one");
 }

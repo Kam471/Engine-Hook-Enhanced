@@ -4,7 +4,7 @@
 //! the two characters, though the title has one button that takes the other
 //! one: whom it takes is the title's own answer.
 
-use enginehook_keys::bindings::{ACTIONS, Action, Bindings, When};
+use enginehook_keys::bindings::{Action, Bindings, GAME_ACTIONS as ACTIONS, When};
 
 use super::*;
 

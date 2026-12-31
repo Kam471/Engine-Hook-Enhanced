@@ -1,10 +1,12 @@
 //! What runs at the title's post, its create and the draw setup's two sites.
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{LazyLock, OnceLock};
+use std::time::Duration;
 
 use enginehook_contract::refusal::{Refusal, Value, stop, stop_with};
-use enginehook_d3d12::pipeline::prepare::deferred;
+use enginehook_d3d12::pipeline::prepare::deferred::{self, Ask};
 use enginehook_telemetry::{count, timed};
 
 use super::rows::{End, Rows, Want};
@@ -12,6 +14,15 @@ use super::{DONE_NULL, NOT_INSTALLED, SEAM};
 
 /// In the title's job record: the entry the job creates.
 const RECORD_ENTRY: usize = 0x20;
+
+/// How long a draw waits for another one that runs the create of a pipeline the
+/// process holds, which takes about a tenth of this.
+const WAIT: Duration = Duration::from_millis(1);
+
+thread_local! {
+    /// The entry whose create this thread's draw tries; 0: none.
+    static TRIES: Cell<usize> = const { Cell::new(0) };
+}
 
 /// The sites' facts, from their rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,9 +65,16 @@ pub unsafe fn posted(record: *const u8) {
 /// Runs `create`, the title's own create of `entry`, unless it was run; again
 /// when it was put off and a draw asked meanwhile.
 pub fn decide(entry: usize, create: impl Fn() -> u64) -> u64 {
+    if TRIES.get() == entry {
+        let (answer, not_yet) = deferred::asked(Ask::IfHeld, &create);
+        if let Err(refusal) = ROWS.tried(entry, not_yet) {
+            refused(refusal, entry);
+        }
+        return answer;
+    }
     let Some(mut may_wait) = ROWS.begin(entry) else { return 0 };
     loop {
-        let (answer, not_yet) = deferred::asked(may_wait, &create);
+        let (answer, not_yet) = deferred::asked(if may_wait { Ask::MayWait } else { Ask::Now }, &create);
         if not_yet {
             count!(super::DEFERRED);
         }
@@ -77,8 +95,32 @@ unsafe fn pipeline_of(entry: usize, facts: &Facts) -> usize {
     unsafe { &*std::ptr::with_exposed_provenance::<AtomicUsize>(entry + facts.entry_pipeline) }.load(Ordering::Acquire)
 }
 
-fn ask(entry: usize) -> Want {
-    ROWS.want(entry, enginehook_contract::progress::now_ms()).unwrap_or_else(|refusal| refused(refusal, entry))
+fn ask(entry: usize, may_try: bool) -> Want {
+    ROWS.want(entry, enginehook_contract::progress::now_ms(), may_try).unwrap_or_else(|refusal| refused(refusal, entry))
+}
+
+/// Runs the title's create of `entry` on this thread, through [`decide`].
+///
+/// # Safety
+/// As [`pipeline_of`].
+unsafe fn run_create(entry: usize, facts: &Facts) {
+    // SAFETY: the title's own create, which it runs on the asking thread itself
+    // for a request that cannot wait; its entry is detoured into `decide`.
+    let create = unsafe { std::mem::transmute::<usize, extern "system" fn(usize) -> u64>(facts.create) };
+    create(entry);
+}
+
+/// The title's create of `entry` has not begun: runs it here if the process
+/// holds the pipeline, and leaves it to the title if not. No driver call and no
+/// wait either way.
+///
+/// # Safety
+/// As [`pipeline_of`]. After [`ask`] said [`Want::Try`].
+unsafe fn try_here(entry: usize, facts: &Facts) {
+    let before = TRIES.replace(entry);
+    // SAFETY: by contract.
+    unsafe { run_create(entry, facts) };
+    TRIES.set(before);
 }
 
 /// Runs the title's create of `entry` here, or waits for the thread that does.
@@ -87,10 +129,8 @@ fn ask(entry: usize) -> Want {
 /// # Safety
 /// As [`pipeline_of`].
 unsafe fn create_here(entry: usize, facts: &Facts) {
-    // SAFETY: the title's own create, which it runs on the asking thread itself
-    // for a request that cannot wait; its entry is detoured into `decide`.
-    let create = unsafe { std::mem::transmute::<usize, extern "system" fn(usize) -> u64>(facts.create) };
-    create(entry);
+    // SAFETY: by contract.
+    unsafe { run_create(entry, facts) };
     // SAFETY: by contract.
     if unsafe { pipeline_of(entry, facts) } == 0 {
         refused(DONE_NULL, entry);
@@ -107,8 +147,9 @@ pub(super) extern "system" fn missing(context: usize) -> usize {
     // stored the entry just before, and read its pipeline.
     unsafe {
         let entry = field(facts.applied_entry).read();
-        let done = match ask(entry) {
-            _ if field(facts.portrait).cast::<u8>().read() == 1 => {
+        let portrait = field(facts.portrait).cast::<u8>().read() == 1;
+        let done = match ask(entry, !portrait) {
+            _ if portrait => {
                 timed!(super::PORTRAIT, create_here(entry, facts));
                 true
             }
@@ -117,6 +158,14 @@ pub(super) extern "system" fn missing(context: usize) -> usize {
                 true
             }
             Want::Done => true,
+            Want::Try => {
+                timed!(super::TRIED, try_here(entry, facts));
+                false
+            }
+            Want::Wait => {
+                timed!(super::WAITED, ROWS.wait_tried(entry, WAIT));
+                false
+            }
             Want::Coming => false,
         };
         let pipeline = pipeline_of(entry, facts);
@@ -126,6 +175,9 @@ pub(super) extern "system" fn missing(context: usize) -> usize {
             refused(DONE_NULL, entry);
         } else {
             count!(super::MISSING);
+            // The measuring build notes which one, and when it is there.
+            #[cfg(feature = "telemetry")]
+            enginehook_d3d12::pipeline::measure::first_use::left_out(entry, || pipeline_of(entry, facts) != 0);
         }
         pipeline
     }
@@ -137,7 +189,7 @@ pub(super) extern "system" fn portrait_wait(context: usize) {
     // SAFETY: as in `missing`; the loop reads the same field.
     unsafe {
         let entry = std::ptr::with_exposed_provenance::<usize>(context + facts.requested_entry).read();
-        ask(entry);
+        ask(entry, false);
         timed!(super::PORTRAIT, create_here(entry, facts));
     }
 }

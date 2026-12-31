@@ -108,16 +108,19 @@ fn another_identity_opens_empty_for_this_cache_only() {
 }
 
 #[test]
-fn damaged_index_rebuilds_the_kind() {
+fn a_damaged_index_is_refused_and_nothing_goes() {
     let dir = tempfile::tempdir().unwrap();
     {
         let c = Cache::open(dir.path(), "assets", &ident("1"), small()).unwrap();
         c.put(key(1), 1, 8, vec![1; 8]).unwrap();
         c.flush().unwrap();
     }
-    std::fs::write(dir.path().join("assets").join("index.bin"), b"damaged index file contents!!").unwrap();
-    let c = Cache::open(dir.path(), "assets", &ident("1"), small()).unwrap();
-    assert!(c.is_empty());
+    let index = dir.path().join("assets").join("index.bin");
+    let whole = std::fs::read(&index).unwrap();
+    std::fs::write(&index, b"damaged index file contents!!").unwrap();
+    assert_eq!(Cache::open(dir.path(), "assets", &ident("1"), small()).err(), Some(CACHE_INDEX_CORRUPT));
+    std::fs::write(&index, whole).unwrap();
+    assert_eq!(Cache::open(dir.path(), "assets", &ident("1"), small()).unwrap().len(), 1);
 }
 
 #[test]

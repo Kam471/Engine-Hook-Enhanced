@@ -29,13 +29,14 @@ pub(in crate::pipeline) use enginehook_decompiler::engine::{NEEDS_LINK, Stopped}
 /// translator is told of it.
 pub(in crate::pipeline) fn card(device: Option<Device>) -> Card {
     let (driver, fused_by_name, points_cut) = driver(device);
+    let own = gpu_build::card();
     Card {
         driver,
-        lanes: if gpu_build::LANES == 0 { (32, 64) } else { (gpu_build::LEAST_LANES as u8, gpu_build::LANES as u8) },
+        lanes: own.lanes.unwrap_or((32, 64)),
         fused_by_name,
         points_cut,
         savings: super::savings::savings(driver),
-        last_view: (gpu_build::VIEW_SLOTS != u32::MAX).then(|| gpu_build::VIEW_SLOTS - 1),
+        last_view: (own.view_slots != u32::MAX).then(|| own.view_slots - 1),
     }
 }
 
@@ -43,17 +44,17 @@ pub(in crate::pipeline) fn card(device: Option<Device>) -> Card {
 /// driver, whether it takes the fused multiplies by name, and whether the
 /// device says its point samplers cut, where the driver does not say it already.
 pub(in crate::pipeline) fn driver(device: Option<Device>) -> (Driver, bool, bool) {
-    let (vendor, through_ags, bits, radv, points_cut) = device.unwrap_or((gpu_build::VENDOR, false, 0, false, false));
+    let own = gpu_build::card();
+    let (vendor, through_ags, bits, radv, points_cut) = device.unwrap_or((own.vendor, false, 0, false, false));
     let (amd, extensions) = super::translate::host_forms(vendor, through_ags, bits);
     let driver = match (amd, radv) {
         (true, true) => Driver::Radv,
         (true, false) => Driver::Amd,
-        // The word its programs read the rows with is set in this flavour alone.
-        (false, _) if gpu_build::NVIDIA && vendor == gpu_build::VENDOR => Driver::Nvidia,
-        (false, _) if gpu_build::INTEL && vendor == gpu_build::VENDOR => Driver::Intel,
+        // The word NVIDIA's programs read the rows with is set on its cards alone.
+        (false, _) if vendor == own.vendor => own.driver.unwrap_or(Driver::Other),
         (false, _) => Driver::Other,
     };
-    (driver, amd && (extensions || !gpu_build::AGS), points_cut && driver != Driver::Nvidia)
+    (driver, amd && (extensions || !own.ags), points_cut && driver != Driver::Nvidia)
 }
 
 /// What the create's inputs ask of a stage of its own (not one of a pair).

@@ -2,10 +2,12 @@
 //! setting a row is, which choice a change means, and what a request of the
 //! title's own may carry.
 
+use std::ops::Range;
+
 use enginehook_contract::refusal::Refusal;
 use enginehook_seam::call_target;
 use enginehook_seam::sitetable::SiteEntry;
-use enginehook_settings::knobs::{KNOBS, Kind};
+use enginehook_settings::knobs::{GONE, Gone, KNOBS, Kind};
 
 use super::{BAD_ROW, SEAM};
 
@@ -154,7 +156,8 @@ pub fn decode(entry: &SiteEntry) -> Result<Row<'_>, Refusal> {
                 collection: int("collection")?,
                 wrapper_len: int("wrapper_len")?,
             };
-            let end = KNOBS.iter().filter_map(|knob| Some(knob.span()?.end)).max().unwrap_or(0);
+            let spans = KNOBS.iter().filter_map(|knob| knob.span()).chain(GONE.iter().filter_map(Gone::span));
+            let end = spans.map(|span| span.end).max().unwrap_or(0);
             if layout.collection + end > layout.wrapper_len {
                 return Err(BAD_ROW);
             }
@@ -201,19 +204,37 @@ fn one_callee(rows: &[Row<'_>], wanted: Call) -> bool {
     callees.all(|callee| Some(callee) == first)
 }
 
+/// A place in the collection that is a row of the title's hidden menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// The setting of this table index.
+    Setting(usize),
+    /// A setting that has no row any more: the tab does not show it.
+    Gone(&'static Gone),
+}
+
 /// The settings the title's hidden menu has, by table index.
 pub fn members() -> impl Iterator<Item = usize> {
     (0..KNOBS.len()).filter(|&index| KNOBS[index].section().is_some() && KNOBS[index].span().is_some())
 }
 
-/// The setting at `offset` of the collection.
-pub fn at_offset(offset: usize) -> Option<usize> {
-    members().find(|&index| KNOBS[index].offset as usize == offset)
+/// The members of that menu without a row in the table.
+pub fn gone() -> impl Iterator<Item = &'static Gone> {
+    GONE.iter().filter(|gone| gone.section().is_some())
+}
+
+/// What is at `offset` of the collection.
+pub fn at_offset(offset: usize) -> Option<Place> {
+    let setting = members().find(|&index| KNOBS[index].offset as usize == offset).map(Place::Setting);
+    setting.or_else(|| gone().find(|gone| gone.offset as usize == offset).map(Place::Gone))
 }
 
 /// The value of setting `index` in the collection at `collection` of `wrapper`.
 pub fn read(wrapper: &[u8], collection: usize, index: usize) -> Option<u32> {
-    let span = KNOBS[index].span()?;
+    read_at(wrapper, collection, KNOBS[index].span()?)
+}
+
+fn read_at(wrapper: &[u8], collection: usize, span: Range<usize>) -> Option<u32> {
     let bytes = wrapper.get(collection + span.start..collection + span.end)?;
     let mut value = [0; 4];
     value[..bytes.len()].copy_from_slice(bytes);
@@ -222,9 +243,13 @@ pub fn read(wrapper: &[u8], collection: usize, index: usize) -> Option<u32> {
 
 /// Writes setting `index`; the bytes beside it stay.
 pub fn write(wrapper: &mut [u8], collection: usize, index: usize, value: u32) {
-    if let Some(span) = KNOBS[index].span()
-        && let Some(bytes) = wrapper.get_mut(collection + span.start..collection + span.end)
-    {
+    if let Some(span) = KNOBS[index].span() {
+        write_at(wrapper, collection, span, value);
+    }
+}
+
+fn write_at(wrapper: &mut [u8], collection: usize, span: Range<usize>, value: u32) {
+    if let Some(bytes) = wrapper.get_mut(collection + span.start..collection + span.end) {
         let len = bytes.len();
         bytes.copy_from_slice(&value.to_le_bytes()[..len]);
     }
@@ -240,7 +265,7 @@ fn number(kind: Kind, bits: u32) -> f64 {
 /// The choice a change of a row from `from` to `to` means: `to` where it is
 /// one, else the nearest to it beyond `from`. `None`: nothing lies that way.
 pub fn step(kind: Kind, from: u32, to: u32) -> Option<u8> {
-    if let Some(choice) = kind.choice_of_bits(to) {
+    if let Some(choice) = kind.choice_that_stores(to) {
         return Some(choice);
     }
     let (from, to) = (number(kind, from), number(kind, to));
@@ -255,11 +280,11 @@ pub fn step(kind: Kind, from: u32, to: u32) -> Option<u8> {
 /// parked copy's where it differs from the current one, else the queued one's,
 /// else the current one's.
 pub fn keep_ours(asked: &mut [u8], current: &[u8], queued: Option<&[u8]>, parked: Option<&[u8]>, collection: usize) {
-    for index in members() {
-        let now = read(current, collection, index);
-        let waiting = |copy: Option<&[u8]>| copy.and_then(|copy| read(copy, collection, index)).filter(|value| Some(*value) != now);
+    for span in members().filter_map(|index| KNOBS[index].span()).chain(gone().filter_map(Gone::span)) {
+        let now = read_at(current, collection, span.clone());
+        let waiting = |copy: Option<&[u8]>| copy.and_then(|copy| read_at(copy, collection, span.clone())).filter(|value| Some(*value) != now);
         if let Some(value) = waiting(parked).or_else(|| waiting(queued)).or(now) {
-            write(asked, collection, index, value);
+            write_at(asked, collection, span.clone(), value);
         }
     }
 }

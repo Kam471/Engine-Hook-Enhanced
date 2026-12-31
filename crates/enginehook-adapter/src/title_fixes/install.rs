@@ -12,8 +12,9 @@ use crate::cpu_heaps::far_jump;
 
 use super::buffers::{self, TitleLock};
 use super::{
-    SEAM, WEATHER_UPDATE, broken_halves, detail, draw_search, empty_request, exposure, file_type, fog, frame_pool,
-    full_reflections, missing_part, model_key, rain, record_sets, reflections, reset_pass, save_wait, script_end, unsubscribe, weather,
+    SEAM, WEATHER_UPDATE, broken_halves, detail, draw_search, drop_fade, empty_request, exposure, file_type, first_move, fog, frame_pool,
+    full_reflections, half_placed, lamp_maps, light_cache, missing_part, model_key, node_lock, photo_flash, rain, record_sets, reflections, reset_pass, rope_step, save_wait, script_end, unsubscribe, view_edges,
+    water_step, weather,
 };
 
 const ROWS: &str = include_str!("../../sites/title-fixes.toml");
@@ -177,6 +178,33 @@ impl Sites<'_, '_> {
         })
     }
 
+    fn lamp_maps(&self) -> Result<lamp_maps::At, Refusal> {
+        let count = self.at("lamp_map_count")?;
+        if self.at("lamp_map_extra_count")? != count {
+            return Err(BAD_ROW);
+        }
+        Ok(lamp_maps::At { count, maps: self.at("lamp_map_tiers")? })
+    }
+
+    /// The last step of the maker the call goes to is the one compared as an entry.
+    fn half_placed(&self) -> Result<half_placed::At, Refusal> {
+        let store = self.at("half_placed_ready")?;
+        if self.at("half_placed_store")? != store {
+            return Err(BAD_ROW);
+        }
+        Ok(half_placed::At { pool: self.at("half_placed_pool")?, store })
+    }
+
+    fn light_cache(&self) -> Result<light_cache::At, Refusal> {
+        // The request goes one byte behind where the title put it.
+        self.patch_names("light_cache_asked", 7, 2, 1, "light_cache_loading")?;
+        Ok(light_cache::At {
+            make: self.at("light_cache_make")?,
+            row: self.at("light_cache_row")?,
+            counts: [self.at("light_cache_first")?, self.at("light_cache_second")?],
+        })
+    }
+
     fn exposure(&self) -> Result<exposure::At, Refusal> {
         let dispatch = self.at("histogram_count")?;
         if self.at("histogram_average")? != dispatch {
@@ -219,6 +247,17 @@ impl Sites<'_, '_> {
         Ok(unsubscribe::stub(count, walk, self.at(&format!("{name}_end"))?))
     }
 
+    /// The copy of a photo and what it goes on to. The pass reads the white it
+    /// lays over the picture where our hook does.
+    fn photo_flash(&self) -> Result<[usize; 2], Refusal> {
+        self.at("photo_white")?;
+        let read_at = self.row("photo_white")?.bytes.get(4..);
+        if read_at != Some(&photo_flash::ALPHA.to_le_bytes()) {
+            return Err(BAD_ROW);
+        }
+        Ok([self.at("photo_copy")?, self.at("photo_step")?])
+    }
+
     /// The frame counter both reads of the save wait name.
     fn save_wait(&self) -> Result<usize, Refusal> {
         let counter = |name: &str| {
@@ -236,13 +275,40 @@ impl Sites<'_, '_> {
         Ok(empty_request::stub(self.base + row.rva + row.bytes.len(), self.at("empty_request_again")?))
     }
 
+    /// The question the driver of a node's step asks; the two halves' calls,
+    /// which ours takes out, name the same one.
+    fn node_question(&self) -> Result<usize, Refusal> {
+        let question = self.at("node_step_question")?;
+        for half in ["node_step_timed", "node_step_untimed"] {
+            let row = self.row(half)?;
+            if row.bytes[0] != 0xE8 || reached(row.rva, row.bytes, 1, 0).map(|named| self.base + named) != Some(question) {
+                return Err(BAD_ROW);
+            }
+        }
+        Ok(question)
+    }
+
     /// The 32-bit operand of our own first instruction of `patch`, `len` bytes
-    /// long, names what the row `named` does.
-    fn patch_names(&self, patch: &str, len: usize, operand: usize, named: &str) -> Result<(), Refusal> {
+    /// long with `tail` behind the operand, names what the row `named` does.
+    fn patch_names(&self, patch: &str, len: usize, operand: usize, tail: usize, named: &str) -> Result<(), Refusal> {
         let row = self.row(patch)?;
         let Form::Patch { to } = &row.form else { return Err(BAD_ROW) };
-        let ours = reached(row.rva, to.get(..len).ok_or(BAD_ROW)?, operand, 0).ok_or(BAD_ROW)?;
+        let ours = reached(row.rva, to.get(..len).ok_or(BAD_ROW)?, operand, tail).ok_or(BAD_ROW)?;
         if self.base + ours == self.at(named)? { Ok(()) } else { Err(BAD_ROW) }
+    }
+
+    fn drop_fade(&self) -> Result<drop_fade::At, Refusal> {
+        Ok(drop_fade::At { copy: self.at("drop_constants")?, time: self.at("frame_seconds")? })
+    }
+
+    fn water_step(&self) -> Result<water_step::At, Refusal> {
+        Ok(water_step::At {
+            constants: self.at("water_constants")?,
+            passes: self.at("water_passes")?,
+            before: self.at("water_before")?,
+            most: self.at("water_most_passes")?,
+            time: self.at("frame_seconds")?,
+        })
     }
 
     fn rain(&self) -> Result<rain::At, Refusal> {
@@ -280,17 +346,26 @@ fn shape(rows: &[Row<'_>]) -> Result<(), Refusal> {
     sites.record_sets()?;
     sites.at("detail_cameras")?;
     sites.save_wait()?;
-    sites.patch_names("hair_box_flag", 7, 3, "sun_shadows")?;
+    sites.patch_names("hair_box_flag", 7, 3, 0, "sun_shadows")?;
     sites.at("sun_is_traced")?;
-    sites.patch_names("shadow_effect", 7, 3, "shadow_effect_now")?;
+    sites.patch_names("shadow_effect", 7, 3, 0, "shadow_effect_now")?;
+    sites.patch_names("reset_second_test", 10, 6, 0, "reset_byte")?;
     sites.empty_request()?;
+    sites.node_question()?;
     sites.at("no_model_key")?;
+    sites.photo_flash()?;
     sites.full_reflections()?;
+    sites.water_step()?;
+    sites.drop_fade()?;
+    sites.lamp_maps()?;
+    sites.half_placed()?;
+    sites.light_cache()?;
     let writes = |fix: Fix| rows.iter().filter(|row| row.form.writes() && row.fixes.contains(&fix)).count();
     let expected = Fix::ALL.map(|fix| match fix {
-        Fix::RainFog | Fix::FullReflections => 3,
-        Fix::VehicleBuffers | Fix::ExposureWait | Fix::MissingPart | Fix::LateUnsubscribe | Fix::SaveWait => 2,
-        Fix::EarlyStart => 6,
+        Fix::RainFog | Fix::FullReflections | Fix::NodeLock | Fix::WaterStep => 3,
+        Fix::VehicleBuffers | Fix::ReflectionReset | Fix::ExposureWait | Fix::MissingPart | Fix::LateUnsubscribe | Fix::SaveWait | Fix::SharedLampMaps | Fix::HalfPlaced | Fix::ManyDoors | Fix::LightCache => 2,
+        Fix::PartList => 4,
+        Fix::EarlyStart | Fix::RopeStep => 6,
         // Rows of the script fixes (sites/script-fix-rows.toml).
         Fix::StuntJumps
         | Fix::LostLines
@@ -315,7 +390,7 @@ fn shape(rows: &[Row<'_>]) -> Result<(), Refusal> {
         _ => 1,
     });
     let whole = Fix::ALL.map(writes) == expected
-        && ["fog_prepare", "slot_ensure", "reflections_destroy", "weather_update"]
+        && ["fog_prepare", "slot_ensure", "reflections_destroy", "reflections_setup", "weather_update"]
             .iter()
             .all(|name| sites.row(name).is_ok_and(|row| row.form == Form::Detour));
     if whole { Ok(()) } else { Err(BAD_ROW) }
@@ -386,8 +461,28 @@ pub fn install_table(
     if fixes.on(Fix::NoModelKey) {
         model_key::KNOWN.store(sites.at("no_model_key")?, std::sync::atomic::Ordering::Release);
     }
+    if fixes.on(Fix::PhotoFlash) {
+        let [copy, step] = sites.photo_flash()?;
+        photo_flash::COPY.store(copy, std::sync::atomic::Ordering::Release);
+        photo_flash::STEP.store(step, std::sync::atomic::Ordering::Release);
+    }
     if fixes.on(Fix::FullReflections) {
         full_reflections::AT.set(sites.full_reflections()?).map_err(|_| PATCH_FAILED)?;
+    }
+    if fixes.on(Fix::SharedLampMaps) {
+        lamp_maps::AT.set(sites.lamp_maps()?).map_err(|_| PATCH_FAILED)?;
+    }
+    if fixes.on(Fix::HalfPlaced) {
+        half_placed::AT.set(sites.half_placed()?).map_err(|_| PATCH_FAILED)?;
+    }
+    if fixes.on(Fix::WaterStep) {
+        water_step::AT.set(sites.water_step()?).map_err(|_| PATCH_FAILED)?;
+    }
+    if fixes.on(Fix::LightCache) {
+        light_cache::AT.set(sites.light_cache()?).map_err(|_| PATCH_FAILED)?;
+    }
+    if fixes.on(Fix::DropFade) {
+        drop_fade::AT.set(sites.drop_fade()?).map_err(|_| PATCH_FAILED)?;
     }
     if fixes.on(Fix::Weather) {
         weather::AT.set(sites.weather()?).map_err(|_| PATCH_FAILED)?;
@@ -429,6 +524,7 @@ unsafe fn write(sites: &Sites<'_, '_>, row: &Row<'_>) -> Result<(), Refusal> {
     let written = unsafe {
         match (&row.form, row.name) {
             (Form::Patch { to }, _) => patch(at, row.bytes, to),
+            (Form::Call { .. }, "node_step_question") => call_stub(at, row.bytes, &node_lock::stub(sites.node_question()?)),
             (Form::Call { .. }, name) => {
                 let hook = match name {
                     "fog_top_read" | "fog_bottom_read" => fog::range_owner as *const () as usize,
@@ -438,8 +534,16 @@ unsafe fn write(sites: &Sites<'_, '_>, row: &Row<'_>) -> Result<(), Refusal> {
                     "script_collect" => script_end::collect as *const () as usize,
                     "broken_half_bone" => broken_halves::bone as *const () as usize,
                     "record_set_add" => record_sets::add as *const () as usize,
+                    "half_placed_ready" => half_placed::ready as *const () as usize,
                     "no_model_key" => model_key::known as *const () as usize,
+                    "photo_copy" => photo_flash::copy as *const () as usize,
                     "reflection_filter_groups" | "reflection_water_groups" => full_reflections::groups as *const () as usize,
+                    "lamp_map_count" | "lamp_map_extra_count" => lamp_maps::count as *const () as usize,
+                    "drop_constants" => drop_fade::copy as *const () as usize,
+                    "water_constants" => water_step::constants as *const () as usize,
+                    "water_passes" => water_step::passes as *const () as usize,
+                    "water_before" => water_step::before as *const () as usize,
+                    "light_cache_make" => light_cache::make as *const () as usize,
                     _ => return Err(BAD_ROW),
                 };
                 let old: &[u8; 5] = row.bytes.try_into().map_err(|_| BAD_ROW)?;
@@ -453,6 +557,9 @@ unsafe fn write(sites: &Sites<'_, '_>, row: &Row<'_>) -> Result<(), Refusal> {
             }
             (Form::Detour, "reflections_destroy") => {
                 detour(at, row.bytes, &[], reflections::destroy as *const () as usize, &reflections::DESTROY)
+            }
+            (Form::Detour, "reflections_setup") => {
+                detour(at, row.bytes, &[], reflections::setup as *const () as usize, &reflections::SETUP)
             }
             (Form::Detour, "weather_update") => {
                 detour(at, row.bytes, &[], super::weather_update as *const () as usize, &WEATHER_UPDATE)
@@ -469,16 +576,34 @@ unsafe fn write(sites: &Sites<'_, '_>, row: &Row<'_>) -> Result<(), Refusal> {
             (Form::Detour, "reset_pass") => {
                 detour(at, row.bytes, &[], reset_pass::states as *const () as usize, &reset_pass::STATES)
             }
+            (Form::Detour, "rope_step") => {
+                detour(at, row.bytes, &[], rope_step::step as *const () as usize, &rope_step::STEP)
+            }
             (Form::Stub, "unsubscribe_first" | "unsubscribe_second") => {
                 jump_stub(at, row.bytes, &sites.unsubscribe(row.name)?).map(|_| ())
             }
             (Form::Stub, "draw_search_next") => jump_stub(at, row.bytes, &sites.draw_search()?).map(|_| ()),
+            (Form::Stub, "view_corner") => {
+                jump_stub(at, row.bytes, &far_jump(view_edges::corner as *const () as usize)).map(|_| ())
+            }
             (Form::Stub, "empty_request") => jump_stub(at, row.bytes, &sites.empty_request()?).map(|_| ()),
             (Form::Stub, "reflection_filter_list") => {
                 call_stub(at, row.bytes, &full_reflections::stub(full_reflections::list as *const () as usize))
             }
+            (Form::Stub, "first_move") => call_stub(at, row.bytes, &first_move::STUB),
             (Form::Stub, "save_wait_begin" | "save_wait_over") => {
                 call_stub(at, row.bytes, &far_jump(save_wait::ticks as *const () as usize))
+            }
+            (Form::Stub, name) => {
+                let hook = match name {
+                    "rope_air_drag" => rope_step::air as *const () as usize,
+                    "rope_wind_push" => rope_step::wind as *const () as usize,
+                    "rope_water_drag" => rope_step::water as *const () as usize,
+                    "rope_contact_rub" => rope_step::contact as *const () as usize,
+                    "rope_age" => rope_step::age as *const () as usize,
+                    _ => return Err(BAD_ROW),
+                };
+                call_stub(at, row.bytes, &far_jump(hook))
             }
             _ => return Err(BAD_ROW),
         }

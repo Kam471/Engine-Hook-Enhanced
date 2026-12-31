@@ -32,6 +32,8 @@ pub mod stack;
 pub mod title_tls;
 #[cfg(windows)]
 mod patch;
+#[cfg(windows)]
+pub mod placed;
 mod read;
 pub mod sitetable;
 #[cfg(windows)]

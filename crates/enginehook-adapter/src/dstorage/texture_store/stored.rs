@@ -2,12 +2,12 @@
 //! queue.
 //!
 //! The title's streams are zlib or BCPack on disk;
-//! DirectStorage decompresses only GDeflate on the GPU. So each upgrade's
+//! neither is a form DirectStorage or a thread of ours unpacks fast. So each upgrade's
 //! mips are converted **once, before play** (mandatory: the boot runs the
 //! conversion when its stamp does not match, [`super::stamp`];
 //! `enginehook prewarm` runs the same step; [`super::prewarm`]: the
 //! engine's reads from the archives, CPU inflate, detile into the
-//! copyable-footprint image, GDeflate) into the `assets` cache, and play
+//! copyable-footprint image, blocks) into the `textures` cache, and play
 //! loads them with DirectStorage straight into the slot texture: no CPU
 //! read, inflate, detile or staging copy. Play has no other producer for
 //! them.
@@ -38,6 +38,7 @@ use enginehook_contract::refusal::Refusal;
 use enginehook_d3d12::storage::GpuStorage;
 use enginehook_telemetry::{count, counters};
 
+use crate::dstorage::road;
 use crate::dstorage::title::com::File;
 use crate::dstorage::title::request::Read;
 use crate::device::DeviceOwner;
@@ -50,14 +51,26 @@ counters! {
     pub STORED_LISTED = "stored/listed";
 }
 
-/// Cache entry kind: one upgrade's mips as a copyable-footprint image.
+/// Cache entry kind: one upgrade's mips as a copyable-footprint image, one
+/// GDeflate stream, which the card unpacks. Written until [`STORE_VERSION`] 3.
 pub const KIND_TEXTURE_MIPS: u8 = 1;
-/// Bumped whenever the converted image or the key changes. Every unit key
-/// hashes it ([`super::units::unit_key`]), so an entry of another
-/// version is never hit; the `assets` manifest names it too, so a new
-/// version starts a store beside the old one (no entry of the old one could be hit again).
+/// The same image as independent blocks, which our threads unpack:
+/// what the conversion writes. A program that does
+/// not know the kind stops at it: it belongs to a store of [`STORE_VERSION`].
+pub const KIND_TEXTURE_MIPS_BLOCKS: u8 = 2;
+/// Bumped whenever the converted image or the key changes: what a unit is once
+/// unpacked, not how it is stored. Every unit key hashes it
+/// ([`super::units::unit_key`]), so an entry of another version is never hit; the
+/// stamp names it.
 pub const CONVERTER_VERSION: &str = "texture-units-2";
-/// The `assets` manifest's image field: the store is content-keyed. A unit's
+/// The version the `textures` manifest names: bumped with [`CONVERTER_VERSION`], and
+/// whenever a store may hold a kind of entry that earlier programs do not know. For
+/// that alone the store of [`EARLIER_STORE`] passes to the new version whole
+/// ([`adopt_earlier`]): its keys are the same.
+pub const STORE_VERSION: &str = "texture-units-3";
+/// The store version before, of the same keys and units.
+const EARLIER_STORE: &str = "texture-units-2";
+/// The `textures` manifest's image field: the store is content-keyed. A unit's
 /// key hashes every input of its converted bytes (descriptor, plan facts,
 /// subresources, archive identity, byte range, codecs, converter version)
 /// and none of them is the title image, so a new image keeps every entry;
@@ -78,7 +91,7 @@ pub const CAPACITY: u16 = 0x2000;
 
 pub const NOT_INSTALLED: Refusal = Refusal::new("stored-not-installed");
 pub const INSTALLED_TWICE: Refusal = Refusal::new("stored-installed-twice");
-/// No cache root (the boot did not record one).
+/// No game data folder (the boot did not record one).
 pub const NO_CACHE_ROOT: Refusal = Refusal::new("stored-no-cache-root");
 /// The product's directory (where `dstorage.dll` sits) is unknown.
 pub const NO_DLL_DIR: Refusal = Refusal::new("stored-no-dll-dir");
@@ -110,43 +123,66 @@ static MODS: OnceLock<Stored> = OnceLock::new();
 pub(super) fn install_mods(store: AssetStore) -> Result<(), Refusal> {
     MODS.set(Stored { store, file: Mutex::new(None) }).map_err(|_| INSTALLED_TWICE)
 }
+/// The store the preparation opened, until the device is made.
+static READY: Mutex<Option<AssetStore>> = Mutex::new(None);
 
-/// Opens DirectStorage on the owner's device and the finished `assets` store.
+/// Opens the finished `textures` store for play while the preparation can still
+/// make a damaged one again, and records its `stamp` for [`install`].
+pub fn open_ahead(cache_root: &std::path::Path, stamp: String) -> Result<(), Refusal> {
+    adopt_earlier(cache_root)?;
+    if !super::stamp::stamp_matches(cache_root, &stamp) {
+        return Err(super::stamp::INCOMPLETE);
+    }
+    let store = super::stamp::open_store(cache_root)?;
+    super::stamp::set_expected(stamp)?;
+    *READY.lock().unwrap_or_else(|p| p.into_inner()) = Some(store);
+    Ok(())
+}
+
+/// Opens DirectStorage on the owner's device and takes the `textures` store
+/// [`open_ahead`] opened.
 pub fn install(owner: &DeviceOwner) -> Result<(), Refusal> {
-    let root = crate::boot::cache_root().ok_or(NO_CACHE_ROOT)?;
+    let root = &crate::boot::assets().ok_or(NO_CACHE_ROOT)?;
     let dir: PathBuf = std::env::current_exe().ok().and_then(|exe| exe.parent().map(PathBuf::from)).ok_or(NO_DLL_DIR)?;
     super::stamp::check_installed(root)?;
     let backend = owner.book().backend();
-    let storage = GpuStorage::open(&dir, backend.device(), STAGING, CAPACITY)?;
+    let storage = GpuStorage::open_with(&dir, backend.device(), STAGING, CAPACITY, road::options())?;
     backend.install_storage(storage)?;
     let image_hash = crate::boot::image_blake3().unwrap_or_default();
-    adopt_earlier(root)?;
-    let store = super::stamp::open_store(root)?;
+    let store = READY.lock().unwrap_or_else(|p| p.into_inner()).take().ok_or(super::stamp::NO_STAMP)?;
+    if crate::dstorage::on_demand::enabled() {
+        let used = std::fs::metadata(store.data_path()).map(|m| m.len()).unwrap_or(0);
+        crate::dstorage::on_demand::allow_learning(used);
+        tracing::info!(used, cap = crate::dstorage::on_demand::limit(), "on-demand streaming, texture payload budget in bytes");
+    }
+    road::open_trial(root)?;
     super::convert_list::open_for_play(store.dir(), &super::convert_list::identity(image_hash))?;
     STORED.set(Stored { store, file: Mutex::new(None) }).map_err(|_| INSTALLED_TWICE)
 }
 
-/// The `assets` cache identity: the producer and the converter version,
+/// The `textures` cache identity: the producer and the store's version,
 /// content-keyed (no image, [`CONTENT_KEYED`]).
 pub fn identity() -> Identity {
-    Identity { image_hash: CONTENT_KEYED.to_owned(), producer: PRODUCER.to_owned(), producer_version: CONVERTER_VERSION.to_owned() }
+    Identity { image_hash: CONTENT_KEYED.to_owned(), producer: PRODUCER.to_owned(), producer_version: STORE_VERSION.to_owned() }
 }
 
 const PRODUCER: &str = "enginehook-texture-stream";
 
-/// Whether an `assets` manifest of `earlier` holds entries valid under
-/// [`identity`] (pure): same producer and converter version, any image
+/// Whether a `textures` manifest of `earlier` holds entries valid under
+/// [`identity`] (pure): same producer, a store version of the same keys, any image
 /// (stores written before the identity became content-keyed named the
 /// image; their keys are this version's keys).
 pub fn adopts(earlier: &Identity) -> bool {
-    earlier.producer == PRODUCER && earlier.producer_version == CONVERTER_VERSION
+    earlier.producer == PRODUCER && [STORE_VERSION, EARLIER_STORE].contains(&earlier.producer_version.as_str())
 }
 
-/// Rewrites an `assets` manifest [`adopts`] accepts to [`identity`], data
+/// Passes a `textures` store [`adopts`] accepts on to [`identity`], data
 /// untouched, before any open of the kind (the conversion's, the
-/// compaction's, play's): an open would start an empty store beside it.
+/// compaction's, play's): an open would start an empty store beside it. A store
+/// whose manifests are lost gets them back when its stamp is this version's.
 pub fn adopt_earlier(cache_root: &std::path::Path) -> Result<enginehook_cache::Adopted, Refusal> {
-    enginehook_cache::adopt_kind(cache_root, super::stamp::STORE_KIND, &identity(), &adopts)
+    enginehook_cache::claim_kind(cache_root, super::stamp::STORE_KIND, &identity(), &|dir| super::stamp::finished_by(dir, &[CONVERTER_VERSION]))?;
+    enginehook_cache::adopt_kind(cache_root, super::stamp::STORE_KIND, &identity(), &|_, have| adopts(have))
 }
 
 /// The identity of an archive at `relative` (its path under the title root,
@@ -182,15 +218,25 @@ pub fn file_stamp(path: &[u16]) -> (u64, u64) {
 /// not) under the title root `root` (the host path of the title's `G:\`): its
 /// path under the root; a file outside it keys on its whole host path.
 pub fn file_identity_under(root: &[u16], host: &[u16]) -> u64 {
-    let path = host.split(|&c| c == 0).next().unwrap_or(&[]);
+    let path = to_nul(host);
+    let (len, written) = file_stamp(path);
+    archive_identity(under(root, host).unwrap_or(path), len, written)
+}
+
+fn to_nul(host: &[u16]) -> &[u16] {
+    host.split(|&c| c == 0).next().unwrap_or(&[])
+}
+
+/// The path of the host file `host` under the title root `root`, with the separator
+/// before it; `None`: it is not there (pure).
+pub(in crate::dstorage) fn under<'h>(root: &[u16], host: &'h [u16]) -> Option<&'h [u16]> {
+    let path = to_nul(host);
     let lower = |u: u16| if (u16::from(b'A')..=u16::from(b'Z')).contains(&u) { u + 32 } else { u };
     let root = root.strip_suffix(&[0x5C]).unwrap_or(root);
-    let under = path.len() > root.len()
+    let inside = path.len() > root.len()
         && path[..root.len()].iter().zip(root).all(|(&a, &b)| lower(a) == lower(b))
         && path[root.len()] == 0x5C;
-    let relative = if under { &path[root.len()..] } else { path };
-    let (len, written) = file_stamp(path);
-    archive_identity(relative, len, written)
+    inside.then(|| &path[root.len()..])
 }
 
 /// [`file_identity_under`] the title's own root (play: the DirectStorage
@@ -240,7 +286,12 @@ pub enum Serve {
 /// opens the store for reading only, so every entry is in the finished file.
 pub fn serve(entry: Option<Place>, file: impl FnOnce() -> Result<u32, Refusal>, first: u32, count: u32) -> Result<Serve, Refusal> {
     let Some(e) = entry else { return Ok(Serve::Miss) };
-    if e.kind != KIND_TEXTURE_MIPS || e.stored_len == 0 || e.raw_len == 0 {
+    let codec = match e.kind {
+        KIND_TEXTURE_MIPS => StoredCodec::GDeflate,
+        KIND_TEXTURE_MIPS_BLOCKS => StoredCodec::Blocks,
+        _ => return Err(ENTRY_SHAPE),
+    };
+    if e.stored_len == 0 || e.raw_len == 0 {
         return Err(ENTRY_SHAPE);
     }
     Ok(Serve::Load(Load {
@@ -248,7 +299,7 @@ pub fn serve(entry: Option<Place>, file: impl FnOnce() -> Result<u32, Refusal>, 
         offset: e.offset,
         stored_len: e.stored_len,
         raw_len: e.raw_len,
-        codec: StoredCodec::GDeflate,
+        codec,
         dst: Dst::Texture { first, count, top: 0 },
     }))
 }
@@ -272,11 +323,14 @@ pub fn lookup(owner: &DeviceOwner, key: Key, first: u32, count: u32) -> Result<S
         *file = Some(id);
         Ok(id)
     };
-    let serve = serve(entry, file, first, count)?;
-    if let Serve::Load(_) = serve {
-        count!(STORED_HITS);
-    }
-    Ok(serve)
+    let Serve::Load(load) = serve(entry, file, first, count)? else { return Ok(Serve::Miss) };
+    count!(STORED_HITS);
+    road::taken(load, road::Of::Textures, key, owner).map(Serve::Load)
+}
+
+/// Neither the store nor the player's own textures hold anything: nobody is asked.
+pub(crate) fn empty() -> bool {
+    MODS.get().is_none() && STORED.get().is_some_and(|installed| installed.store.is_empty())
 }
 
 #[cfg(test)]

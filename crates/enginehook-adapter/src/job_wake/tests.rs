@@ -1,5 +1,3 @@
-use std::sync::atomic::AtomicBool;
-
 use enginehook_seam::sitetable::{Field, SiteTable};
 use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
 use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree};
@@ -81,15 +79,22 @@ fn a_flag_set_before_the_sleep_costs_no_system_call() {
 fn a_left_over_signal_does_not_end_the_next_sleep() {
     let fake = Fake::new();
     fake.signal();
-    let done = AtomicBool::new(false);
+    let (tell, told) = std::sync::mpsc::channel();
     std::thread::scope(|s| {
         s.spawn(|| {
-            fake.sleep(Duration::ZERO);
-            done.store(true, Ordering::SeqCst);
+            fake.worker().sleep(Duration::ZERO, |event| {
+                tell.send(()).expect("the test listens");
+                // SAFETY: our live event.
+                assert_eq!(unsafe { WaitForSingleObject(event as _, INFINITE) }, WAIT_OBJECT_0);
+            });
+            drop(tell);
         });
-        std::thread::sleep(Duration::from_millis(30));
-        assert!(!done.load(Ordering::SeqCst));
+        // The worker's own steps, not a time, say how far it is: a wake before
+        // it is asleep rightly signals nothing.
+        told.recv().expect("asleep: the left-over signal ends this wait");
+        told.recv().expect("asleep again: it did not end the sleep");
         fake.wake();
+        assert!(told.recv().is_err(), "the wake ended the sleep");
     });
     assert_eq!(fake.signals.load(Ordering::Relaxed), 1);
 }

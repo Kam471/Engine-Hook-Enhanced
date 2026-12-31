@@ -35,10 +35,10 @@ use windows::Win32::Graphics::Direct3D::{
     D3D_FEATURE_LEVEL_12_1, D3D_FEATURE_LEVEL_12_2,
 };
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12CreateDevice, D3D12GetDebugInterface, D3D12_FEATURE_DATA_D3D12_OPTIONS,
+    D3D12CreateDevice, D3D12GetDebugInterface, D3D12_FEATURE_DATA_ARCHITECTURE1, D3D12_FEATURE_DATA_D3D12_OPTIONS,
     D3D12_FEATURE_DATA_SHADER_MODEL, D3D12_FEATURE_SHADER_MODEL, D3D_SHADER_MODEL, D3D_SHADER_MODEL_6_7,
     D3D12_FEATURE_DATA_D3D12_OPTIONS16, D3D12_FEATURE_DATA_D3D12_OPTIONS19, D3D12_FEATURE_DATA_D3D12_OPTIONS3, D3D12_FEATURE_DATA_D3D12_OPTIONS5,
-    D3D12_FEATURE_DATA_FEATURE_LEVELS, D3D12_FEATURE, D3D12_FEATURE_D3D12_OPTIONS,
+    D3D12_FEATURE_DATA_FEATURE_LEVELS, D3D12_FEATURE, D3D12_FEATURE_ARCHITECTURE1, D3D12_FEATURE_D3D12_OPTIONS,
     D3D12_FEATURE_D3D12_OPTIONS16, D3D12_FEATURE_D3D12_OPTIONS19, D3D12_FEATURE_D3D12_OPTIONS3, D3D12_FEATURE_D3D12_OPTIONS5,
     D3D12_FEATURE_FEATURE_LEVELS, D3D12_RAYTRACING_TIER,
     D3D12_RESOURCE_HEAP_TIER, D3D12_RESOURCE_HEAP_TIER_2, D3D12_TILED_RESOURCES_TIER,
@@ -55,19 +55,15 @@ use windows::Win32::Graphics::Dxgi::{
 };
 use windows::core::Interface;
 
-#[cfg(feature = "amd")]
 #[path = "device_ags.rs"]
 mod ags;
-#[cfg(feature = "amd")]
-use ags as hardware;
-#[cfg(not(feature = "amd"))]
 #[path = "device_standard.rs"]
 mod standard;
-#[cfg(not(feature = "amd"))]
-use standard as hardware;
 #[path = "device_start.rs"]
 mod start;
+mod recognise;
 mod upload_heaps;
+pub use recognise::{INTEL_NOT_SUPPORTED, NOT_SUPPORTED, OTHER_CARD, own_memory, recognise};
 pub use start::{NO_SHADING_RATE, shades_at_rates};
 
 #[cfg(test)]
@@ -164,12 +160,12 @@ pub struct AdapterInfo {
 }
 
 impl AdapterInfo {
-    /// Whether [`open`] makes this adapter's device through AGS: in the
-    /// `amd` flavour every hardware adapter (a non-AMD one is refused
-    /// there), never the software rasterizer; in the standard one none. The translator's host facts follow it
+    /// Whether [`open`] makes this adapter's device through AGS: a
+    /// hardware adapter where [`crate::gpu_build::Card::ags`] says so, never the
+    /// software rasterizer. The translator's host facts follow it
     /// (`pipeline::set_host_device`).
-    pub const fn through_ags(&self) -> bool {
-        crate::gpu_build::AGS && !self.software
+    pub fn through_ags(&self) -> bool {
+        crate::gpu_build::card().ags && !self.software
     }
 
     /// Whether the adapter's driver is Mesa RADV: Linux gives the Vulkan
@@ -207,6 +203,9 @@ pub struct DeviceInfo {
     /// (`D3D12_OPTIONS16.DynamicDepthBiasSupported`). `false` without an
     /// answer. What is done with it: `pipeline::make::depth_bias`.
     pub depth_bias_in_list: bool,
+    /// The card works in the PC's memory (`ARCHITECTURE1.UMA`): one built into
+    /// the processor.
+    pub shares_memory: bool,
     descriptor_increments: [u32; 4],
 }
 
@@ -258,11 +257,8 @@ impl DebugLayer {
 }
 
 /// Every AGS extension bit the translator can use
-/// (`crate::ags::bits`); the ones a device lacks are logged. None
-/// in the standard flavour.
-#[cfg(not(feature = "amd"))]
-pub const AGS_EXTENSIONS: u32 = 0;
-#[cfg(feature = "amd")]
+/// (`crate::ags::bits`); the ones a device lacks are logged. A device not made
+/// through AGS reports none.
 pub const AGS_EXTENSIONS: u32 = crate::ags::bits::INTRINSICS16;
 
 /// The opened backend: the factory the adapter came from, the device, the
@@ -360,14 +356,12 @@ impl DeviceOpen {
     }
 }
 
-/// Creates the factory and the device on exactly the requested adapter: a
-/// hardware adapter through AGS (AMD only; any other vendor or a host
-/// without the AGS runtime is the named refusal `ags-*`), or directly in the
-/// standard flavour (AMD only too, `standard-device-not-amd`), the NVIDIA
-/// one (`nvidia-device-not-nvidia`, `nvidia-lane-count`) and the Intel one
-/// (`intel-device-not-intel`, `intel-lane-count`,
-/// `intel-card-without-64-bit-atomics-on-typed-views`), the
-/// software adapter always directly.
+/// Creates the factory and the device on exactly the requested adapter, as the
+/// facts of its card say ([`recognise`]; another card than the one this process
+/// settled on is `device-not-the-settled-card`): through AGS (`ags-*`), or
+/// directly (`nvidia-lane-count`, `intel-lane-count`,
+/// `intel-card-without-64-bit-atomics-on-typed-views`). The software adapter
+/// always directly.
 ///
 /// The device is created at `requirements.feature_level` and then queried for
 /// the highest level it reports. A device that reports lower than required is
@@ -395,7 +389,8 @@ pub fn open(request: AdapterRequest, requirements: DeviceRequirements) -> Result
         enginehook_contract::test_card::before_hardware("device::open");
     }
     start::adapter(&adapter, &adapter_info.name);
-    // A hardware device is made by the build's flavour (`device_ags.rs`,
+    recognise::on(&adapter_info)?;
+    // A hardware device is made as its kind of card needs it (`device_ags.rs`,
     // `device_standard.rs`), the explicit software request without either
     // (WARP has no driver extension).
     let (device, ags_extensions) = if adapter_info.software {
@@ -406,14 +401,16 @@ pub fn open(request: AdapterRequest, requirements: DeviceRequirements) -> Result
         // (seconds, tens on a loaded machine): the open is work in flight,
         // bounded by `DEVICE_OPEN_LIMIT_MS` (`device-open-stalled`).
         let _opening = enginehook_contract::progress::DeviceOpening::enter();
-        hardware::create(&adapter, adapter_info.vendor, requirements.feature_level)?
+        let create = if crate::gpu_build::card().ags { ags::create } else { standard::create };
+        create(&adapter, requirements.feature_level)?
     };
     drop(adapter);
     crate::measure::gpu_events::start(&device);
     start::device(&device);
     crate::removal::watch(&device);
-    #[cfg(feature = "nvidia")]
-    crate::card_probe::start(&device);
+    if crate::gpu_build::card().probed {
+        crate::card_probe::start(&device);
+    }
     #[cfg(any(feature = "telemetry", feature = "diagnostics"))]
     crate::measure::dred::publish(&device);
     // The removal's lines reach every stop, with or without the debug layer.
@@ -790,6 +787,9 @@ fn read_device_info(device: &ID3D12Device, requirements: DeviceRequirements) -> 
     feature_support(Step::DeviceOptions, device, D3D12_FEATURE_SHADER_MODEL, &mut model)?;
     shader_model(model.HighestShaderModel)?;
 
+    let mut architecture = D3D12_FEATURE_DATA_ARCHITECTURE1::default();
+    feature_support(Step::DeviceOptions, device, D3D12_FEATURE_ARCHITECTURE1, &mut architecture)?;
+
     // The ray-tracing tier is a device fact like the heap tier: read once here
     // and carried by `DeviceInfo`. An acceleration-structure create answers
     // `raytracing-tier` from this value, never by asking the device again.
@@ -878,6 +878,7 @@ fn read_device_info(device: &ID3D12Device, requirements: DeviceRequirements) -> 
         tight_buffers = heap_facts.tight_buffers,
         depth_bias_in_list,
         max_views,
+        shares_memory = architecture.UMA.as_bool(),
         points_cut = options19.PointSamplingAddressesNeverRoundUp.as_bool(),
         "device facts"
     );
@@ -891,6 +892,7 @@ fn read_device_info(device: &ID3D12Device, requirements: DeviceRequirements) -> 
         heap_facts,
         points_cut: options19.PointSamplingAddressesNeverRoundUp.as_bool(),
         depth_bias_in_list,
+        shares_memory: architecture.UMA.as_bool(),
         descriptor_increments,
     })
 }

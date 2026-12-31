@@ -150,11 +150,12 @@ fn buffer_width(res: &D3D12_RESOURCE_DESC) -> Option<u64> {
 }
 
 /// Gives a view of a texture made in a stand-in format the texture's own
-/// ([`target_format`]). Nothing at all in a build without them.
+/// ([`target_format`]). Nothing on a card without them.
 #[inline]
 fn host_target<D: ViewDesc>(resource: Option<i32>, d: &mut D) -> Result<(), &'static str> {
-    if gpu_build::STAND_IN_TARGETS {
-        let format = target_format::view(D::KIND, resource, d.format())?;
+    let rows = gpu_build::card().stand_ins;
+    if !rows.is_empty() {
+        let format = target_format::view(rows, D::KIND, resource, d.format())?;
         d.set_format(format);
     }
     Ok(())

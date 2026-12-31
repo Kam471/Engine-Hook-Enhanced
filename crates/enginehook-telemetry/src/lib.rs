@@ -62,6 +62,7 @@ pub mod doing;
 pub mod entry;
 pub mod hitch;
 pub mod lock;
+pub mod original_reads;
 pub mod reload;
 pub mod repeats;
 pub mod zeroed;
@@ -158,6 +159,27 @@ macro_rules! ab_on {
 macro_rules! ab_on {
     ($name:literal, $default:expr) => {
         $default
+    };
+}
+
+/// `ab_size!("name")`: a switch that is a size in KiB (`ab::SIZES`) of an A/B
+/// trial: what this run's plan says now, 0 for off, `ab::ALL` for no limit.
+/// Without telemetry it is 0 and nothing else.
+#[cfg(feature = "enabled")]
+#[macro_export]
+macro_rules! ab_size {
+    ($name:literal) => {{
+        static SITE: $crate::ab::Site = $crate::ab::Site::new($name);
+        SITE.size()
+    }};
+}
+
+/// The size `name` of an A/B trial: here always off.
+#[cfg(not(feature = "enabled"))]
+#[macro_export]
+macro_rules! ab_size {
+    ($name:literal) => {
+        0u32
     };
 }
 

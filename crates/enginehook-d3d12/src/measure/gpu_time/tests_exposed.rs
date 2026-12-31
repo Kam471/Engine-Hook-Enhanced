@@ -49,16 +49,6 @@ fn a_queue_that_stops_reporting_does_not_hold_the_frames_back() {
 }
 
 #[test]
-fn ticks_land_on_the_cpu_clock_before_and_after_the_calibration() {
-    // 100 MHz GPU, 10 MHz CPU; calibrated at GPU 5000 = CPU 2000 (200 us).
-    let at = |ticks| to_cpu_ns(ticks, (5_000, 2_000), 100_000_000, 10_000_000);
-    assert_eq!(at(5_100), Some(201_000));
-    assert_eq!(at(4_900), Some(199_000));
-    assert_eq!(at(0), None);
-    assert_eq!(to_cpu_ns(1, (0, 0), 1, 1), None);
-}
-
-#[test]
 fn a_row_names_each_acceleration_structure_list() {
     let row = Row { frame: 7, lists: 3, busy: 3_000_000, exposed: 1_000_000, accel: vec![(1, 500_000, 250_000), (2 | 4, 100_000, 0)], untimed: 0 };
     let text = tsv_row(&row);

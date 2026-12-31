@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 enginehook-host.workspace = true
 enginehook-keys.workspace = true
+enginehook-mods.workspace = true
 enginehook-pads.workspace = true
 enginehook-saves.workspace = true
 enginehook-seam.workspace = true

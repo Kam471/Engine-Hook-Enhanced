@@ -10,7 +10,8 @@
 
 use std::time::{Duration, Instant};
 
-
+use crate::beside::Beside;
+use crate::settings::Mode;
 use crate::{PADS, PadState};
 
 /// The host's bits of [`DeskPad::buttons`].
@@ -57,8 +58,9 @@ fn desk(family: DeskFamily, pad: &PadState) -> DeskPad {
 const EMPTY_SLOT_RECHECK: Duration = Duration::from_secs(1);
 
 pub struct DeskPads {
-    sony: bool,
+    sony: Mode,
     others: bool,
+    beside: Beside,
     empty_until: [Option<Instant>; PADS],
     /// The HID pads of a read; kept for its capacity.
     hid: Vec<(u64, PadState)>,
@@ -67,10 +69,11 @@ pub struct DeskPads {
 impl DeskPads {
     /// Starts reading. `sony`: PlayStation pads over HID; `others`: every
     /// other HID pad. The caller passes the player's choices: nothing here
-    /// reads a setting.
-    pub fn new(sony: bool, others: bool) -> DeskPads {
+    /// reads a setting. Which of them are read beside XInput's is decided as
+    /// in the game.
+    pub fn new(sony: Mode, others: bool) -> DeskPads {
         crate::scan::rest(false);
-        DeskPads { sony, others, empty_until: [None; PADS], hid: Vec::new() }
+        DeskPads { sony, others, beside: Beside::default(), empty_until: [None; PADS], hid: Vec::new() }
     }
 
     /// The pads connected now. Costs up to four XInput questions and three
@@ -89,15 +92,18 @@ impl DeskPads {
                 self.empty_until[slot] = Some(now + EMPTY_SLOT_RECHECK);
             }
         }
-        if self.sony {
+        let wanted = self.beside.wanted(self.sony, self.others, pads.len());
+        if wanted.sony {
             self.hid.clear();
             crate::playstation::pads_into(&mut self.hid);
             pads.extend(self.hid.iter().map(|(_, pad)| desk(DeskFamily::Sony, pad)));
         }
-        if self.others {
+        if wanted.others {
             self.hid.clear();
             crate::generic::pads_into(&mut self.hid);
             pads.extend(self.hid.iter().map(|(_, pad)| desk(DeskFamily::Other, pad)));
+        }
+        if self.others {
             pads.extend(crate::stadia::latest().map(|pad| desk(DeskFamily::Other, &pad)));
         }
         pads

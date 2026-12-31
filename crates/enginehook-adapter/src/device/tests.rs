@@ -270,6 +270,54 @@ fn the_software_adapter_builds_the_whole_host_and_publishes_the_console_device()
     // The fixture's drop checks that the console had one reference, the engine's.
 }
 
+/// The owner's memory goes with it, so the fixture lets it go only after the
+/// card ran what it was handed. Both upload routes stand behind a gate that
+/// opens once the owner is gone, or after a while if somebody waits for it.
+#[test]
+fn a_test_s_owner_goes_only_after_its_uploads_ran() {
+    use crate::buffer::decode::Entry;
+    use crate::buffer::tests_native::{do_create, drop_engine_reference, field, record};
+    use enginehook_contract::plan::Dst;
+    use enginehook_d3d12::resource::upload::{Class, Engine, Region};
+    use std::{sync::mpsc, time::Duration};
+    use windows::Win32::Graphics::Direct3D12::{D3D12_FENCE_FLAG_NONE, ID3D12Fence, ID3D12Resource};
+    use windows::core::Interface;
+
+    let host = TestHost::new();
+    let (owner, uploader) = (&host.owner, host.owner.backend().uploader());
+    let mut rec = record(16, 16, 0x80, 0, 1);
+    do_create(owner, &mut rec, None, Entry::Funnel).expect("a GPU-only buffer");
+    let raw = field(&rec, crate::buffer::record::off::RESOURCE) as *mut c_void;
+    let key = owner.keys().get(raw as usize).unwrap();
+    // SAFETY: a live device; the gate is opened below, whatever happens.
+    let gate: ID3D12Fence = unsafe { owner.backend().device().CreateFence(0, D3D12_FENCE_FLAG_NONE) }.unwrap();
+    // SAFETY: a live queue and fence; the GPU waits, the CPU does not.
+    unsafe { owner.queue().raw().Wait(&gate, 1) }.unwrap();
+    // A record on the direct route names the buffer first: its content, on the
+    // copy route, runs behind it.
+    // SAFETY: the engine's reference, borrowed while it is held.
+    let buffer = unsafe { ID3D12Resource::from_raw_borrowed(&raw) }.unwrap();
+    uploader.record(uploader.lease_for(buffer, Region::WHOLE, Class::Visible), |_| Ok(None)).unwrap();
+    owner.book().upload(key, &[0x3C; 256], Dst::Buffer { offset: 0 }).unwrap();
+    let value = uploader.flush().unwrap();
+    let timeline = std::sync::Arc::clone(uploader.timeline());
+    let ran = || [Engine::Copy, Engine::Direct].map(|engine| timeline.ran(engine) >= value);
+    assert_eq!(ran(), [false; 2], "both routes stand at the gate");
+    drop_engine_reference(&rec);
+
+    let (gone, wait) = mpsc::channel::<()>();
+    let opener = std::thread::spawn(move || {
+        let _ = wait.recv_timeout(Duration::from_millis(200));
+        // SAFETY: a live fence; a CPU signal never blocks.
+        unsafe { gate.Signal(1) }.unwrap();
+    });
+    drop(host);
+    let ran = ran();
+    let _ = gone.send(());
+    opener.join().unwrap();
+    assert_eq!(ran, [true; 2], "the owner went under the card's work");
+}
+
 #[test]
 fn the_marker_block_takes_only_the_engine_shape() {
     use super::marker::{MARKER_ALIGN, MARKER_BYTES, validate_marker};

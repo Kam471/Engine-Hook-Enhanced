@@ -10,7 +10,7 @@ use enginehook_contract::refusal::stop;
 use enginehook_settings::hub::title_menu;
 use enginehook_settings::knobs::KNOBS;
 
-use super::decode::{ManagerLayout, RowLayout, ScreenLayout, Tab, at_offset, keep_ours, members, read, step, write};
+use super::decode::{ManagerLayout, Place, RowLayout, ScreenLayout, Tab, at_offset, keep_ours, members, read, step, write};
 use super::{NOT_INSTALLED, SEAM, texts};
 
 pub(super) static ROW_STATE: AtomicUsize = AtomicUsize::new(0);
@@ -60,9 +60,17 @@ impl Screen {
         unsafe { std::slice::from_raw_parts_mut(self.at.add(at), self.layout.wrapper_len) }
     }
 
-    /// The setting whose value the screen's working wrapper keeps at `member`.
-    fn setting(&self, member: usize) -> Option<usize> {
+    /// What the screen's working wrapper keeps at `member`.
+    fn place(&self, member: usize) -> Option<Place> {
         at_offset(member.checked_sub(self.at as usize + self.layout.working + self.layout.collection)?)
+    }
+
+    /// The setting whose value it keeps there.
+    fn setting(&self, member: usize) -> Option<usize> {
+        match self.place(member)? {
+            Place::Setting(index) => Some(index),
+            Place::Gone(_) => None,
+        }
     }
 
     fn working(&mut self, index: usize) -> u32 {
@@ -113,29 +121,40 @@ pub(super) extern "system" fn row_state(row: *mut u8) -> u8 {
     let engine = engine();
     if let Some(mut screen) = Screen::open(engine) {
         // SAFETY: the engine's live row, on its own thread.
-        unsafe { dress(row, &engine.row, &mut screen) };
+        let taken_out = unsafe { dress(row, &engine.row, &mut screen) };
+        // The function's own answer for a hidden row.
+        if taken_out {
+            return 0;
+        }
     }
     shown
 }
 
-/// Texts, value and state of a row that is one of the tab's settings.
+/// Texts, value and state of a row that is one of the tab's settings. Answers
+/// whether it hid the row: one of a setting that has no row any more.
 ///
 /// # Safety
 /// `row` is a live row of the open screen.
-unsafe fn dress(row: *mut u8, at: &RowLayout, screen: &mut Screen) {
+unsafe fn dress(row: *mut u8, at: &RowLayout, screen: &mut Screen) -> bool {
     // SAFETY: the caller's; the fields are the row's (row fields), and a row's
     // member and its data live as long as the image.
     unsafe {
         let field = |offset: usize| row.add(offset);
         let member = field(at.member).cast::<*const u8>().read();
         if member.is_null() || field(at.state).read() == HIDDEN {
-            return;
+            return false;
         }
         let data = member.add(at.member_data).cast::<*const u8>().read();
-        let Some(index) = screen.setting(field(at.value).cast::<usize>().read()) else { return };
-        if data.is_null() || data.add(at.name_hash).cast::<u32>().read() != KNOBS[index].hash {
-            return;
-        }
+        let Some(place) = screen.place(field(at.value).cast::<usize>().read()) else { return false };
+        let hash = if data.is_null() { return false } else { data.add(at.name_hash).cast::<u32>().read() };
+        let index = match place {
+            Place::Setting(index) if hash == KNOBS[index].hash => index,
+            Place::Gone(gone) if hash == gone.hash => {
+                field(at.state).write(HIDDEN);
+                return true;
+            }
+            _ => return false,
+        };
         if let Some(value) = title_menu::value(index) {
             screen.put(index, value);
         }
@@ -146,6 +165,7 @@ unsafe fn dress(row: *mut u8, at: &RowLayout, screen: &mut Screen) {
         field(at.title).cast::<u32>().write(texts::name_key(index));
         field(at.description).cast::<u32>().write(texts::about_key(index, choice));
     }
+    false
 }
 
 /// The user changed a row.
@@ -165,16 +185,18 @@ pub(super) extern "system" fn changed(at: *mut u8, member: *mut u8) -> u64 {
 }
 
 /// A row goes back to its default. Ours is the title's own value; a greyed row
-/// stays.
+/// and one the tab does not show stay.
 pub(super) extern "system" fn restore(what: *const [usize; 3]) -> u64 {
     let engine = engine();
     // SAFETY: the reference the engine's caller made: three words.
     let value = unsafe { (*what)[2] };
     if let Some(mut screen) = Screen::open(engine)
-        && let Some(index) = screen.setting(value)
+        && let Some(place) = screen.place(value)
     {
-        title_menu::set(index, None);
-        screen.refresh(index);
+        if let Place::Setting(index) = place {
+            title_menu::set(index, None);
+            screen.refresh(index);
+        }
         return 1;
     }
     // SAFETY: the engine's own function, the signature its callers use.

@@ -9,7 +9,7 @@ use enginehook_seam::install::{self, Names};
 use enginehook_seam::sitetable::{ImageIdentity, SiteEntry, SiteTable};
 
 use super::decode::{Plan, in_wrapper, plan};
-use super::hooks::{LAYOUT, ORIGINAL_APPLY, START, WRAPPER_LEN, settings_apply};
+use super::hooks::{COLLECTION, LAYOUT, ORIGINAL_APPLY, START, WRAPPER_LEN, settings_apply};
 use super::{BAD_BYTES, BAD_IMAGE, BAD_ROW, BAD_TABLE, PATCH_FAILED, SEAM, START_OUTSIDE};
 
 const ROWS: &str = include_str!("../../sites/profile-override.toml");
@@ -51,6 +51,7 @@ pub fn install_table(table: &SiteTable, image_base: usize, observed: &ImageIdent
     START.set(start).map_err(|_| PATCH_FAILED)?;
     LAYOUT.set(plan.layout).map_err(|_| PATCH_FAILED)?;
     WRAPPER_LEN.store(wrapper_len, Ordering::Relaxed);
+    COLLECTION.store(collection, Ordering::Relaxed);
     let at = image_base + plan.apply_rva;
     // SAFETY: the bytes were just compared with the image, they are whole
     // instructions with no rip-relative operand (`push r15; push r14; push

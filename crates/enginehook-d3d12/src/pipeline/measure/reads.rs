@@ -137,7 +137,7 @@ impl Reads {
                 Source::Given(given) => given?,
                 Source::Stored(key) => {
                     let stage = super::super::stage::stages::stored_stage(super::super::prepare::disk::shaders(), &key)?;
-                    stage_bindings(&super::super::stage::replace::resolve(&key, stage).ok()?.dxil)?
+                    stage_bindings(&stage.dxil)?
                 }
             };
             with(&bindings, flags, visibility);

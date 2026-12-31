@@ -40,7 +40,7 @@ impl Drop for Page {
 }
 
 /// The address, the title's bytes and ours of a patch row.
-fn patched(name: &str) -> (usize, Vec<u8>, Vec<u8>) {
+pub(super) fn patched(name: &str) -> (usize, Vec<u8>, Vec<u8>) {
     let table = table();
     let row = decode(table.sites.iter().find(|row| row.name == name).unwrap()).unwrap();
     let Form::Patch { to } = &row.form else { panic!("{name} is a patch") };
@@ -243,4 +243,238 @@ fn the_shadows_take_the_effect_there_is() {
     };
     assert_eq!(effect(&title), 0xF4EED);
     assert_eq!(effect(&moved(&ours, rva, HEAD.len(), &[(3, 7, 0x84d_ca20, Page::DATA)])), 0x4EA1);
+}
+
+#[test]
+fn the_tree_stand_ins_start_without_the_levels_factor() {
+    let (rva, title, ours) = patched("tree_stand_in_factor");
+    let start = |code: &[u8], factor: f32| {
+        let page = Page::new(&[(0, &[code, &[0xC3]].concat())]);
+        // SAFETY: the page's own code and data.
+        unsafe {
+            page.data().cast::<f32>().write(factor);
+            std::mem::transmute::<usize, extern "system" fn(f32) -> f32>(page.0)(1.25)
+        }
+    };
+    let title = moved(&title, rva, 0, &[(4, 8, 0x68b_d138, Page::DATA)]);
+    for factor in [1.0, 1.5, 2.0] {
+        assert_eq!(start(&title, factor), 1.25 * factor);
+        assert_eq!(start(&ours, factor), 1.25);
+    }
+}
+
+#[test]
+fn a_reset_asked_after_the_first_test_waits_for_the_next_frame() {
+    let (rva, title, ours) = patched("reset_second_test");
+    // The end of the title's frame: `rbx` the first answer; `eax` says whether
+    // the reset runs. Behind the window the title's `test al, al; jz`, and at
+    // the title's distance the way out without a reset.
+    const HEAD: [u8; 5] = [0x53, 0x89, 0xCB, 0x90, 0x90]; // push rbx; mov ebx, ecx; nop; nop
+    const RUNS: [u8; 11] = [0x84, 0xC0, 0x74, 0x07, 0xB8, 1, 0, 0, 0, 0x5B, 0xC3];
+    const NOT: [u8; 4] = [0x31, 0xC0, 0x5B, 0xC3]; // xor eax, eax; pop rbx; ret
+    let runs = |code: &[u8], held: bool, asked: bool| {
+        let mut page = [&HEAD[..], code, &RUNS, &NOT].concat();
+        page.resize(HEAD.len() + 0x23cf593 - rva, 0xCC);
+        page.extend(NOT);
+        let page = Page::new(&[(0, &page)]);
+        // SAFETY: the page's own code and data; it keeps `rbx`.
+        unsafe {
+            page.data().write(u64::from(asked));
+            std::mem::transmute::<usize, extern "system" fn(u32) -> u32>(page.0)(u32::from(held)) == 1
+        }
+    };
+    let ours = moved(&ours, rva, HEAD.len(), &[(6, 10, 0x75d_e420, Page::DATA)]);
+    assert_eq!(ours.len(), title.len());
+    assert!(runs(&ours, true, true), "seen by the first test, or a loading picture begins");
+    assert!(!runs(&ours, true, false), "nothing asked");
+    assert!(!runs(&ours, false, true), "asked since the first test: the update thread was let go");
+    assert!(!runs(&ours, false, false));
+}
+
+/// A pool of placed things of our own: its fields, the words of its places.
+struct Placed {
+    fields: [u64; 7],
+    words: [u32; 4],
+}
+
+impl Placed {
+    const TAKEN: u32 = 0x1_FFFF;
+
+    fn new(places: u64) -> Box<Placed> {
+        let mut pool = Box::new(Placed { fields: [0; 7], words: [0x2_0001, 0x4_0002, 0x6_0003, 0x8_0004] });
+        pool.fields[1] = places << 32;
+        pool.fields[5] = pool.words.as_ptr() as u64;
+        pool.fields[6] = u64::from(Self::TAKEN);
+        pool
+    }
+}
+
+#[test]
+fn a_place_is_marked_with_the_last_step_not_with_the_first() {
+    use super::super::half_placed::{At, finish};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static WORD: AtomicUsize = AtomicUsize::new(0);
+    static SEEN: AtomicU32 = AtomicU32::new(0);
+    /// The title's last step, which also keeps what the place's word is then.
+    extern "system" fn store(number: *mut u64, place: u64) {
+        // SAFETY: the test's own number and pool.
+        unsafe {
+            *number = place;
+            SEEN.store(*(WORD.load(Ordering::Relaxed) as *const u32), Ordering::Relaxed);
+        }
+    }
+    // Where the title marks the place, run as code: `rcx` the pool, `r9` the place.
+    let (_, title, ours) = patched("half_placed_mark");
+    assert_eq!(title.len(), ours.len());
+    let first = |code: &[u8]| {
+        let pool = Placed::new(4);
+        let page = Page::new(&[(0, &[&[0x49, 0x89, 0xD1][..], code, &[0xC3]].concat())]); // mov r9, rdx
+        // SAFETY: the page's own code over a pool of our own.
+        unsafe { std::mem::transmute::<usize, extern "system" fn(*const u64, u64)>(page.0)(pool.fields.as_ptr(), 2) };
+        // SAFETY: the pool's words, which the code may have written.
+        unsafe { (&raw const pool.words).read_volatile() }
+    };
+    assert_eq!(first(&title), [0x2_0001, 0x4_0002, 0x7_FFFF, 0x8_0004]);
+    assert_eq!(first(&ours), [0x2_0001, 0x4_0002, 0x6_0003, 0x8_0004]);
+
+    let pool = Placed::new(4);
+    let address = pool.fields.as_ptr() as usize;
+    let at = At { pool: &raw const address as usize, store: store as *const () as usize };
+    WORD.store(pool.words.as_ptr() as usize + 8, Ordering::Relaxed);
+    let mut number = 9;
+    // SAFETY: a pool and a function of our own.
+    assert!(unsafe { finish(&at, &mut number, 2) });
+    // SAFETY: the pool's words, written just now.
+    let words = unsafe { (&raw const pool.words).read_volatile() };
+    assert_eq!((number, SEEN.load(Ordering::Relaxed)), (2, 0x6_0003), "the entry is whole before the mark");
+    assert_eq!(words, [0x2_0001, 0x4_0002, 0x7_FFFF, 0x8_0004]);
+    // A place the pool does not have is not marked: `ready` stops by name.
+    let small = Placed::new(2);
+    let address = small.fields.as_ptr() as usize;
+    let at = At { pool: &raw const address as usize, ..at };
+    // SAFETY: as above.
+    assert!(!unsafe { finish(&at, &mut number, 2) });
+    // SAFETY: as above.
+    assert_eq!(unsafe { (&raw const small.words).read_volatile() }, [0x2_0001, 0x4_0002, 0x6_0003, 0x8_0004]);
+}
+
+#[test]
+fn the_milliseconds_of_the_frames_add_up_to_the_time_that_passed() {
+    // `rcx` the timer, `edx` the frame's milliseconds alone, `eax` those with the rest of the frames before.
+    let (_, title, ours) = patched("frame_milliseconds");
+    assert_eq!(title.len(), ours.len());
+    // A minute at a steady rate: what the timer's time gains, and what its frames say, by the title's own sums.
+    let minute = |code: &[u8], rate: u32| {
+        let page = Page::new(&[(0, &[&[0x44, 0x89, 0xC0][..], code, &[0xC3]].concat())]); // mov eax, r8d
+        // SAFETY: the page's own code over a timer of our own.
+        let store = unsafe { std::mem::transmute::<usize, extern "system" fn(*mut u32, u32, u32)>(page.0) };
+        let (seconds, mut rest, mut timer) = (1.0 / rate as f32, 0f32, [0u32; 8]);
+        let (mut total, mut frames) = (0, 0);
+        for _ in 0..60 * rate {
+            let with_rest = rest.mul_add(0.001, seconds) * 1000.0;
+            rest = with_rest - with_rest.trunc();
+            total += with_rest as u32;
+            store(timer.as_mut_ptr(), (seconds * 1000.0) as u32, with_rest as u32);
+            frames += timer[4];
+        }
+        assert_eq!(timer[..4], [0; 4]);
+        assert_eq!(timer[5..], [0; 3]);
+        (total, frames)
+    };
+    for (rate, title_says) in [(30, 59_400), (60, 57_600), (120, 57_600), (144, 51_840), (240, 57_600)] {
+        let (total, frames) = minute(&title, rate);
+        assert!((59_990..=60_001).contains(&total), "{rate}: {total}");
+        assert_eq!(frames, title_says, "{rate}");
+        assert_eq!(minute(&ours, rate), (total, total), "{rate}");
+    }
+}
+
+#[test]
+fn every_door_of_a_full_list_is_looked_at_once() {
+    let (_, title_entry, our_entry) = patched("many_doors_entry");
+    let (_, title_next, our_next) = patched("many_doors_next");
+    assert_eq!((title_entry.len(), title_next.len()), (our_entry.len(), our_next.len()));
+    // The entry's number alone: the address after it is the title's.
+    let run = |code: &[u8], door: u32| {
+        // push r14; mov r14d, ecx; ..; pop r14; ret. The compare after the row reads eax.
+        let page = Page::new(&[(0, &[&[0x41, 0x56, 0x41, 0x89, 0xCE][..], code, &[0x41, 0x5E, 0xC3]].concat())]);
+        // SAFETY: the page's own code, which gives r14 back.
+        unsafe { std::mem::transmute::<usize, extern "system" fn(u32) -> u32>(page.0)(door) }
+    };
+    for door in [0, 1, 254, 255, 256, 349] {
+        assert_eq!(run(&title_entry, door), door & 0xFF);
+        assert_eq!(run(&our_entry, door), door);
+        assert_eq!(run(&title_next, door), (door + 1) & 0xFF);
+        assert_eq!(run(&our_next, door), door + 1);
+    }
+}
+
+#[test]
+fn a_new_light_cache_is_emptied_in_one_frame() {
+    // The frame's look at the byte behind a request: `bl` is 1 while a loading
+    // picture stands. In front `push rbx; mov ebx, ecx`, behind the title's own
+    // lines: `mov edi, ebx; setnz al; xor dil, 1; and dil, al`, and the byte
+    // for the next frame, `mov [asked + 1], bl`.
+    const HEAD: [u8; 4] = [0x53, 0x57, 0x89, 0xCB]; // push rbx, rdi; mov ebx, ecx
+    const REST: [u8; 12] = [0x89, 0xDF, 0x0F, 0x95, 0xC0, 0x40, 0x80, 0xF7, 0x01, 0x40, 0x20, 0xC7];
+    const TAIL: [u8; 6] = [0x40, 0x0F, 0xB6, 0xC7, 0x5F, 0x5B]; // movzx eax, dil; pop rdi, rbx
+    let table = table();
+    let look = decode(table.sites.iter().find(|row| row.name == "light_cache_loading").unwrap()).unwrap();
+    let look = moved(look.bytes, look.rva, HEAD.len(), &[(2, 6, 0x6b4_ded9, Page::DATA + 1)]);
+    let keep = HEAD.len() + look.len() + REST.len();
+    let next = (Page::DATA as i32 + 1 - (keep as i32 + 6)).to_le_bytes();
+    let frame = [&HEAD[..], &look, &REST, &[0x88, 0x1D], &next, &TAIL, &[0xC3]].concat();
+    let (rva, title, ours) = patched("light_cache_asked");
+    // How many of the next five frames empty the cache, a loading picture in
+    // the first `loading` of them.
+    let emptied = |ask: &[u8], byte: usize, loading: u32| {
+        let ask = moved(ask, rva, 0x400, &[(2, 7, byte, Page::DATA + byte - 0x6b4_ded8)]);
+        let page = Page::new(&[(0, &frame), (0x400, &[&ask[..], &[0xC3]].concat())]);
+        // SAFETY: the page's own code and data; it keeps `rbx` and `rdi`.
+        unsafe {
+            let frame: extern "system" fn(u32) -> u32 = std::mem::transmute(page.0);
+            let ask: extern "system" fn() = std::mem::transmute(page.0 + 0x400);
+            assert_eq!(frame(0), 0);
+            ask();
+            (0..5).map(|n| frame(u32::from(n < loading))).collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(emptied(&title, 0x6b4_ded8, 0), [0; 5], "the title's request is lost");
+    assert_eq!(emptied(&ours, 0x6b4_ded9, 0), [1, 0, 0, 0, 0]);
+    // Behind a loading picture both wait for its end.
+    assert_eq!(emptied(&ours, 0x6b4_ded9, 2), [0, 0, 1, 0, 0]);
+    assert_eq!(emptied(&title, 0x6b4_ded8, 2), [0, 0, 1, 0, 0]);
+}
+
+#[test]
+fn a_thing_without_a_place_before_has_no_step() {
+    use super::super::first_move::STUB;
+    let table = table();
+    let row = decode(table.sites.iter().find(|row| row.name == "first_move").unwrap()).unwrap();
+    // push rsi, rdi; mov rsi, rcx; mov rdi, rdx; mov eax, r8d; the title's store
+    // or a call of the stub; pop rdi, rsi; ret
+    const HEAD: [u8; 11] = [0x56, 0x57, 0x48, 0x89, 0xCE, 0x48, 0x89, 0xD7, 0x44, 0x89, 0xC0];
+    let to = (0x100 - (HEAD.len() as i32 + 5)).to_le_bytes();
+    let call = [&[0xE8][..], &to].concat();
+    let stored = |store: &[u8], place: [f32; 4]| {
+        let code = [&HEAD[..], store, &[0x5F, 0x5E, 0xC3]].concat();
+        let page = Page::new(&[(0, &code), (0x100, &STUB)]);
+        let (mut matrix, mut thing) = ([[7f32; 4]; 4], [5u32; 0x40]);
+        matrix[3] = place;
+        // SAFETY: the page's own code on memory of this test; it keeps `rsi` and `rdi`.
+        unsafe {
+            let run: extern "system" fn(*const [f32; 4], *mut u32, u32) = std::mem::transmute(page.0);
+            run(matrix.as_ptr(), thing.as_mut_ptr(), 0x1234_5678);
+        }
+        let step = std::mem::replace(&mut thing[0xF4 / 4], 5);
+        assert_eq!(thing, [5; 0x40]);
+        step
+    };
+    assert_eq!(stored(row.bytes, [0.0; 4]), 0x1234_5678, "the title's");
+    assert_eq!(stored(&call, [0.0; 4]), 0);
+    for axis in 0..3 {
+        let mut place = [0.0; 4];
+        place[axis] = -0.25;
+        assert_eq!(stored(&call, place), 0x1234_5678, "axis {axis}");
+    }
 }

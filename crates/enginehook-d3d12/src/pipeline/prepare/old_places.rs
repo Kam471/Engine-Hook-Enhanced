@@ -1,7 +1,7 @@
 //! What earlier versions left of the pipelines' list, and the prepared logs of
 //! driver caches that are gone, for the launcher's button ([`super::old_sets`]).
 //!
-//! - The list and the used variants (`pso-list/`) are imported once into the
+//! - The list and the used variants (`compiled/pipeline-lists/`) are imported once into the
 //!   pipeline logs ([`super::precreate`], [`super::used_before`]) and stay on disk: an earlier version of
 //!   the program still runs on them. The button takes them only after the
 //!   import, for they cannot be made again without play.
@@ -17,7 +17,7 @@ use enginehook_cache::pipeline_logs::Recipes;
 use enginehook_contract::refusal::Refusal;
 
 use super::precreate::stored::IMPORTED;
-use super::super::stage::stage_store;
+use super::folders;
 use super::used_before::TAKEN;
 
 const LISTS: [&str; 2] = ["variants-used", "variants-used-recipes"];
@@ -58,21 +58,21 @@ fn files(dir: &Path, ours: impl Fn(&str) -> bool) -> Result<Files, Refusal> {
     Ok(found)
 }
 
-/// The old lists under the cache folder `root` that the button may take: none
+/// The old lists under the game data folder `root` that the button may take: none
 /// before their import. Refusal: `cache-io`.
 pub(in crate::pipeline) fn lists(root: &Path) -> Result<Files, Refusal> {
-    let old = files(&root.join("pso-list"), is_list)?;
+    let old = files(&folders::lists(root), is_list)?;
     if old.is_empty() {
         return Ok(old);
     }
-    let recipes = Recipes::read(&stage_store::folder(root)).map_err(|_| CACHE_IO)?;
+    let recipes = Recipes::read(&folders::store(root)).map_err(|_| CACHE_IO)?;
     Ok(if recipes.marked(IMPORTED) && recipes.marked(TAKEN) { old } else { Vec::new() })
 }
 
 /// The prepared logs under `root` of other generations than `generation`.
 /// Refusal: `cache-io`.
 pub(in crate::pipeline) fn prepared(root: &Path, generation: &str) -> Result<Files, Refusal> {
-    files(&stage_store::folder(root), |name| is_gone(name, generation))
+    files(&folders::store(root), |name| is_gone(name, generation))
 }
 
 #[cfg(test)]

@@ -42,8 +42,38 @@ pub struct Plan<'a> {
     pub diff_bytes: &'a [u8],
     /// The boot graph's global, from the clear's rip-relative operand.
     pub boot_graph_rva: usize,
+    pub play: PlayFrame<'a>,
     pub world: WorldScale<'a>,
+    pub loading: Loading<'a>,
     pub layout: Layout,
+}
+
+/// A played frame of the title, which does not call the settings update.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlayFrame<'a> {
+    /// Its one call of the update thread's meeting with the render thread, redirected.
+    pub call_rva: usize,
+    pub call_bytes: &'a [u8; 5],
+    /// The function that call names.
+    pub meeting_rva: usize,
+    /// The settings update's call of the title's apply of a queued request, compared only.
+    pub apply_call: (usize, &'a [u8]),
+    /// The function that call names.
+    pub apply_rva: usize,
+}
+
+fn play_frame<'a>(call: Row<'a>, apply: Row<'a>, update_rva: usize) -> Option<PlayFrame<'a>> {
+    // The apply is the one in the update's own body (103 bytes).
+    if !(update_rva..update_rva + 103).contains(&apply.0) {
+        return None;
+    }
+    Some(PlayFrame {
+        call_rva: call.0,
+        call_bytes: call.1.bytes.as_slice().try_into().ok()?,
+        meeting_rva: call_target(call.0, &call.1.bytes)?,
+        apply_call: (apply.0, &apply.1.bytes),
+        apply_rva: call_target(apply.0, &apply.1.bytes)?,
+    })
 }
 
 /// The draw distance outside the settings: one global of the title. Its
@@ -61,6 +91,41 @@ pub struct WorldScale<'a> {
     pub apply_store: (usize, &'a [u8]),
     /// The global both stores write (`f32`).
     pub scale_rva: usize,
+}
+
+/// Where the title keeps whether its render thread draws a loading picture,
+/// and whether such a frame runs the frame reset without the update thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Loading<'a> {
+    /// The two instructions that name the globals, both compared only.
+    pub words_read: (usize, &'a [u8]),
+    pub unwaited_store: (usize, &'a [u8]),
+    /// The frame driver's two words: both 0 in a frame of the game.
+    pub words_rva: [usize; 2],
+    /// The byte: 1 lets the reset run unwaited.
+    pub unwaited_rva: usize,
+}
+
+/// `mov rax, [rip+x]; or rax, [rip+y]`: the two words.
+fn loading_words(rva: usize, bytes: &[u8]) -> Option<[usize; 2]> {
+    let &[0x48, 0x8B, 0x05, a0, a1, a2, a3, 0x48, 0x0B, 0x05, b0, b1, b2, b3] = bytes else { return None };
+    let words = [rip_target(rva + 7, [a0, a1, a2, a3])?, rip_target(rva + 14, [b0, b1, b2, b3])?];
+    words.iter().all(|word| word.is_multiple_of(8)).then_some(words)
+}
+
+/// `mov al, 1; mov [rip+x], al`: the byte.
+fn unwaited_byte(rva: usize, bytes: &[u8]) -> Option<usize> {
+    let &[0xB0, 1, 0x88, 0x05, d0, d1, d2, d3] = bytes else { return None };
+    rip_target(rva + 8, [d0, d1, d2, d3])
+}
+
+fn loading<'a>(words: Row<'a>, store: Row<'a>) -> Option<Loading<'a>> {
+    Some(Loading {
+        words_read: (words.0, &words.1.bytes),
+        unwaited_store: (store.0, &store.1.bytes),
+        words_rva: loading_words(words.0, &words.1.bytes)?,
+        unwaited_rva: unwaited_byte(store.0, &store.1.bytes)?,
+    })
 }
 
 /// `mov qword [rip+disp32], 0` (`48 C7 05 disp32 00000000`): the global's
@@ -134,6 +199,8 @@ pub fn plan<'a>(rows: &[&'a SiteEntry]) -> Result<Plan<'a>, Refusal> {
     let mut diff = None;
     let mut graph_end = None;
     let (mut world_call, mut start_store, mut apply_store) = (None, None, None);
+    let (mut words_read, mut unwaited_store) = (None, None);
+    let (mut play_call, mut apply_call) = (None, None);
     for entry in rows {
         entry.verify().map_err(|_| BAD_ROW)?;
         if entry.seam != SEAM {
@@ -149,6 +216,10 @@ pub fn plan<'a>(rows: &[&'a SiteEntry]) -> Result<Plan<'a>, Refusal> {
             Some("world-start-call") => &mut world_call,
             Some("world-start-store") => &mut start_store,
             Some("apply-store") => &mut apply_store,
+            Some("loading-words") => &mut words_read,
+            Some("unwaited-store") => &mut unwaited_store,
+            Some("play-frame-call") => &mut play_call,
+            Some("update-apply-call") => &mut apply_call,
             _ => return Err(BAD_ROW),
         };
         if slot.replace((rva, *entry)).is_some() {
@@ -160,6 +231,8 @@ pub fn plan<'a>(rows: &[&'a SiteEntry]) -> Result<Plan<'a>, Refusal> {
     let (graph_end_rva, graph_end) = graph_end.ok_or(BAD_ROW)?;
     let world = world_scale(world_call.ok_or(BAD_ROW)?, start_store.ok_or(BAD_ROW)?, apply_store.ok_or(BAD_ROW)?)
         .ok_or(BAD_ROW)?;
+    let play = play_frame(play_call.ok_or(BAD_ROW)?, apply_call.ok_or(BAD_ROW)?, update_rva).ok_or(BAD_ROW)?;
+    let loading = loading(words_read.ok_or(BAD_ROW)?, unwaited_store.ok_or(BAD_ROW)?).ok_or(BAD_ROW)?;
     if update.bytes != UPDATE_ENTRY || graph_end.bytes != UPDATE_ENTRY {
         return Err(BAD_ROW);
     }
@@ -192,7 +265,9 @@ pub fn plan<'a>(rows: &[&'a SiteEntry]) -> Result<Plan<'a>, Refusal> {
         diff_rva,
         diff_bytes: &diff.bytes,
         boot_graph_rva,
+        play,
         world,
+        loading,
         layout,
     })
 }
@@ -201,7 +276,8 @@ pub fn plan<'a>(rows: &[&'a SiteEntry]) -> Result<Plan<'a>, Refusal> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Held {
     /// The title's boot graph has not ended (its end not returned, or its
-    /// global still set).
+    /// global still set), or a loading picture stands whose frames would run
+    /// the frame reset without the update thread.
     Booting,
     /// A request is queued for the title's next update (`+0x2488`).
     Queued,
@@ -222,11 +298,11 @@ impl Held {
 }
 
 /// Whether the manager can take a request now: neither of its own requests
-/// waits, and the title's boot graph has run (its end returned, global
-/// clear). The boot comes first (nothing else is meaningful before it),
+/// waits, the title's boot graph has run (its end returned, global clear),
+/// and no loading picture runs a reset `unwaited`. The boot comes first (nothing else is meaningful before it),
 /// then a parked reset, then a queued update.
-pub fn gate(apply_flag: u8, deferred_flag: u8, graph_ended: bool, graph_now: usize) -> Result<(), Held> {
-    if !graph_ended || graph_now != 0 {
+pub fn gate(apply_flag: u8, deferred_flag: u8, graph_ended: bool, graph_now: usize, unwaited: bool) -> Result<(), Held> {
+    if !graph_ended || graph_now != 0 || unwaited {
         Err(Held::Booting)
     } else if deferred_flag != 0 {
         Err(Held::FrameReset)

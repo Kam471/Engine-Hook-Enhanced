@@ -9,7 +9,11 @@ use super::*;
 /// (stops, skips) after `words` and the end of the pipe.
 fn heard(words: &str, finished: bool) -> (u32, u32) {
     let (stops, skips) = (Cell::new(0), Cell::new(0));
-    listen(words.as_bytes(), &AtomicBool::new(finished), || stops.set(stops.get() + 1), || skips.set(skips.get() + 1));
+    listen(words.as_bytes(), &AtomicBool::new(finished), |command| match command {
+        Command::Stop => stops.set(stops.get() + 1),
+        Command::Skip => skips.set(skips.get() + 1),
+        Command::Processors(_) => {}
+    });
     (stops.get(), skips.get())
 }
 
@@ -21,8 +25,17 @@ fn stop_skip_and_the_launchers_end_are_heard() {
     assert_eq!(heard("pause\nskip\n", true), (1, 0), "a word of another version stops it, and no further word counts");
 }
 
+const LOAD: Load = Load { used: 31, usable: 4, disk: None, limit: crate::progress::load::Limit::Other };
+
+#[test]
+fn the_number_of_processors_is_heard_while_the_work_goes_on() {
+    let heard = std::cell::RefCell::new(Vec::new());
+    listen(&b"processors 4\nprocessors auto\nstop\n"[..], &AtomicBool::new(true), |command| heard.borrow_mut().push(command));
+    assert_eq!(heard.into_inner(), [Command::Processors(Some(4)), Command::Processors(None), Command::Stop]);
+}
+
 fn at(done: u64) -> Option<Snapshot> {
-    Some(Snapshot { stage: PIECES, step: 0, name: "a.rpf".into(), index: 0, count: 1, done, total: 9, seconds: 0 })
+    Some(Snapshot { stage: PIECES, step: 0, name: "a.rpf".into(), index: 0, count: 1, done, total: 9, seconds: 0, note: None })
 }
 
 #[test]
@@ -30,10 +43,10 @@ fn the_last_state_and_the_end_are_written_and_a_still_one_only_once() {
     let mut out = Vec::new();
     let (finish, finished) = channel();
     finish.send(()).unwrap();
-    report(&mut out, || at(4), &finished);
+    report(&mut out, || at(4), || Some(LOAD), &finished);
     let text = String::from_utf8(out).unwrap();
     let lines: Vec<_> = text.lines().map(|l| Message::decode(l).unwrap()).collect();
-    assert_eq!(lines, [Message::Hello, Message::At(at(4).unwrap()), Message::Done]);
+    assert_eq!(lines, [Message::Hello, Message::At(at(4).unwrap()), Message::Load(LOAD), Message::Done]);
 }
 
 /// Nobody reads the pipe: only the writing thread waits, and it goes on, with
@@ -56,7 +69,7 @@ fn a_launcher_that_does_not_read_holds_only_the_writing_thread() {
     let (finish, finished) = channel();
     let (wrote, written) = channel();
     std::thread::spawn(move || {
-        report(writer, || at(8), &finished);
+        report(writer, || at(8), || None, &finished);
         wrote.send(()).unwrap();
     });
     let begun = Instant::now();

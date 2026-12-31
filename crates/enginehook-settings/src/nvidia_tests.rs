@@ -35,7 +35,6 @@ fn every_choice_is_a_row_and_a_key_of_the_file() {
 fn an_older_file_has_no_generated_frames_and_reflex_on() {
     let old = file::parse("upscaler = fsr\nrender_scale = 67").expect("an older file");
     assert_eq!((old.frame_generation, old.reflex, old.dlss_model, old.streamline), (FrameGeneration::Off, Reflex::On, DlssModel::Auto, true));
-    assert!(!file::render(&old).contains("streamline ="), "written only when off");
     let off = Settings { streamline: false, ..old };
     assert_eq!(file::parse(&file::render(&off)), Ok(off));
 }
@@ -64,11 +63,10 @@ fn the_models_have_nvidias_numbers() {
 #[test]
 fn a_file_of_an_older_version_keeps_what_was_chosen() {
     let of = |text: &str| file::parse(text).map(|s| (s.ray_reconstruction, s.max_ray_tracing));
-    use RayReconstruction::{E, F, Off};
+    use RayReconstruction::{F, Off};
     assert_eq!(of("ray_reconstruction = on\nrr_preset = f\nbeer_raw_reflections = off"), Ok((F, false)));
-    assert_eq!(of("ray_reconstruction = on\nrr_preset = e\nbeer_raw_reflections = on"), Ok((E, true)));
+    assert_eq!(of("ray_reconstruction = on\nrr_preset = e\nbeer_raw_reflections = on"), Ok((F, true)));
     assert_eq!(of("ray_reconstruction = off\nrr_preset = e"), Ok((Off, false)));
-    assert!(file::parse("rr_preset = a").is_err());
     let now = file::render(&file::parse("ray_reconstruction = on\nbeer_raw_reflections = on").unwrap());
     assert!(!now.contains("beer_raw") && !now.contains("rr_preset"), "written by the new names alone");
 }

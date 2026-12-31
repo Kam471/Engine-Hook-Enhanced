@@ -52,10 +52,12 @@ mod drives;
 mod failed;
 mod fs_ops;
 mod move_copy;
+mod originals;
 mod paths;
 mod protect;
 mod read;
 mod stdio;
+mod taken_out;
 #[cfg(test)]
 mod tests;
 mod title_io;
@@ -71,6 +73,7 @@ pub use paths::*;
 pub use protect::*;
 pub use read::*;
 pub use stdio::*;
+pub use taken_out::{TakenOut, taken_out_by};
 pub use volume::*;
 
 type Handle = *mut c_void;

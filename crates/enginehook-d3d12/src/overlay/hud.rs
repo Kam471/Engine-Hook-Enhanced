@@ -22,7 +22,7 @@ use super::panel::canvas::{Canvas, Ink};
 use super::panel::figures::Frames;
 use super::panel::show::{Front, Shelf};
 use super::panel::times::{Minute, Ring};
-use crate::present::lane;
+use crate::present::{lane, shown};
 
 /// How often the picture is looked at again.
 const EVERY: Duration = Duration::from_millis(250);
@@ -81,6 +81,11 @@ static ASLEEP: AtomicBool = AtomicBool::new(false);
 /// The worker, started the first time something shows (`None`: refused).
 static WORKER: OnceLock<Option<std::thread::Thread>> = OnceLock::new();
 
+/// A frame of the title's took so long.
+pub(super) fn note(ms: f32) {
+    TIMES.push(ms);
+}
+
 /// One present while a counter or a notice shows: notes the frame's time and
 /// answers the picture for back buffer `image`, if one is ready.
 pub(super) fn present(
@@ -92,7 +97,7 @@ pub(super) fn present(
     stalled_ms: u32,
 ) -> Option<usize> {
     if let Some(ms) = frame_ms {
-        TIMES.push(ms);
+        note(ms);
     }
     OUTPUT.store(u64::from(output.0) | u64::from(output.1) << 32, Ordering::Relaxed);
     STALLED_MS.store(stalled_ms, Ordering::Relaxed);
@@ -131,6 +136,7 @@ fn work(source: Source, device: &ID3D12Device, format: DXGI_FORMAT) -> Result<()
     let mut minute = Minute::default();
     minute.restart(&TIMES);
     let mut frames = Frames::default();
+    let mut displayed = shown::Rate::default();
     let (mut looks, mut windows, mut again) = (0u32, 1.0f32, false);
     // The silence the last look saw: a loading frame is being shown only
     // while the lane goes on telling a longer one.
@@ -163,6 +169,7 @@ fn work(source: Source, device: &ID3D12Device, format: DXGI_FORMAT) -> Result<()
         LOOKED.store((source.stamp)(), Ordering::Relaxed);
         minute.take(&TIMES);
         minute.now(&mut frames, 0);
+        frames.shown = displayed.now();
         if looks % SLOW_EVERY == 0 {
             minute.lows(&mut frames);
             windows = lane::window_dpi().map_or(1.0, |dpi| dpi as f32 / 96.0);

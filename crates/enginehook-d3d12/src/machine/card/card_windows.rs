@@ -13,21 +13,30 @@
 //! The kernel also counts the times it found the adapter not responding
 //! (TDR), whichever program's work it was.
 //!
+//! With them come figures of the card's own memory that DXGI does not have:
+//! what of this process Windows moved out of it, what all programs hold in it
+//! and what nobody holds ([`Card::moved`], [`Card::all`], [`Card::free`]). Microsoft gives the fields'
+//! names and types (`d3dkmthk.h`) and no text on their meaning, so they are
+//! told and decide nothing.
+//!
 //! One call per segment, answered by the kernel (`D3DKMTQueryStatistics`): no
 //! device, no lock of ours, nothing on a title thread.
 
 use std::fmt::Write as _;
 
 use windows::Wdk::Graphics::Direct3D::{
-    D3DKMTQueryStatistics, D3DKMT_QUERYSTATISTICS, D3DKMT_QUERYSTATISTICS_0, D3DKMT_QUERYSTATISTICS_ADAPTER,
-    D3DKMT_QUERYSTATISTICS_PROCESS_SEGMENT, D3DKMT_QUERYSTATISTICS_QUERY_SEGMENT, D3DKMT_QUERYSTATISTICS_RESULT,
-    D3DKMT_QUERYSTATISTICS_SEGMENT, D3DKMT_QUERYSTATISTICS_TYPE,
+    D3DKMTQueryStatistics, D3DKMT_MEMORY_SEGMENT_GROUP_LOCAL, D3DKMT_QUERYSTATISTICS, D3DKMT_QUERYSTATISTICS_0,
+    D3DKMT_QUERYSTATISTICS_ADAPTER, D3DKMT_QUERYSTATISTICS_PROCESS_SEGMENT, D3DKMT_QUERYSTATISTICS_PROCESS_SEGMENT_GROUP,
+    D3DKMT_QUERYSTATISTICS_QUERY_SEGMENT, D3DKMT_QUERYSTATISTICS_RESULT, D3DKMT_QUERYSTATISTICS_SEGMENT, D3DKMT_QUERYSTATISTICS_TYPE,
 };
 use windows::Win32::Foundation::LUID;
 use windows::Win32::System::Threading::GetCurrentProcess;
 
 use crate::machine::memory::memory_line::gib;
 
+/// The kernel's priority classes, in its order
+/// (`D3DKMT_QUERYSTATISTICS_ALLOCATION_PRIORITY_CLASS`).
+pub const CLASSES: [&str; 5] = ["minimum", "low", "normal", "high", "maximum"];
 /// More segments than any adapter has: a larger answer is not read further.
 const SEGMENTS_MOST: u32 = 64;
 /// A segment said to be larger than this has no size of its own: the kernel's
@@ -78,9 +87,28 @@ pub struct Card {
     pub resets: u32,
     /// What the kernel ever moved out of the card's own memory.
     pub card_evicted: u64,
+    /// What of this process lies outside the card's own memory though it
+    /// belongs there, now: the kernel's `Demoted`, by [`CLASSES`]. `None` when
+    /// the kernel does not say.
+    pub moved: Option<[u64; 5]>,
+    /// What all programs hold in the card's own memory: `BytesCommitted` of its
+    /// segments.
+    pub all: u64,
+    /// The size of those segments: `CommitLimit`.
+    pub size: u64,
 }
 
 impl Card {
+    /// What nobody holds of the card's own memory, whatever budget DXGI gives.
+    pub fn free(&self) -> u64 {
+        self.size.saturating_sub(self.all)
+    }
+
+    /// [`Card::moved`], all classes together.
+    pub fn moved_all(&self) -> Option<u64> {
+        self.moved.map(|classes| classes.iter().sum())
+    }
+
     /// The window with the largest share taken.
     pub fn fullest(&self) -> Option<Window> {
         let share = |w: &Window| u128::from(w.committed) * 10_000 / u128::from(w.limit.max(1));
@@ -109,12 +137,19 @@ pub fn read(adapter: LUID) -> Option<Card> {
     // SAFETY: the kernel answered an adapter query: integers only.
     let all = unsafe { all.AdapterInformation };
     let of = |id| D3DKMT_QUERYSTATISTICS_0 { QuerySegment: D3DKMT_QUERYSTATISTICS_QUERY_SEGMENT { SegmentId: id } };
-    let mut card = Card { resets: all.TdrDetectedCount, ..Card::default() };
+    let local = D3DKMT_QUERYSTATISTICS_0 { QueryProcessSegmentGroup: D3DKMT_MEMORY_SEGMENT_GROUP_LOCAL };
+    let moved = ask(adapter, D3DKMT_QUERYSTATISTICS_PROCESS_SEGMENT_GROUP, local).map(|r| {
+        // SAFETY: the kernel answered a segment group query: integers only.
+        unsafe { r.ProcessSegmentGroupInformation }.Demoted
+    });
+    let mut card = Card { resets: all.TdrDetectedCount, moved, ..Card::default() };
     for id in 0..all.NbSegments.min(SEGMENTS_MOST) {
         // SAFETY: the kernel answered a segment query: integers only.
         let s = unsafe { ask(adapter, D3DKMT_QUERYSTATISTICS_SEGMENT, of(id))?.SegmentInformation };
         if s.Aperture == 0 {
             card.card_evicted += s.Memory.TotalBytesEvicted;
+            card.all += s.BytesCommitted;
+            card.size += s.CommitLimit;
         }
         if s.Aperture == 0 || s.CommitLimit == 0 {
             continue;

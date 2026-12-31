@@ -30,6 +30,7 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_F3};
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
+use crate::idle::Left;
 use crate::streamline::inputs::Inputs;
 use ngx::{Kind, Map};
 use options::Options;
@@ -163,30 +164,22 @@ fn once(feature: &str, why: &str) {
 }
 
 /// Something lists on their way to the card may still use.
-struct Left(Instant, #[allow(dead_code)] Box<dyn Any>);
+struct Thing(#[allow(dead_code)] Box<dyn Any>);
 
 // SAFETY: only objects of D3D12 and features of the library, neither bound to
 // a thread, are left here.
-unsafe impl Send for Left {}
+unsafe impl Send for Thing {}
 
-static LEFT: Mutex<Vec<Left>> = Mutex::new(Vec::new());
-
-/// The card is through with everything recorded so long ago.
-const GONE: Duration = Duration::from_secs(5);
+static LEFT: Mutex<Left<Thing>> = Mutex::new(Left::new());
 
 /// Nobody records with `thing` any more: it goes once no list can use it.
 fn leave<T: 'static>(thing: T) {
-    held(&LEFT).push(Left(Instant::now(), Box::new(thing)));
+    held(&LEFT).push(Thing(Box::new(thing)));
 }
 
-/// Lets go of what was left long ago.
+/// Lets go of what the card is through with. (Not under the lock.)
 fn sweep() {
-    let gone: Vec<Left> = {
-        let mut left = held(&LEFT);
-        let (gone, stays) = left.drain(..).partition(|one| one.0.elapsed() >= GONE);
-        *left = stays;
-        gone
-    };
+    let gone = held(&LEFT).done();
     drop(gone);
 }
 

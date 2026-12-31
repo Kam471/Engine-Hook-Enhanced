@@ -57,7 +57,7 @@ ALLOWED_ENV = frozenset("""
     ENGINEHOOK_VEHICLE_AUTO_CENTER ENGINEHOOK_DUALSENSE ENGINEHOOK_GENERIC_PADS
     ENGINEHOOK_HID_PADS ENGINEHOOK_ONE_PAD ENGINEHOOK_PAD_BUTTONS ENGINEHOOK_PAD_SECONDS
     ENGINEHOOK_PAD_TRIGGER_MOTORS ENGINEHOOK_PAD_LIGHT ENGINEHOOK_PAD_TOUCHPAD ENGINEHOOK_PAD_TITLE_LIGHT
-    ENGINEHOOK_PAD_TRIGGER_EFFECTS
+    ENGINEHOOK_PAD_TRIGGER_EFFECTS ENGINEHOOK_PAD_VIBRATION ENGINEHOOK_PAD_SPEED_LIMITER
     ENGINEHOOK_TRAINER ENGINEHOOK_SKIP_TO_IIS ENGINEHOOK_MENU_PLAY
     ENGINEHOOK_RELAUNCHED_FROM
 
@@ -115,6 +115,8 @@ PLAIN_WRITES = frozenset(
         "crates/enginehook-cache/src/": "generation.rs merge.rs records.rs",
         "crates/enginehook-hle/src/modules/xgamesave/": "handles.rs",
         "crates/enginehook-saves/src/": "store.rs",
+        # Whole folders and files, already written, that get a new name.
+        "apps/enginehook/src/moved.rs": "",
         # A file set aside under another name.
         "apps/enginehook/src/launcher/": "app.rs",
         "crates/enginehook-d3d12/src/pipeline/prepare/precreate/": "limit_roots.rs",

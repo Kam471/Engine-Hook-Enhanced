@@ -124,6 +124,12 @@ pub fn pending_with(
     hr
 }
 
+/// Runs `work` on the pool: for a block that another library began, which the
+/// work then completes ([`XAsyncComplete`]). It may block.
+pub fn on_the_pool(work: impl FnOnce() + Send + 'static) {
+    POOL.submit(Pooled::Job(Box::new(work)));
+}
+
 pub fn result<T>(block: *mut AsyncBlock, identity: *const c_void, out: *mut T) -> HRESULT {
     XAsyncGetResult(
         block,

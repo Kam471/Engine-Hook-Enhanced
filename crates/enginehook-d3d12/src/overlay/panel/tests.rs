@@ -36,6 +36,11 @@ fn the_sentence_names_one_measured_limit() {
     assert_eq!(what(&f), "The frame cap is the limit");
     (f.holds.cap, f.holds.vsync) = (Some(240.0), Some(119.0));
     assert_eq!(what(&f), "V-sync is the limit");
+    // Generated pictures fill the monitor's rate, not the title's own frames.
+    f.frames.mean = Some(16.8);
+    assert_eq!(what(&f), "The GPU is the limit");
+    f.frames.shown = Some(118.5);
+    assert_eq!(what(&f), "V-sync is the limit");
     f.pipelines = Pipelines { compiling: 3, ..f.pipelines };
     assert_eq!(what(&f), "Compiling pipelines");
     f.holds.loading = true;
@@ -171,6 +176,9 @@ fn the_pads_battery_is_said_in_words_and_fits_beside_the_rate() {
     let mut ink = canvas::Ink::new().expect("a drawing context");
     let mut wide = |(px, strong): (f32, bool), text: &str| ink.width(canvas::Face { px: px as u16, strong }, text);
     let rate = wide((50.0, true), "1000") + 8.0 + wide(draw::TITLE, "FPS");
+    // The displayed rate, above the pad.
+    let shown = wide(draw::TITLE, "1000") + wide(draw::SMALL, " displayed");
+    assert!(rate + 8.0 + shown <= draw::WIDTH - 2.0 * 16.0, "{rate} + {shown}");
     let pad = wide(draw::SMALL, &line(100, Charge::Charging).0);
     assert!(rate + 8.0 + pad <= draw::WIDTH - 2.0 * 16.0, "{rate} + {pad}");
 }

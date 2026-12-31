@@ -3,8 +3,8 @@
 //! - **Empty list**: the engine hands back null when no slot is left and none
 //!   of its 27 title callers checks. Its last four instructions run in a stub
 //!   that stops by name on null, whoever asked.
-//! - **Reading** (measuring build only): the same stub counts slots taken, a
-//!   stub at the release counts them back, and once a second the constants
+//! - **Reading** (measuring build only): the same stub counts slots taken,
+//!   [`super::given_back`] counts them back, and once a second the constants
 //!   pool's reporter writes the live count and the highest one seen.
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};

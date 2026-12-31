@@ -529,9 +529,11 @@ fn a_render_target_slot_takes_the_format_its_targets_are_made_in() {
     let stages = [(ShaderStage::Vertex, VS as &[u8]), (ShaderStage::Pixel, PS as &[u8])];
     let input = layout();
     let decoded = decode_graphics_stream(&stream, &stages, &input).unwrap();
-    let (formats, _) = decoded.host_formats().unwrap();
-    let want = if crate::gpu_build::NVIDIA { [28, 28] } else { [86, 115] };
-    assert_eq!(formats[..2], want);
+    crate::gpu_build::with_each_card(|card| {
+        let (formats, _) = decoded.host_formats().unwrap();
+        let want = if card.vendor == crate::gpu_build::NVIDIA.vendor { [28, 28] } else { [86, 115] };
+        assert_eq!(formats[..2], want);
+    });
 }
 
 #[test]

@@ -4,104 +4,67 @@
 
 use enginehook_text::{Text, t};
 
-use crate::knobs::Knob;
 use crate::model::Field;
 
 /// The heading a setting is listed under. The order here is the order shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Group {
+    /// How far things and their textures keep their detail.
+    Distances,
+    /// Light, shadows, ray tracing and fog.
     Light,
-    Shadows,
-    RayTracing,
-    Reflections,
     Water,
-    /// Fog and air.
-    Air,
-    World,
-    Textures,
-    /// Hair and particles.
-    Hair,
-    /// Camera effects.
-    Camera,
-    Population,
-    /// The title's artificial intelligence.
-    Ai,
-    Physics,
-    Audio,
-    /// The work of the graphics card itself (queues, shading rate).
-    Gpu,
-    /// Screen, window and the rest of the system.
-    System,
+    /// People, their hair, and what the camera does with the picture.
+    People,
     /// The port's own switches of [`crate::effects`]; no title setting.
     ScreenEffects,
+    /// The title's artificial intelligence and its physics.
+    Behaviour,
+    Audio,
+    /// The graphics card's own work, screen and window.
+    System,
 }
 
 impl Group {
-    pub const ALL: [Group; 17] = [
+    pub const ALL: [Group; 8] = [
+        Group::Distances,
         Group::Light,
-        Group::Shadows,
-        Group::RayTracing,
-        Group::Reflections,
         Group::Water,
-        Group::Air,
-        Group::World,
-        Group::Textures,
-        Group::Hair,
-        Group::Camera,
-        Group::Population,
-        Group::Ai,
-        Group::Physics,
-        Group::Audio,
-        Group::Gpu,
-        Group::System,
+        Group::People,
         Group::ScreenEffects,
+        Group::Behaviour,
+        Group::Audio,
+        Group::System,
     ];
 
     pub fn label(self) -> &'static str {
-        let text = match self {
-            Group::Light => t::F10_GROUP_LIGHT,
-            Group::Shadows => t::F10_GROUP_SHADOWS,
-            Group::RayTracing => t::F10_GROUP_RAY_TRACING,
-            Group::Reflections => t::F10_GROUP_REFLECTIONS,
-            Group::Water => t::F10_GROUP_WATER,
-            Group::Air => t::F10_GROUP_AIR,
-            Group::World => t::F10_GROUP_WORLD,
-            Group::Textures => t::F10_GROUP_TEXTURES,
-            Group::Hair => t::F10_GROUP_HAIR,
-            Group::Camera => t::F10_GROUP_CAMERA,
-            Group::Population => t::F10_GROUP_POPULATION,
-            Group::Ai => t::F10_GROUP_AI,
-            Group::Physics => t::F10_GROUP_PHYSICS,
-            Group::Audio => t::F10_GROUP_AUDIO,
-            Group::Gpu => t::F10_GROUP_GPU,
-            Group::System => t::F10_GROUP_SYSTEM,
-            Group::ScreenEffects => t::F10_GROUP_SCREEN_EFFECTS,
-        };
-        text.get()
+        self.name().get()
     }
-}
 
-/// Where a setting is shown.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Page {
-    /// The safe and useful ones.
-    Graphics,
-    /// The first section of the Advanced page: they work, with a risk.
-    Advanced,
-    /// Its second section, closed at first: shown with the title's value and
-    /// the reason, never changed.
-    Unsupported,
-}
-
-impl Page {
-    /// The place of `knob`, from its own fields.
-    pub const fn of(knob: &Knob) -> Page {
-        match knob.state {
-            State::NoEffect(_) | State::Locked(_) => Page::Unsupported,
-            State::Works | State::Elsewhere(..) if knob.advanced.is_some() => Page::Advanced,
-            State::Works | State::Elsewhere(..) => Page::Graphics,
+    pub(crate) const fn name(self) -> Text {
+        match self {
+            Group::Distances => t::F10_GROUP_DISTANCES,
+            Group::Light => t::F10_GROUP_LIGHT,
+            Group::Water => t::F10_GROUP_WATER,
+            Group::People => t::F10_GROUP_PEOPLE,
+            Group::ScreenEffects => t::F10_GROUP_SCREEN_EFFECTS,
+            Group::Behaviour => t::F10_GROUP_BEHAVIOUR,
+            Group::Audio => t::F10_GROUP_AUDIO,
+            Group::System => t::F10_GROUP_SYSTEM,
         }
     }
+}
+
+/// Where a setting is shown ([`crate::order`] says which is where).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    /// Those that change the picture, the speed or the video memory most.
+    Graphics,
+    /// The first section of the Advanced page: the others that work.
+    Advanced,
+    /// Its second section, closed at first: without a known effect, in doubt,
+    /// or set by another row.
+    Unsupported,
 }
 
 /// What the running title does with a setting.
@@ -109,6 +72,10 @@ impl Page {
 pub enum State {
     /// The title reads it.
     Works,
+    /// The title reads it, and our trials showed no difference: it can be set.
+    /// Not the same as [`State::NoEffect`], which is proven. The text says
+    /// so, one menu line.
+    Unseen(Text),
     /// This version of the title does nothing with it: shown, not changed. The
     /// text says why, one menu line.
     NoEffect(Text),
@@ -122,14 +89,17 @@ pub enum State {
 impl State {
     /// Whether the user can choose a value.
     pub const fn adjustable(self) -> bool {
-        matches!(self, State::Works)
+        matches!(self, State::Works | State::Unseen(_))
     }
 
     /// Why the row is not an ordinary one, one menu line.
     pub fn why(self) -> Option<&'static str> {
         match self {
             State::Works => None,
-            State::NoEffect(why) | State::Elsewhere(_, why) | State::Locked(why) => Some(why.get()),
+            State::Unseen(why)
+            | State::NoEffect(why)
+            | State::Elsewhere(_, why)
+            | State::Locked(why) => Some(why.get()),
         }
     }
 }

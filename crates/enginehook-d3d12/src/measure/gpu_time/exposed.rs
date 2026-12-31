@@ -38,18 +38,6 @@ pub fn accel_name(bits: u8) -> String {
     names.join("+")
 }
 
-/// A GPU timestamp in nanoseconds of the CPU's performance counter, from the
-/// queue's calibration `(gpu, cpu)` and the two frequencies; `None` without
-/// them or for a missing value.
-pub fn to_cpu_ns(ticks: u64, (gpu, cpu): (u64, u64), gpu_frequency: u64, cpu_frequency: u64) -> Option<u64> {
-    if ticks == 0 || gpu == 0 || cpu == 0 || gpu_frequency == 0 || cpu_frequency == 0 {
-        return None;
-    }
-    let from_point = (i128::from(ticks) - i128::from(gpu)) * 1_000_000_000 / i128::from(gpu_frequency);
-    let point = i128::from(cpu) * 1_000_000_000 / i128::from(cpu_frequency);
-    u64::try_from(point + from_point).ok()
-}
-
 /// One compute list part, on the CPU's clock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Part {

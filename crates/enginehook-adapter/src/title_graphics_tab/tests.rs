@@ -73,11 +73,14 @@ fn a_wrong_row_a_missing_one_and_another_image_are_refused() {
 }
 
 #[test]
-fn the_tab_has_the_76_rows_of_the_hidden_menu() {
-    assert_eq!(members().count(), 76);
+fn the_tab_has_the_rows_of_the_hidden_menu_but_those_taken_out() {
+    assert_eq!((members().count(), gone().count()), (66, 10), "of its 76");
     // No two share a place: the offset alone tells which one a row is.
     for index in members() {
-        assert_eq!(at_offset(KNOBS[index].offset as usize), Some(index));
+        assert_eq!(at_offset(KNOBS[index].offset as usize), Some(Place::Setting(index)));
+    }
+    for gone in gone() {
+        assert_eq!(at_offset(gone.offset as usize), Some(Place::Gone(gone)));
     }
     assert_eq!(at_offset(0x20), None, "a row of the Display tab");
 }
@@ -101,8 +104,9 @@ fn every_text_is_there_once_and_says_what_matters() {
             // `~` starts one of the title's own text marks.
             assert!(about.is_ascii() && !about.contains('~') && about.starts_with(knob.about.english()), "{about}");
             match knob.state {
-                State::Works => {
-                    assert_eq!(about.contains("Advanced: "), knob.advanced.is_some(), "{about}");
+                State::Works | State::Unseen(_) => {
+                    assert!(knob.state.why().is_none_or(|why| about.contains(why)), "{about}");
+                    assert_eq!(about.contains("Risk: "), knob.risk.is_some(), "{about}");
                     assert_eq!(about.contains("next start"), knob.applies == Applies::NextLaunch, "{about}");
                 }
                 state => assert!(about.contains(state.why().unwrap()), "{about}"),
@@ -143,6 +147,10 @@ fn a_change_goes_at_least_one_choice_its_way() {
     assert_eq!(label("trees", 2, 3), "Ultra");
     assert_eq!(label("trees", 3, 4), "-");
     assert_eq!(label("grass_sun_occlusion", 2, 3), "-");
+    // Levels that do the same are passed over, both ways.
+    assert_eq!(label("reflections", 0, 1), "High");
+    assert_eq!(label("reflections", 2, 1), "Low");
+    assert_eq!(label("hd_vehicles", 2, 1), "Off");
 }
 
 #[test]
@@ -168,6 +176,12 @@ fn a_request_of_the_titles_own_keeps_our_members() {
     let mut both = asked.clone();
     keep_ours(&mut both, &current, Some(&queued), Some(&parked), AT);
     assert_eq!(of(&both), [2, 1, 0]);
+    // A member the tab does not show goes out as it is too.
+    let water = gone().find(|gone| gone.key == "water").unwrap().span().unwrap();
+    let mut hidden = asked.clone();
+    hidden[AT + water.start] = 3;
+    keep_ours(&mut hidden, &current, None, None, AT);
+    assert_eq!(hidden[AT + water.start], current[AT + water.start]);
     // Members of other tabs, and the byte beside a one-byte member, stay.
     let mut other = asked;
     other[AT + 0x20] = 7;

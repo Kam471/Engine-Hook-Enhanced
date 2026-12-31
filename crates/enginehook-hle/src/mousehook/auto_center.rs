@@ -43,11 +43,11 @@ pub fn vehicle_auto_center() -> AutoCenter {
     AutoCenter::ALL[usize::from(AUTO_CENTER.load(Ordering::Relaxed)) % AutoCenter::ALL.len()]
 }
 
-/// F7: the next of the three.
+/// The key `VehicleCamera`: the next of the three.
 pub fn next_vehicle_auto_center() -> AutoCenter {
     AUTO_CENTER.store((vehicle_auto_center() as u8 + 1) % AutoCenter::ALL.len() as u8, Ordering::Relaxed);
     let now = vehicle_auto_center();
-    tracing::info!(auto_center = ?now, "vehicle camera auto-center changed (F7)");
+    tracing::info!(auto_center = ?now, "vehicle camera auto-center changed");
     now
 }
 

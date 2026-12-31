@@ -119,7 +119,7 @@ pub(super) struct Watch {
     holder: u32,
     handle: usize,
     cycles: Option<u64>,
-    was: Option<Scheduled>,
+    pub(super) was: Option<Scheduled>,
 }
 
 impl Watch {

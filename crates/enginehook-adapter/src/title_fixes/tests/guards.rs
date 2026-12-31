@@ -1,6 +1,7 @@
 //! The fixes that keep the title inside its own arrays and pointers.
 
 use super::super::*;
+use std::sync::atomic::AtomicU32;
 
 #[test]
 fn a_list_of_detail_points_fits_its_reader() {
@@ -258,6 +259,53 @@ fn an_object_without_a_model_is_not_known_to_the_loader() {
 }
 
 #[test]
+fn a_photo_is_taken_once_its_flash_has_faded() {
+    use super::super::photo_flash::{MOST, Wait};
+    use std::time::{Duration, Instant};
+    // The title's own frame of the copy, eight after the press, and the first without the flash of 200 ms.
+    let taken = |fps: u32| {
+        let (mut wait, start) = (Wait(None), Instant::now());
+        let frame = |n: u32| {
+            let at = Duration::from_secs(1) * n / fps;
+            (0.5 * (1.0 - at.as_secs_f32() / 0.2).max(0.0), start + at)
+        };
+        (0..).find(|&n| { let (alpha, now) = frame(n); !wait.waits(alpha, now) && n >= 8 }).unwrap()
+    };
+    assert_eq!([30, 40, 60, 120, 240, 1000].map(taken), [8, 8, 12, 24, 48, 199]);
+    let (mut wait, start) = (Wait(None), Instant::now());
+    assert!(wait.waits(1.0, start) && wait.waits(1.0, start + MOST - Duration::from_millis(1)));
+    assert!(!wait.waits(1.0, start + MOST) && !wait.waits(1.0, start + MOST * 2), "white that stays holds no photo");
+    assert!(!wait.waits(0.0, start) && wait.waits(0.5, start + MOST * 3), "and each flash counts anew");
+}
+
+#[test]
+fn a_photo_that_waits_has_nothing_to_copy() {
+    use super::super::photo_flash::{ALPHA, COPY, STEP, copy};
+    use super::patched::Page;
+    use std::sync::atomic::Ordering;
+    extern "system" fn whole(picture: usize) -> u64 {
+        picture as u64
+    }
+    extern "system" fn step(picture: usize) -> u64 {
+        picture as u64 + 7
+    }
+    COPY.store(whole as *const () as usize, Ordering::Release);
+    STEP.store(step as *const () as usize, Ordering::Release);
+    // `(picture, state)`, with the state in `rdi` as in the title's pass.
+    let mut code = vec![0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xD7, 0x48, 0xB8]; // push rdi; sub rsp, 20h; mov rdi, rdx; mov rax, ..
+    code.extend((copy as *const () as usize).to_le_bytes());
+    code.extend([0xFF, 0xD0, 0x48, 0x83, 0xC4, 0x20, 0x5F, 0xC3]); // call rax; add rsp, 20h; pop rdi; ret
+    let page = Page::new(&[(0, &code)]);
+    let mut state = vec![0f32; ALPHA as usize / 4 + 1];
+    let mut run = |alpha: f32| {
+        state[ALPHA as usize / 4] = alpha;
+        // SAFETY: the page's own code; it keeps the registers a function must.
+        unsafe { std::mem::transmute::<usize, extern "system" fn(usize, *const f32) -> u64>(page.0)(0x1234, state.as_ptr()) }
+    };
+    assert_eq!([0.0, 0.5, 0.01, 0.003, 0.0].map(&mut run), [0x1234, 7, 7, 0x1234, 0x1234]);
+}
+
+#[test]
 fn reflections_as_large_as_the_picture_get_its_tiles_and_groups() {
     use super::super::full_reflections::{At, run, stub, tiles};
     use super::patched::Page;
@@ -312,4 +360,98 @@ fn reflections_as_large_as_the_picture_get_its_tiles_and_groups() {
     let filter = unsafe { std::mem::transmute::<usize, extern "system" fn(usize, usize) -> usize>(page.0) };
     // The slot (`edx`) is there after it, in `r15` too.
     assert_eq!([filter(0, 0x200), filter(1, 0x200)], [0x1_0000_0400, 0x1_0000_0401]);
+}
+
+/// The maps of the tiers, and the end of each in the row of all.
+const MAPS: [u16; 4] = [0, 8, 10, 2];
+const ENDS: [u32; 4] = [0, 20, 12, 2];
+
+/// The places of `lamps` of each tier: the tier's end less what `number` gives.
+fn places(lamps: [u32; 4], number: impl Fn(u8, u32) -> u32) -> Vec<u32> {
+    let of = |tier: usize| (1..=lamps[tier]).map(move |n| (tier, n));
+    [3, 2, 1].into_iter().flat_map(of).map(|(tier, n)| ENDS[tier] - number(tier as u8, n)).collect()
+}
+
+fn all_differ(mut places: Vec<u32>) -> bool {
+    places.sort_unstable();
+    places.windows(2).all(|two| two[0] != two[1])
+}
+
+#[test]
+fn each_lamp_of_a_frame_has_a_shadow_map_of_its_own() {
+    use super::super::lamp_maps::number;
+    let ours = |tier: u8, n: u32| number(tier, n, MAPS).unwrap();
+    let title = |_: u8, n: u32| n;
+    // The title gives the ninth small lamp the map of the first middle one.
+    assert!(!all_differ(places([0, 9, 1, 0], title)));
+    assert!(all_differ(places([0, 8, 10, 2], title)));
+    // 17 lamps at most, and the two larger tiers never have more than maps.
+    for large in 0..=2 {
+        for middle in 0..=10 {
+            for small in 0..=17 - large - middle {
+                let places = places([0, small, middle, large], ours);
+                assert!(places.iter().all(|&place| place < 20) && all_differ(places), "{large} {middle} {small}");
+            }
+        }
+    }
+    // A lamp the title has a map for keeps its place.
+    for tier in 0..4u8 {
+        for n in 1..=17 {
+            let same = tier != 1 || n <= 8;
+            assert_eq!(ours(tier, n) == n, same, "{tier} {n}");
+        }
+    }
+    assert_eq!([9, 10, 18].map(|n| 20 - ours(1, n)), [2, 3, 11]);
+    assert_eq!(number(1, 19, MAPS), None, "more than there are maps: a named stop");
+}
+
+#[test]
+fn the_number_of_a_lamp_comes_from_the_titles_count_and_table() {
+    use super::super::lamp_maps::{At, ask};
+    extern "system" fn count(tier: u8) -> u32 {
+        [0, 9, 4, 1][usize::from(tier)]
+    }
+    static TABLE: [u16; 4] = MAPS;
+    let at = At { count: count as *const () as usize, maps: &raw const TABLE as usize };
+    // SAFETY: a function and a table of our own.
+    let asked = [0, 1, 2, 3].map(|tier| unsafe { ask(&at, tier) });
+    assert_eq!(asked, [0, 18, 4, 1]);
+}
+
+static MADE: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
+
+#[test]
+fn the_light_cache_is_made_with_the_levels_of_its_own_setting() {
+    use super::super::light_cache::{At, LEVELS, make_at};
+    static ROWS: [[u32; 64]; 4] = {
+        let mut rows = [[0; 64]; 4];
+        let mut n = 0;
+        while n < 4 {
+            rows[n][LEVELS / 4] = [3, 5, 5, 5][n];
+            n += 1;
+        }
+        rows
+    };
+    static COUNTS: [AtomicU32; 2] = [const { AtomicU32::new(5) }; 2];
+    extern "system" fn row(level: u32) -> usize {
+        &raw const ROWS[level.min(3) as usize] as usize
+    }
+    // What the title's allocation finds in the two globals.
+    extern "system" fn make(level: u32) -> u64 {
+        for (made, now) in MADE.iter().zip([&COUNTS[0], &COUNTS[1]]) {
+            made.store(now.load(Ordering::Relaxed), Ordering::Relaxed);
+        }
+        MADE[2].store(level, Ordering::Relaxed);
+        77
+    }
+    let at = At {
+        make: make as *const () as usize,
+        row: row as *const () as usize,
+        counts: [&raw const COUNTS[0] as usize, &raw const COUNTS[1] as usize],
+    };
+    for (level, levels) in [(0, 3), (2, 5), (3, 5), (0, 3), (1, 5)] {
+        // SAFETY: two functions and two numbers of the test's own.
+        assert_eq!(unsafe { make_at(&at, level) }, 77);
+        assert_eq!(MADE.each_ref().map(|n| n.load(Ordering::Relaxed)), [levels, levels, level]);
+    }
 }

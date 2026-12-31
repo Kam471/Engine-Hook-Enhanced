@@ -73,7 +73,7 @@ pub enum Codec {
     /// `bc`, unpacked into the destination (the console's order).
     ZlibBcpack { bc: u8 },
     /// One LZ4 block of a re-encoded archive piece, decoded into the
-    /// destination (never stated by the title: the `pieces` store's entry,
+    /// destination (never stated by the title: the `world` store's entry,
     /// [`crate::dstorage::piece_store::pieces`]).
     Lz4,
 }

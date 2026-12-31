@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 
 use enginehook_settings::hub;
-use enginehook_settings::knobs::{KNOBS, by_key};
+use enginehook_settings::knobs::{GONE, KNOBS, by_key};
 
 use super::super::decode::*;
 use super::super::hooks::{self, ENGINE, Engine, Entry, ROW_STATE};
@@ -123,16 +123,21 @@ impl Fake {
 
     /// The row as the title refreshes it: state, name key, description key.
     fn row(&mut self, index: usize, hash: u32) -> (u8, u32, u32) {
+        self.row_at(KNOBS[index].offset, hash).1
+    }
+
+    /// The hook's answer for the row of the member at `offset`, and the row.
+    fn row_at(&mut self, offset: u32, hash: u32) -> (u8, (u8, u32, u32)) {
         let mut data = [0_u32; 8];
         data[6] = hash;
         let member = [0, data.as_ptr() as usize];
         let mut row = [0_usize; 16];
         row[8] = member.as_ptr() as usize;
-        row[10] = self.place(0x10, index) as usize;
+        row[10] = self.at() as usize + 0x10 + AT + offset as usize;
         let at = row.as_mut_ptr().cast::<u8>();
-        hooks::row_state(at);
+        let shown = hooks::row_state(at);
         // SAFETY: fields of the test row.
-        unsafe { (*at.add(0x38), *at.add(0x1C).cast::<u32>(), *at.add(0x20).cast::<u32>()) }
+        (shown, unsafe { (*at.add(0x38), *at.add(0x1C).cast::<u32>(), *at.add(0x20).cast::<u32>()) })
     }
 }
 
@@ -142,7 +147,7 @@ fn the_screen_and_the_stored_value_are_one() {
     hub::init(folder.path().join("settings.ini"));
     assert!(ENGINE.set(engine()).is_ok());
     ROW_STATE.store(title_state as *const () as usize, Ordering::Release);
-    let [trees, rt, locked, vsync] = ["trees", "rt_sun", "textures", "vertical_sync"].map(|key| by_key(key).unwrap());
+    let [trees, rt, locked, vsync] = ["trees", "rt_sun", "surface_relief", "vertical_sync"].map(|key| by_key(key).unwrap());
 
     // The text hooks: the title's own first, then ours, then nothing.
     let text = |key| hooks::text(std::ptr::null_mut(), key, 0, std::ptr::null_mut());
@@ -168,6 +173,10 @@ fn the_screen_and_the_stored_value_are_one() {
     STATE.store(2, Ordering::Relaxed);
     assert_eq!(fake.row(trees, KNOBS[trees].hash), (2, 0, 0));
     STATE.store(0, Ordering::Relaxed);
+    // One of a setting that has no row any more is hidden, by its hash too.
+    let gone = GONE.iter().find(|gone| gone.key == "water").unwrap();
+    assert_eq!(fake.row_at(gone.offset, gone.hash), (0, (2, 0, 0)));
+    assert_eq!(fake.row_at(gone.offset, 1), (1, (0, 0, 0)));
 
     // A change is stored and both wrappers hold it; the rows refresh.
     fake.change(trees, 1);
@@ -209,6 +218,9 @@ fn the_screen_and_the_stored_value_are_one() {
     restore(place);
     restore(fake.place(0x10, locked) as usize);
     assert_eq!((hub::settings().title[trees], fake.values(locked), calls()), (None, (2, 2), vec![]));
+    // Nor does one the tab does not show change.
+    restore(fake.at() as usize + 0x10 + AT + gone.offset as usize);
+    assert_eq!(calls(), []);
     let other = fake.at() as usize + 0x10 + AT + 0x20;
     restore(other);
     assert_eq!(calls(), [("restore", other)]);

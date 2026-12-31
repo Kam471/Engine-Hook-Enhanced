@@ -18,7 +18,7 @@ pub mod reread;
 pub mod source_pool;
 mod status_word;
 pub mod trace;
-mod wave;
+pub(super) mod wave;
 mod worker;
 
 #[cfg(test)]

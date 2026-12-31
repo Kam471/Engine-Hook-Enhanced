@@ -4,7 +4,7 @@
 use enginehook_contract::refusal::Refusal;
 use enginehook_seam::sitetable::SiteEntry;
 
-use super::{BAD_ROW, SEAM_ARENA, SEAM_DESCRIPTORS, SEAM_JOBS, SEAM_LIST, SEAM_RECORDS};
+use super::{BAD_ROW, SEAM_ARENA, SEAM_DESCRIPTORS, SEAM_JOB_POOL, SEAM_JOBS, SEAM_LIST, SEAM_POOLS, SEAM_RECORDS};
 
 /// The 17-bit record index of the pool's free list: all bits set ends it.
 const INDEX_END: u32 = 0x1_FFFF;
@@ -47,6 +47,8 @@ const MAX_SHIFT: u64 = 3;
 const LEAST_BLOCKS: u32 = 32;
 /// `mov [rip+disp32], rax`: the pool init's store of the block records.
 const STORE_RAX: [u8; 3] = [0x48, 0x89, 0x05];
+/// `mov r12, [rip+disp32]`: the submission's read of the job pool.
+const LOAD_R12: [u8; 3] = [0x4C, 0x8B, 0x25];
 
 /// What one row does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,7 +83,17 @@ pub enum Form {
     ArenaToken(usize),
     /// The job batch context pool's count: the lookup becomes this constant.
     JobContexts(u32),
+    /// A job pool maker's look for its count, which stays the title's, times
+    /// [`JOB_TIMES`] and at most `most`; the lookup's and the pool's address (RVA).
+    JobPlaces { lookup: usize, most: u32, pool: usize },
+    /// Patches nothing: the address of the job pool's pointer (RVA).
+    JobPool(usize),
 }
+
+/// Pools of the title's jobs: those written down, and those somebody waits for.
+pub const JOB_POOLS: usize = 2;
+/// As many times the places the title asks for.
+pub const JOB_TIMES: u32 = 4;
 
 /// The register a persistent-count read adds into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -174,6 +186,8 @@ pub struct Plan<'a> {
     /// RVAs of the two halves of that count.
     pub descriptor_counts: [usize; 2],
     pub arena: Arena,
+    /// RVA of the job pool's pointer.
+    pub job_pool: usize,
     pub rows: Vec<Row<'a>>,
 }
 
@@ -258,6 +272,19 @@ fn form_of(entry: &SiteEntry, rva: usize) -> Result<Form, Refusal> {
             let ok = int(entry, "lookup")? == lookup as u64
                 && (u32_field(entry, "title_contexts")? + 1..=MAX_CONTEXTS).contains(&contexts);
             ok.then_some(Form::JobContexts(contexts)).ok_or(BAD_ROW)
+        }
+        (SEAM_POOLS, Some("job-places")) if bytes.len() == 5 && bytes[0] == CALL => {
+            let lookup = rip_target(rva, bytes, 1).ok_or(BAD_ROW)?;
+            let pool = usize::try_from(int(entry, "pool_rva")?).map_err(|_| BAD_ROW)?;
+            let ok = int(entry, "lookup")? == lookup as u64;
+            ok.then_some(Form::JobPlaces { lookup, most: u32_field(entry, "most")?, pool }).ok_or(BAD_ROW)
+        }
+        (SEAM_JOB_POOL, Some("job-pool")) if bytes.len() == 7 && bytes[..3] == LOAD_R12 => {
+            let target = rip_target(rva, bytes, 3).ok_or(BAD_ROW)?;
+            if int(entry, "target")? != target as u64 {
+                return Err(BAD_ROW);
+            }
+            Ok(Form::JobPool(target))
         }
         _ => Err(BAD_ROW),
     }
@@ -381,7 +408,7 @@ fn one<'a>(rows: &[(&'a SiteEntry, Row<'a>)], pick: impl Fn(&Form) -> bool) -> R
 
 /// The plan of the whole table: one count, R4, full, capacity and append
 /// row, both persistent descriptor counts, the slot allocator's and release's
-/// rows, the node arena's, the job context count, at least one reference, every reference inside the moved block and
+/// rows, the node arena's, the job context count, the job pools', at least one reference, every reference inside the moved block and
 /// the append's target the list's cursor. `limit` is the most views the heap
 /// may have (`gpu_build::view_slots`).
 pub fn plan<'a>(entries: &[&'a SiteEntry], limit: u32) -> Result<Plan<'a>, Refusal> {
@@ -400,6 +427,11 @@ pub fn plan<'a>(entries: &[&'a SiteEntry], limit: u32) -> Result<Plan<'a>, Refus
     one(&rows, |form| *form == Form::SlotAlloc)?;
     one(&rows, |form| matches!(form, Form::SlotFree(_)))?;
     one(&rows, |form| matches!(form, Form::JobContexts(_)))?;
+    if rows.iter().filter(|(_, row)| matches!(row.form, Form::JobPlaces { .. })).count() != JOB_POOLS {
+        return Err(BAD_ROW);
+    }
+    let job_pool = decode(one(&rows, |form| matches!(form, Form::JobPool(_)))?)?;
+    let Form::JobPool(job_pool) = job_pool.form else { return Err(BAD_ROW) };
     let mut refs = 0usize;
     for (_, row) in &rows {
         match row.form {
@@ -416,7 +448,7 @@ pub fn plan<'a>(entries: &[&'a SiteEntry], limit: u32) -> Result<Plan<'a>, Refus
     if refs == 0 {
         return Err(BAD_ROW);
     }
-    Ok(Plan { records, list, descriptor_shift, descriptor_counts, arena, rows: rows.into_iter().map(|(_, row)| row).collect() })
+    Ok(Plan { records, list, descriptor_shift, descriptor_counts, arena, job_pool, rows: rows.into_iter().map(|(_, row)| row).collect() })
 }
 
 /// The displacement that aims a reference at `rva` (`len` bytes, original

@@ -12,9 +12,9 @@ use super::tests::{as_this, drop_proven, live_list};
 use crate::pipeline::{RootSignature, RootSignatureObject, RootSignaturePlan, TableCbvParams, NO_MASK_PARAM, NO_WORDS_PARAM};
 use crate::resource::buffer::committed_buffer;
 
-#[path = "../../../build_replacements.rs"]
+#[path = "../../../build_dxc.rs"]
 #[allow(dead_code)]
-mod table;
+mod compiler;
 
 /// The title's program: word `slot` becomes `value`.
 const TITLE: &str = "
@@ -38,11 +38,11 @@ fn blob(params: &[D3D12_ROOT_PARAMETER]) -> Vec<u8> {
 }
 
 fn pipeline(device: &ID3D12Device, root: &ID3D12RootSignature, source: &str) -> ID3D12PipelineState {
-    let dxc = table::find_dxc().expect("the pinned dxc (docs/building.md)");
+    let dxc = compiler::find_dxc().expect("the pinned dxc (docs/building.md)");
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("own.hlsl");
     std::fs::write(&path, source).unwrap();
-    let code = table::compile(&dxc, &path, 8, &dir.path().join("own.dxil")).unwrap();
+    let code = compiler::compile(&dxc, &path, "cs_6_6", &dir.path().join("own.dxil")).unwrap();
     // SAFETY: a live device; the code and the signature outlive the call.
     unsafe {
         device.CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {

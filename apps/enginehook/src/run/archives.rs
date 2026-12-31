@@ -37,7 +37,7 @@ pub(crate) fn damaged_archives(title_dir: &Path) -> Vec<std::path::PathBuf> {
     use std::io::Read;
     let is_rpf = |p: &Path| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("rpf"));
     let beside = std::fs::read_dir(title_dir).into_iter().flatten().flatten().map(|e| e.path());
-    let pack = walkdir::WalkDir::new(title_dir.join("pack")).into_iter().flatten().map(|e| e.into_path());
+    let pack = walkdir::WalkDir::new(title_dir.join("pack")).follow_links(true).into_iter().flatten().map(|e| e.into_path());
     let mut damaged: Vec<std::path::PathBuf> = beside
         .chain(pack)
         .filter(|p| is_rpf(p) && p.is_file())
@@ -78,13 +78,23 @@ pub(crate) fn missing_archives(title_dir: &Path, names: &[&str]) -> Vec<(String,
         .collect()
 }
 
+/// Whether the file `path` of the game, with either separator, is in `names`, written as
+/// [`crate::rest::taken_out`] does.
+#[cfg(any(windows, test))]
+pub(crate) fn has(names: &[String], path: &str) -> bool {
+    let path = path.replace('/', "\\");
+    names.iter().any(|name| name.eq_ignore_ascii_case(&path))
+}
+
 #[cfg(windows)]
-pub(super) fn check_archives(title_dir: &Path, names: &[&str]) -> Result<()> {
+/// `out`: the files that were taken out on purpose ([`crate::rest::taken_out`]).
+pub(super) fn check_archives(title_dir: &Path, names: &[&str], out: &[String]) -> Result<()> {
     if archive_check_off() {
         return Ok(());
     }
     let missing: Vec<String> = missing_archives(title_dir, names)
         .into_iter()
+        .filter(|(name, _)| !has(out, name))
         .map(|(name, alike)| match alike.as_slice() {
             [] => name,
             _ => format!("{name} (there is {}: rename it if it is that archive)", alike.join(", ")),
@@ -128,8 +138,10 @@ pub(super) fn check_package_files(
     dir: &Path,
     execute: bool,
     skip: Option<&str>,
+    out: &[String],
 ) -> Result<()> {
-    let check = enginehook_game::check_package(build, dir);
+    let mut check = enginehook_game::check_package(build, dir);
+    check.missing.retain(|file| !has(out, file.path));
     let shown = |path: &str| {
         path.split('/')
             .fold(dir.to_path_buf(), |p, part| p.join(part))

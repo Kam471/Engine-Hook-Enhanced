@@ -27,7 +27,8 @@
 use std::path::{Path, PathBuf};
 
 use enginehook_cache::pipeline_logs::{self, Answer};
-use enginehook_cache::sets;
+use enginehook_cache::{CACHE_IO, sets};
+use enginehook_contract::refusal::Refusal;
 
 use super::disk::{AdapterId, driver_of, library_dir, stage_set, walk_key};
 use super::precompile::missing;
@@ -35,8 +36,9 @@ use super::driver_held::{Files, Held};
 use super::super::make::driver_key::DriverKey;
 use super::precreate::refused::Refused;
 use super::precreate::{attempts, derive, unmade};
-use super::marks::{Mark, State};
-use super::super::{Effects, stage::stage_store};
+use super::marks::{self, Mark, State};
+use super::old_sets::libraries;
+use super::super::{Effects, prepare::folders};
 use crate::device::AdapterRequest;
 use crate::error::{Error, Result, Step};
 
@@ -93,7 +95,7 @@ fn io<E>(_: E) -> Error {
 /// the driver compiled them. The next preparation makes them for this one.
 pub const TAKEN_OVER: &str = "taken-over";
 
-/// The preparation of one cache folder for the adapter the game will use.
+/// The preparation of one game data folder for the adapter the game will use.
 pub struct Preparation {
     root: PathBuf,
     dir: PathBuf,
@@ -119,7 +121,7 @@ impl Preparation {
     /// that walk's mark goes, and with it what the prepared log says was made.
     fn driver_emptied(&self) -> Result<bool> {
         let mark = self.mark();
-        if taken_over(&self.dir, &mark, || pipeline_logs::forget_made(&stage_store::folder(&self.root), &driver_of(&self.adapter)))? {
+        if taken_over(&self.dir, &mark, || pipeline_logs::forget_made(&folders::store(&self.root), &driver_of(&self.adapter)))? {
             return Ok(false);
         }
         // Without a mark the walk is asked for anyway.
@@ -135,7 +137,7 @@ impl Preparation {
             Held::Gone(why) => {
                 tracing::warn!(reason = "pipeline-driver-emptied", why, "pipeline: the driver's shader cache was emptied; the pipelines are prepared again");
                 // On a failure the walk still finds it out by itself, later.
-                if let Err(refusal) = pipeline_logs::forget_made(&stage_store::folder(&self.root), &driver_of(&self.adapter)) {
+                if let Err(refusal) = pipeline_logs::forget_made(&folders::store(&self.root), &driver_of(&self.adapter)) {
                     tracing::warn!(refusal = refusal.name(), "pipeline: what the driver had is still on record");
                 }
                 // Last: a start that ends before this finds the cache emptied again.
@@ -149,7 +151,7 @@ impl Preparation {
     /// What is missing for a game that leaves `left_out` out; `None`: nothing.
     pub fn unprepared(&self, left_out: Effects) -> Result<Option<Unprepared>> {
         // Without its lock: another process may have the store open.
-        let set = sets::read(&stage_store::folder(&self.root), stage_set()).map_err(io)?;
+        let set = sets::read(&folders::store(&self.root), stage_set()).map_err(io)?;
         let lacking = set.map(|set| set.note(missing::NOTE).is_some_and(missing::says_due));
         let mark = mark(&self.dir, &self.adapter, left_out);
         // One that cannot be read is found out by the walk, which opens it to write.
@@ -167,7 +169,7 @@ impl Preparation {
 
     /// What the driver was asked to compile, by its log.
     fn log(&self) -> std::io::Result<pipeline_logs::Prepared> {
-        pipeline_logs::Prepared::read(&stage_store::folder(&self.root), &driver_of(&self.adapter))
+        pipeline_logs::Prepared::read(&folders::store(&self.root), &driver_of(&self.adapter))
     }
 
     /// A preparation ended whole: the pipelines compiled in play that it could not
@@ -202,7 +204,7 @@ impl Preparation {
             return;
         };
         let answer = if hung { Answer::TimedOut } else { Answer::Crashed };
-        if let Err(refusal) = pipeline_logs::answered(&stage_store::folder(&self.root), &driver_of(&self.adapter), key, &answer) {
+        if let Err(refusal) = pipeline_logs::answered(&folders::store(&self.root), &driver_of(&self.adapter), key, &answer) {
             tracing::warn!(refusal = refusal.name(), key = %format_args!("{key:032x}"), ?answer, "pipeline: what the driver died in is not written down; the next preparation asks for it again");
         }
     }
@@ -236,7 +238,20 @@ fn taken_over(dir: &Path, mark: &Mark, forget: impl FnOnce() -> std::result::Res
 
 /// What a walk covers beyond the walk key.
 fn inputs(left_out: Effects) -> String {
-    format!("derive = {}\nleft_out = {}\n", derive::identity(), left_out.bits())
+    format!("derive = {}\n{LEFT_OUT}{}\n", derive::identity(), left_out.bits())
+}
+
+/// The line of a mark that says which screen effects the preparation was without.
+const LEFT_OUT: &str = "left_out = ";
+
+/// The screen effects that this build's finished preparations of the game data folder
+/// `root` left out, by their marks and not by the settings of today: of several cards,
+/// what any of them left out. `None` when no preparation is known to have ended. Reads only.
+pub(in crate::pipeline) fn left_out(root: &Path) -> std::result::Result<Option<Effects>, Refusal> {
+    let Some(dir) = libraries(root)? else { return Ok(None) };
+    let covered = marks::covered(&dir, &walk_key()).map_err(|_| CACHE_IO)?;
+    let bits = covered.iter().filter_map(|text| text.lines().find_map(|line| line.strip_prefix(LEFT_OUT))?.parse::<u8>().ok());
+    Ok(bits.reduce(|all, one| all | one).map(Effects::from_bits))
 }
 
 /// The mark of this build in `dir` on `adapter`, for a game that leaves
@@ -257,7 +272,7 @@ struct Log {
 /// whether this build's shader set notes stages nobody has looked for; `None`
 /// without such a set. `log`: what the prepared log says, asked only when nothing
 /// else is missing.
-fn look(mark: &Mark, lacking: Option<bool>, log: impl FnOnce() -> Log) -> std::result::Result<Option<Unprepared>, enginehook_contract::refusal::Refusal> {
+fn look(mark: &Mark, lacking: Option<bool>, log: impl FnOnce() -> Log) -> std::result::Result<Option<Unprepared>, Refusal> {
     Ok(match mark.state()? {
         State::None => Some(Unprepared::NotWalked),
         State::OtherDriver => Some(Unprepared::OtherDriver),

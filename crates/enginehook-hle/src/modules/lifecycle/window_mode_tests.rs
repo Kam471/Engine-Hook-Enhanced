@@ -76,15 +76,6 @@ fn borderless_style_drops_the_frame_and_keeps_the_rest() {
 }
 
 #[test]
-fn f11_is_told_from_other_keys() {
-    assert!(is_f11(wm::WM_KEYDOWN, VK_F11));
-    assert!(is_f11(wm::WM_KEYUP, VK_F11));
-    assert!(is_f11(wm::WM_SYSKEYDOWN, VK_F11));
-    assert!(!is_f11(wm::WM_KEYDOWN, 0x79));
-    assert!(!is_f11(wm::WM_CHAR, VK_F11));
-}
-
-#[test]
 fn the_mods_take_their_keys_only_when_asked_and_without_ctrl() {
     assert!(!of_the_mods(false) && !of_the_mods(true), "without mods nothing changes");
     keys_to_mods();

@@ -111,6 +111,21 @@ impl Canvas {
         }
     }
 
+    /// Lays a picture of `side` by `side` pixels, `0xAARRGGBB` and not
+    /// premultiplied, with its corner at `(x, y)`; `share` (0 to 1) of it.
+    pub fn picture(&mut self, (x, y): (usize, usize), side: usize, pixels: &[u32], share: f32) {
+        let wide = side.min(self.width.saturating_sub(x));
+        for (row, line) in pixels.chunks_exact(side.max(1)).enumerate() {
+            let row = y + row;
+            if row < self.clip.0 || row >= self.clip.1 || wide == 0 {
+                continue;
+            }
+            for (pixel, colour) in self.pixels[row * self.width + x..][..wide].iter_mut().zip(line) {
+                Self::blend(pixel, Paint(colour & 0xFF_FFFF, share), (colour >> 24) as f32 / 255.0);
+            }
+        }
+    }
+
     /// A curve over `area`: `heights` holds one share of the area's height
     /// per pixel column. The line is `thick` pixels, the ground under it
     /// fades to nothing at the bottom.

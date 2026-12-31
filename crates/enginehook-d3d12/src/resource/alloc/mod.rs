@@ -70,10 +70,13 @@
 //!   allocator tracks no fences. [`Allocator::free_placed`] releases the
 //!   resource first and then returns the range.
 //! - Every failure is a named [`Refusal`]; there is no other heap type and no
-//!   committed-resource path behind it.
+//!   committed-resource path behind it. A refused heap somebody waits for is asked
+//!   for again after the empty blocks went back (`room`).
 
 mod build_blocks;
 mod castable;
+pub(super) mod commit_limit;
+mod give_back;
 pub mod heaps;
 mod info_cache;
 mod made_log;

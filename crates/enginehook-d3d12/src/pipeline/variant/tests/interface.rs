@@ -63,7 +63,7 @@ fn a_title_without_interface_programs_stops_by_name() {
 /// The interface's programs of the title's own archive, against the list of a
 /// played machine: every interface base is in 102 states and every masked one
 /// the walk leaves out is one of theirs. Both are copied by hand into
-/// [`FOLDER`]: `shaders.rpf`, and the pipeline list of a cache folder as
+/// [`FOLDER`]: `shaders.rpf`, and the pipeline list of a game data folder as
 /// `pso-list/precreate.list`.
 #[test]
 #[ignore = "reads the title's archive and a real list"]

@@ -11,8 +11,10 @@
 //! which a drop guard also runs on any early exit. No allocation, lock, log, panic path or
 //! loader call happens in between. Everything else (thread list, names,
 //! start addresses, scheduler state, the unwind, symbols) runs while no
-//! thread is suspended, and only one thread is suspended at a time.
+//! thread is suspended, and only one thread is suspended at a time: two
+//! samplers that suspended each other would both stand still for good.
 
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use enginehook_contract::stack_copy::StackCopy;
@@ -124,6 +126,10 @@ impl Default for Sampler {
     }
 }
 
+/// Held by the thread that has another one suspended. Taken before the
+/// suspension and given back after it, so its holder always runs.
+static SUSPENDING: Mutex<()> = Mutex::new(());
+
 impl Sampler {
     pub fn new() -> Self {
         Self {
@@ -216,6 +222,8 @@ impl Sampler {
     /// no allocation, lock or call other than `GetThreadContext` and
     /// `ReadProcessMemory` (module doc).
     fn suspended_copy(&mut self, handle: HANDLE, teb: usize, context: &mut Context) -> Result<(usize, bool), &'static str> {
+        // Declared before the guard below: the thread runs again first.
+        let _alone = SUSPENDING.lock().unwrap_or_else(PoisonError::into_inner);
         // SAFETY: a handle with THREAD_SUSPEND_RESUME.
         if unsafe { SuspendThread(handle) } == u32::MAX {
             return Err("suspend-failed");

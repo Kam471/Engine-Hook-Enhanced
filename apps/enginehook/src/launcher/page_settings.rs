@@ -5,6 +5,8 @@ use enginehook_settings::file::FILE_NAME;
 use enginehook_settings::group::State;
 use enginehook_settings::layout::label_text;
 use enginehook_settings::menu::Action as Deed;
+use enginehook_settings::model::Field;
+use enginehook_settings::untested::Tried;
 
 use super::app::App;
 use super::canvas::{Fit, Rect};
@@ -18,6 +20,8 @@ use super::words;
 const VALUE: i32 = 268;
 const ARROW: i32 = 30;
 const LINE: i32 = 16;
+/// The word beside a setting that is not as in the tested preset.
+const TRIED: i32 = 86;
 const ENTRY: i32 = 28;
 
 /// The width of a row's help in a page of width `page`.
@@ -82,16 +86,22 @@ pub(super) fn top_of(app: &App, group: &Group, at: usize, page: i32) -> i32 {
 }
 
 /// What a pad or the keyboard does on a row.
-pub(super) fn hints(app: &App, item: Item) -> Vec<(Sign, &'static str)> {
+pub(super) fn hints(app: &App, item: Item, pad: bool) -> Vec<(Sign, &'static str)> {
     let mut out = Vec::new();
     match item {
         Item::Key(_) => out.push((Sign::Accept, words::hint_new_key())),
+        // A pad writes nothing: it gets the list.
+        Item::OwnSize if !pad => out.extend([(Sign::Sideways, words::hint_change()), (Sign::Accept, words::hint_type())]),
         _ if item.switch(app).is_some() => out.push((Sign::Accept, words::hint_switch())),
         _ if !item.choices(app).is_empty() => out.extend([(Sign::Sideways, words::hint_change()), (Sign::Accept, words::hint_list())]),
         _ => {}
     }
-    if item.locked(app).is_none() && (item.changed(app) || matches!(item, Item::Key(_))) {
-        out.push((Sign::Fourth, words::hint_default()));
+    if item.locked(app).is_none() {
+        if item.changed(app) {
+            out.push((Sign::Fourth, words::hint_default()));
+        } else if can_lose_its_key(app, item) {
+            out.push((Sign::Fourth, words::hint_no_key()));
+        }
     }
     out
 }
@@ -101,6 +111,12 @@ pub(super) fn build(app: &App, view: &View<'_>, s: &mut Scene, area: Rect) {
     let help = help_width(area.w);
     s.text(Rect::new(area.x, area.y, area.w, 36), group.name, HEAD, Fit::Left, p::TEXT);
     s.text(Rect::new(area.x, area.y + 40, area.w, 20), &*group.note, BODY, Fit::Left, if group.warns { p::WARNING } else { p::DIM });
+    // The page with the presets says how far the settings are from the tested one.
+    if view.find.trim().is_empty() && group.items.iter().any(|i| matches!(i, Item::Setting(Field::Profile))) {
+        let now = app.settings_or_default();
+        let colour = if now.untested().is_some() { p::WARNING } else { p::GOOD };
+        s.text(Rect::new(area.right() - 300, area.y + 10, 300, 20), now.from_tested(), BODY, Fit::Right, colour);
+    }
     let mut top = area.y + 72;
     if let (Err(why), true) = (&app.settings, group.items.iter().any(|i| in_settings_file(*i))) {
         broken_file(s, Rect::new(area.x, top, area.w, 96), why);
@@ -121,6 +137,11 @@ pub(super) fn build(app: &App, view: &View<'_>, s: &mut Scene, area: Rect) {
     if let (Some(open), Some((item, from))) = (view.open, drop_from) {
         drop_down(app, s, item, from, open.at, area);
     }
+}
+
+/// A row with its default keys: what puts another back to them takes them away.
+fn can_lose_its_key(app: &App, item: Item) -> bool {
+    matches!(item, Item::Key(action) if !item.changed(app) && !action.about().default.is_empty())
 }
 
 fn in_settings_file(item: Item) -> bool {
@@ -166,7 +187,7 @@ fn row_height(app: &App, item: Item, width: i32) -> i32 {
         _ => {}
     }
     let help = note(app, item);
-    let reason = item.reason().map_or(0, |(_, why)| LINE * lines(&why, width) + 2);
+    let reason = item.reason(app).map_or(0, |(_, why)| LINE * lines(&why, width) + 2);
     let path = if matches!(item, Item::Folder(_)) { 26 } else { 0 };
     40 + LINE * lines(&help, width) + reason + path
 }
@@ -199,17 +220,26 @@ fn rows(app: &App, view: &View<'_>, s: &mut Scene, group: &Group, list: Rect, he
             s.fill(Rect::new(row.x + 12, y, row.w - 24, 1), 0, p::RAISED);
         }
         s.target(Id::Row(i), row, usable, !matches!(item, Item::Folder(_) | Item::OldShaders));
+        let experimental = item.experimental();
         if usable && item.changed(app) {
-            s.fill(Rect::new(row.x + 4, y + 18, 6, 6), 3, p::ACCENT);
+            s.fill(Rect::new(row.x + 4, y + 18, 6, 6), 3, if item.off_tested(app) { p::WARNING } else { p::ACCENT });
             s.button(Id::Reset(i), Rect::new(row.x + 14 + help_w - 56, y + 8, 56, 22), words::button_reset(), Button::Plain, true, false);
+        } else if usable && can_lose_its_key(app, item) {
+            s.button(Id::Reset(i), Rect::new(row.x + 14 + help_w - 62, y + 8, 62, 22), words::button_no_key(), Button::Quiet, true, false);
         }
-        s.text(Rect::new(row.x + 14, y + 11, help_w - 60, 20), item.label(), STRONG, Fit::Left, if usable { p::TEXT } else { p::OFF });
+        let name_w = help_w - 60 - if experimental { TRIED + 6 } else { 0 };
+        if experimental {
+            let mark = Rect::new(row.x + 14 + name_w, y + 8, TRIED, 22);
+            s.frame(mark, 6, 1, p::WARNING);
+            s.text(mark.inset(2), Tried::Experimental.label(), SMALL, Fit::Centre, p::WARNING);
+        }
+        s.text(Rect::new(row.x + 14, y + 11, name_w, 20), item.label(), STRONG, Fit::Left, if usable { p::TEXT } else { p::OFF });
         // A line is a pixel or two higher at some scales (175 %): each has
         // a unit to spare, taken from the air under the row's words.
         let count = lines(&help, help_w);
         let help_area = Rect::new(row.x + 14, y + 32, help_w, LINE * count + 2);
         s.text(Rect { h: help_area.h + count, ..help_area }, help, SMALL, Fit::Wrap, p::DIM);
-        if let Some((risk, why)) = item.reason() {
+        if let Some((risk, why)) = item.reason(app) {
             let count = lines(&why, help_w);
             let area = Rect::new(row.x + 14, help_area.bottom(), help_w, LINE * count + 2 + count);
             s.text(area, why, SMALL, Fit::Wrap, if risk { p::WARNING } else { p::OFF });
@@ -246,7 +276,8 @@ fn rows(app: &App, view: &View<'_>, s: &mut Scene, group: &Group, list: Rect, he
         } else if let Some(on) = item.switch(app) {
             s.switch(Id::More(i), control, on, usable);
         } else {
-            let value = stepper(app, s, item, i, control, usable);
+            let typed = view.types.filter(|(row, _)| matches!(item, Item::OwnSize) && *row == i).map(|(_, text)| text);
+            let value = stepper(app, s, item, i, control, usable, typed);
             if view.open.is_some_and(|o| o.row == i) {
                 opened = Some((item, value));
             }
@@ -269,6 +300,8 @@ fn deed(app: &App, view: &View<'_>, s: &mut Scene, (i, deed): (usize, Deed), row
         Deed::Unsupported => words::button_show(),
         _ if view.sure == Some(i) => words::press_again(),
         Deed::GiveBack | Deed::ResetAdvanced => words::button_reset(),
+        // Not on these pages: the achievements have their own.
+        Deed::HiddenAchievements | Deed::WindowMode => words::button_show(),
     };
     let usable = app.settings.is_ok() || deed == Deed::Unsupported;
     if i > 0 {
@@ -279,13 +312,20 @@ fn deed(app: &App, view: &View<'_>, s: &mut Scene, (i, deed): (usize, Deed), row
     s.button(Id::Deed(i), Rect::new(row.right() - 172, row.y + 13, 160, 32), name, Button::Plain, usable, true);
 }
 
-/// `<`, the value, `>`. The value's box comes back.
-fn stepper(app: &App, s: &mut Scene, item: Item, i: usize, area: Rect, usable: bool) -> Rect {
+/// `<`, the value or what is `typed` in its place, `>`. The value's box comes back.
+fn stepper(app: &App, s: &mut Scene, item: Item, i: usize, area: Rect, usable: bool, typed: Option<&str>) -> Rect {
     let value = Rect::new(area.x + ARROW + 2, area.y, area.w - 2 * ARROW - 4, area.h);
     s.button(Id::Less(i), Rect::new(area.x, area.y, ARROW, area.h), "\u{2039}", Button::Plain, usable, false);
     let over = usable && s.is_hover(Id::Row(i));
     s.fill(value, 6, if over { p::RAISED_HOVER } else if usable { p::RAISED } else { p::RAISED_PRESSED });
-    s.text(value.inset(4), item.value(app), BODY, Fit::Centre, if usable { p::TEXT } else { p::OFF });
+    match typed {
+        Some(text) => {
+            s.frame(value, 6, 1, p::ACCENT);
+            let (text, colour) = if text.is_empty() { (format!("|{}", words::type_a_size()), p::DIM) } else { (format!("{text}|"), p::TEXT) };
+            s.text(value.inset(4), text, BODY, Fit::Centre, colour);
+        }
+        None => s.text(value.inset(4), item.value(app), BODY, Fit::Centre, if usable { p::TEXT } else { p::OFF }),
+    }
     s.button(Id::More(i), Rect::new(area.right() - ARROW, area.y, ARROW, area.h), "\u{203A}", Button::Plain, usable, false);
     value
 }

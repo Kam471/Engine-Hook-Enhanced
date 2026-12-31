@@ -140,6 +140,23 @@ fn the_engine_sees_no_headroom_once_the_process_reaches_its_budget() {
     assert_eq!(headroom(&g), 0);
 }
 
+/// The getters stop the game on a size of 0. Windows may leave less than the
+/// margin while another program is in front: a size with no room, not that stop.
+#[test]
+fn a_budget_under_the_margin_answers_the_getters_with_no_room() {
+    use enginehook_core::budget::MARGIN_MIN;
+    const GIB: u64 = 1 << 30;
+    let gauge = Gauge::new();
+    for (budget, usage) in [(MARGIN_MIN, 4 * GIB), (GIB, GIB / 4), (0, 4 * GIB)] {
+        gauge.publish_query(budget, usage, 0);
+        let (size, used) = (size_of_gauge(&gauge), used_of_gauge(&gauge));
+        assert!(used <= size, "size - used never wraps");
+        assert_eq!((size - used) >> 16, 0, "the title counts room in 64 KiB");
+    }
+    gauge.publish_query(8 * GIB, 4 * GIB, 0);
+    assert!(size_of_gauge(&gauge) - used_of_gauge(&gauge) > 2 * GIB, "the room is back");
+}
+
 #[test]
 fn the_getters_answer_the_published_gauge() {
     // A gauge of its own: other tests write the process's one meanwhile.

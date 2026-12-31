@@ -108,7 +108,7 @@ fn temp_file(contents: &[u8]) -> (tempfile::TempDir, *mut File) {
     let path = dir.path().join("archive.rpf");
     std::fs::File::create(&path).unwrap().write_all(contents).unwrap();
     let handle = std::fs::File::open(&path).unwrap().into_raw_handle() as HANDLE;
-    let file = File { vtbl: &FILE_VTBL, refs: AtomicU32::new(1), handle: Mutex::new(handle), reads: AtomicU32::new(0), identity: 0, path: Box::new([]) };
+    let file = File::new(handle, 0, Box::new([]), None);
     (dir, Box::into_raw(Box::new(file)))
 }
 

@@ -13,11 +13,13 @@
 //! and committed as its allocator hands memory out ([`on_demand`]). Slot 4,
 //! which no recorded run used, is committed whole by its first block
 //! ([`first_use`]). Slots 0 and 5 keep in-line block headers and are used from
-//! the start: they stay committed whole.
+//! the start: they stay committed whole. Slot 0, the main heap, is made larger
+//! than the title makes it ([`room`]).
 
 mod first_use;
 mod install;
 mod on_demand;
+pub mod room;
 #[cfg(test)]
 mod tests;
 
@@ -152,9 +154,10 @@ pub enum Commit {
     OnFirstUse,
 }
 
-/// [`os_reserve`] with the whole range committed.
+/// [`os_reserve`] with the whole range committed, asked again for a short
+/// while when Windows has nothing left to promise.
 pub(crate) fn os_alloc(size: usize) -> *mut c_void {
-    os_reserve(size, MEM_RESERVE | MEM_COMMIT)
+    enginehook_contract::commit_wait::pages("a title heap", size, || os_reserve(size, MEM_RESERVE | MEM_COMMIT))
 }
 
 /// `VirtualAlloc2(kind, PAGE_READWRITE)` aligned to 2 MiB. Null is the OS

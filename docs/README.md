@@ -7,6 +7,7 @@ Start here:
 - [Building](building.md): tools, build options, caches and tests
 - [Reading a log](debugging.md): find out why the program stopped, record the time of every frame
 - [Mods](modding.md): the mods folder for players, the form of a mod for authors
+- [Achievements](achievements.md): where they are kept and how the game reaches them
 - [GPU events](gpu-events.md): the names of passes in a profiler
 
 To change the code:

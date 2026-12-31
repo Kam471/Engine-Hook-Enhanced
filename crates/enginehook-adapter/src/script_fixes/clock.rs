@@ -33,6 +33,9 @@ pub enum Rule {
     Share,
     /// A factor of every update.
     Power,
+    /// A length of time every update divides by, to get the share of the way
+    /// it goes. Right while a share is small.
+    Span,
 }
 
 impl Rule {
@@ -42,7 +45,7 @@ impl Rule {
             Rule::Count | Rule::Mark => (1.0..=500.0).contains(&constant) && constant.fract() == 0.0,
             Rule::Step => constant.is_finite() && constant != 0.0,
             Rule::Share => constant > 0.0 && constant < 1.0,
-            Rule::Power => constant.is_finite() && constant > 0.0,
+            Rule::Power | Rule::Span => constant.is_finite() && constant > 0.0,
         }
     }
 
@@ -50,7 +53,7 @@ impl Rule {
     pub fn plain(self, constant: f32) -> u32 {
         match self {
             Rule::Count | Rule::Mark => constant as u32,
-            Rule::Step | Rule::Share | Rule::Power => constant.to_bits(),
+            Rule::Step | Rule::Share | Rule::Power | Rule::Span => constant.to_bits(),
         }
     }
 
@@ -61,19 +64,54 @@ impl Rule {
             let frames = clock.frames(k * CONSOLE_STEP);
             if (f64::from(frames) - k).abs() <= k * SAME { constant as u32 } else { frames }
         };
-        let frames = clock.step / CONSOLE_STEP;
+        let frames = clock.updates();
         let value = match self {
             Rule::Count => return count(),
             Rule::Mark => {
                 let now = count();
                 return if now.abs_diff(before) > before / 8 { now } else { before };
             }
-            _ if (frames - 1.0).abs() <= SAME => k,
             Rule::Step => k * frames,
-            Rule::Share => 1.0 - (1.0 - k).powf(frames),
+            Rule::Share => share(k, frames),
             Rule::Power => k.powf(frames),
+            Rule::Span => k / frames,
         };
         (value as f32).to_bits()
+    }
+}
+
+/// The share of the way that `updates` updates of the console go, each going `k`.
+fn share(k: f64, updates: f64) -> f64 {
+    if updates == 1.0 { k } else { 1.0 - (1.0 - k).powf(updates) }
+}
+
+/// The parts of [`Fields::shares`].
+pub const PARTS: usize = 64;
+
+/// What an instruction makes of a number it reads while a script runs, where
+/// a row cannot name the constant: in one frame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fields {
+    /// A step is multiplied by this.
+    pub step: f32,
+    /// A share `k` becomes `k * factor + rest`, by the part of 0 to 1 it lies
+    /// in: straight lines between exact points.
+    pub shares: [(f32, f32); PARTS],
+}
+
+impl Fields {
+    pub fn of(clock: &Clock) -> Self {
+        let updates = clock.updates();
+        let start = |part: usize| part as f64 / PARTS as f64;
+        let mut from = 0.0;
+        let shares = std::array::from_fn(|part| {
+            let to = share(start(part + 1), updates);
+            let factor = (to - from) * PARTS as f64;
+            let rest = from - factor * start(part);
+            from = to;
+            (factor as f32, rest as f32)
+        });
+        Fields { step: updates as f32, shares }
     }
 }
 
@@ -102,6 +140,13 @@ impl Clock {
         let end = self.ends[self.head] + self.step;
         self.head = (self.head + 1) % FRAMES;
         self.ends[self.head] = end;
+    }
+
+    /// How many updates of the console the last frame stands for; one, within
+    /// 1 % of its time.
+    fn updates(&self) -> f64 {
+        let updates = self.step / CONSOLE_STEP;
+        if (updates - 1.0).abs() <= SAME { 1.0 } else { updates }
     }
 
     /// The time the last `count` frames took.

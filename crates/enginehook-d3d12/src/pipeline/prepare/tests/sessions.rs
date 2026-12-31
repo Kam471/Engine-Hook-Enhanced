@@ -63,6 +63,19 @@ fn a_session_that_never_played_is_no_history() {
     assert_eq!(late(&earlier(dir.path(), &[10, 20, 30])), [3], "from the first one that played");
 }
 
+/// Sessions that crashed never say they ended; what they drew with is known.
+#[test]
+fn enough_drawn_pipelines_are_a_history_without_a_clean_end() {
+    let drawn = |n: u128| {
+        let dir = tempfile::tempdir().unwrap();
+        let drew: Vec<u128> = (100..100 + n).collect();
+        session(dir.path(), &[(1, 10)], &drew, false);
+        late(&earlier(dir.path(), &[10]))
+    };
+    assert_eq!(drawn(ENOUGH as u128 - 1), [0u128; 0]);
+    assert_eq!(drawn(ENOUGH as u128), [1]);
+}
+
 #[test]
 fn a_history_is_written_once_and_only_by_a_process_that_plays() {
     assert!(!makes_history(None, true), "the preparation");

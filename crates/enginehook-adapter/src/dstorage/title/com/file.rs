@@ -10,6 +10,8 @@ use enginehook_d3d12::machine::memory::live_objects;
 use windows_sys::Win32::Foundation::{CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
+use crate::dstorage::rest::Rest;
+
 use super::{E_INVALIDARG, E_NOINTERFACE, FILE_X, Guid, IUNKNOWN, S_OK, Vtbl, iid_in, refuse};
 
 pub(in crate::dstorage::title) const FILE_CLOSED: Refusal = Refusal::new("dstorage-file-closed");
@@ -17,6 +19,9 @@ pub(in crate::dstorage::title) const FILE_CLOSED: Refusal = Refusal::new("dstora
 /// `Close` on a file while a submitted wave still reads its handle: closing
 /// it would let the handle number be reused under the read.
 pub(super) const FILE_CLOSE_IN_FLIGHT: Refusal = Refusal::new("dstorage-file-close-in-flight");
+
+/// The handle of a file that was taken out: it is of another file, with other offsets.
+const FILE_TAKEN_OUT: Refusal = Refusal::new("dstorage-file-taken-out");
 
 #[repr(C)]
 pub struct File {
@@ -33,6 +38,8 @@ pub struct File {
     /// The host path the file was opened with (no NUL): the converted-asset
     /// list names it so `enginehook prewarm` reads the same archive.
     pub(super) path: Box<[u16]>,
+    /// The file was taken out: its rest, which the handle is of.
+    pub(super) rest: Option<&'static Rest>,
 }
 
 // SAFETY: the handle is a kernel handle usable from any thread; access is
@@ -48,11 +55,32 @@ pub(super) static FILE_VTBL: Vtbl<5> = Vtbl([
 ]);
 
 impl File {
+    pub(super) fn new(handle: HANDLE, identity: u64, path: Box<[u16]>, rest: Option<&'static Rest>) -> File {
+        File { vtbl: &FILE_VTBL, refs: AtomicU32::new(1), handle: Mutex::new(handle), reads: AtomicU32::new(0), identity, path, rest }
+    }
+
     /// A closed file of archive `identity` at `path` (tests of the keys:
     /// the identity and path play reads, no handle).
     #[cfg(test)]
     pub(crate) fn closed(identity: u64, path: &[u16]) -> File {
-        File { vtbl: &FILE_VTBL, refs: AtomicU32::new(1), handle: Mutex::new(INVALID_HANDLE_VALUE), reads: AtomicU32::new(0), identity, path: path.into() }
+        File::new(INVALID_HANDLE_VALUE, identity, path.into(), None)
+    }
+
+    /// The file `rest` is of, open and taken out.
+    #[cfg(test)]
+    pub(in crate::dstorage) fn taken_out(rest: &'static Rest) -> File {
+        File::new(super::factory::open_to_read(&super::factory::nul_ended(&rest.path)), rest.head.original.identity, Box::new([]), Some(rest))
+    }
+
+    /// What is kept of it, when it was taken out.
+    pub(in crate::dstorage) fn rest(&self) -> Option<&'static Rest> {
+        self.rest
+    }
+
+    /// Where the file of the handle has the `bytes` from `offset` on.
+    pub(in crate::dstorage) fn place(&self, offset: u64, bytes: u64) -> Result<u64, Refusal> {
+        let Some(rest) = self.rest else { return Ok(offset) };
+        rest.place(offset, bytes).inspect_err(|_| crate::dstorage::taken_out::not_kept(rest, offset, bytes))
     }
 
     /// The archive's stable identity across runs.
@@ -86,7 +114,7 @@ impl File {
     }
 
     /// `Close`: closes the handle once; refused by name while a wave reads it.
-    pub(in crate::dstorage::title) fn close(&self) {
+    pub(in crate::dstorage) fn close(&self) {
         let mut handle = self.handle.lock().unwrap_or_else(|e| e.into_inner());
         let reads = self.reads.load(Ordering::Acquire);
         if reads != 0 {
@@ -153,7 +181,11 @@ pub(super) extern "system" fn file_close(this: *mut File) {
 /// A fresh duplicate the caller closes.
 pub(super) extern "system" fn file_get_handle(this: *mut File) -> HANDLE {
     // SAFETY: a live object of ours.
-    let handle = unsafe { &*this }.handle.lock().unwrap_or_else(|e| e.into_inner());
+    let file = unsafe { &*this };
+    if let Some(rest) = file.rest {
+        refuse(FILE_TAKEN_OUT, &[("file", Value::Show(&rest.head.original.relative))]);
+    }
+    let handle = file.handle.lock().unwrap_or_else(|e| e.into_inner());
     if *handle == INVALID_HANDLE_VALUE {
         return INVALID_HANDLE_VALUE;
     }
@@ -161,5 +193,9 @@ pub(super) extern "system" fn file_get_handle(this: *mut File) -> HANDLE {
     // SAFETY: duplicating our own open handle into this process, under the
     // lock `Close` takes, so it cannot be closed meanwhile.
     let ok = unsafe { DuplicateHandle(GetCurrentProcess(), *handle, GetCurrentProcess(), &mut out, 0, 0, DUPLICATE_SAME_ACCESS) };
-    if ok == 0 { INVALID_HANDLE_VALUE } else { out }
+    if ok == 0 {
+        return INVALID_HANDLE_VALUE;
+    }
+    enginehook_telemetry::original_reads::opened(out as usize, &file.path);
+    out
 }

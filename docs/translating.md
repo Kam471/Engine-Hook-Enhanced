@@ -14,7 +14,7 @@ One file a language, in `crates/enginehook-text/lang/`:
 | --- | --- | --- |
 | `en.ftl` | English | the source of every text |
 | `it.ftl` `fr.ftl` `de.ftl` `es.ftl` `pt-br.ftl` | Italian, French, German, Spanish, Brazilian Portuguese | complete, not checked by a native speaker |
-| `pl.ftl` `ru.ftl` `ja.ftl` `ko.ftl` `zh-cn.ftl` `zh-tw.ftl` | Polish, Russian, Japanese, Korean, Simplified and Traditional Chinese | the menu's own texts; the game's graphics settings still English; not checked by a native speaker |
+| `pl.ftl` `ru.ftl` `ja.ftl` `ko.ftl` `zh-cn.ftl` `zh-tw.ftl` | Polish, Russian, Japanese, Korean, Simplified and Traditional Chinese | the menu's own texts; of the game's graphics settings only the helps that say where a change shows, the rest still English; not checked by a native speaker |
 
 When a native speaker has read a file through, the line "Not checked by a native
 speaker yet" at its top and its row here are changed.
@@ -28,6 +28,8 @@ f10-now-is = Ora: { $value }
 
 - The **name** stays as it is. It says where the text stands: `f10-...` is the
   menu opened with F10, `common-...` is used in several places.
+- **No key of the program's own** (F6 to F11 and so on) stands in a text: the player can
+  change them. The program puts the name of the key in force in, or leaves it out.
 - What stands in braces is a **value** the program puts in. Keep it exactly
   (`{ $value }`), anywhere in the sentence your language wants it.
 - Lines that start with `#` in `en.ftl` are **notes for you**: what the text is
@@ -72,7 +74,7 @@ no attributes (`.title`), no functions.
    texts of that language: it may hold only the texts you changed.
 2. Check it: `enginehook check-language lang/it.ftl`. Every fault is told with
    its line, and how many texts are still English.
-3. Start the game, press F10, choose your language under Overlay. A text of
+3. Start the game, open its settings menu (F10 unless you changed it), choose your language under Overlay. A text of
    your file with a fault is not used (the built-in one shows) and the log says
    which.
 

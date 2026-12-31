@@ -137,8 +137,9 @@ fn take_in(pool: &enginehook_telemetry::lock::TimedMutex<Cache>, pages: usize, l
     #[cfg(not(feature = "telemetry"))]
     let _ = site;
     // SAFETY: a fresh allocation in this process.
-    let base = enginehook_telemetry::zeroed!(PAGES_STREAMED, class * PAGE, unsafe {
-        VirtualAlloc(std::ptr::null(), class * PAGE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)
+    let fresh = || unsafe { VirtualAlloc(std::ptr::null(), class * PAGE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) };
+    let base = enginehook_telemetry::zeroed!(PAGES_STREAMED, class * PAGE, {
+        enginehook_contract::commit_wait::pages("streamed content", class * PAGE, fresh)
     });
     if base.is_null() {
         return Err(super::OS_REFUSED);

@@ -96,10 +96,6 @@ fn a_signature_without_room_gets_none() {
     assert_eq!(TableCbvParams::EMPTY.of(500), None);
 }
 
-/// The AMD extension table, in the flavour that has one: a parameter of one
-/// DWORD before the appended tables.
-const EXTENSION: u32 = cfg!(feature = "amd") as u32;
-
 /// The finished host signature (derive, then the quad mask) of `title`.
 fn host_layout(title: &[D3D12_ROOT_PARAMETER1]) -> (RootLayout, TableCbvParams) {
     let blob = serialize(title);
@@ -136,42 +132,50 @@ fn serialize(parameters: &[D3D12_ROOT_PARAMETER1]) -> Vec<u8> {
 /// in a 6-DWORD signature; now both tables carry their constant views.
 #[test]
 fn a_constant_view_of_an_srv_only_table_is_carried() {
-    let cbv = [range(D3D12_DESCRIPTOR_RANGE_TYPE_CBV)];
-    let srv = [range(D3D12_DESCRIPTOR_RANGE_TYPE_SRV)];
-    let title = [table(&cbv), table(&srv)];
-    let (layout, tables) = host_layout(&title);
-    let read = Binding { class: Class::Cbv, space: table_cbv_space(1), register: 8 };
-    assert!(layout.covers(read, ANY_STAGE));
-    assert!(layout.covers(Binding { space: table_cbv_space(0), ..read }, ANY_STAGE));
-    // The serialized signature carries its read-only and written views too.
-    assert!(layout.covers(Binding { class: Class::Srv, ..read }, ANY_STAGE));
-    assert!(layout.covers(Binding { class: Class::Uav, ..read }, ANY_STAGE));
-    assert_eq!((tables.of(0), tables.of(1)), (Some(3 + EXTENSION), Some(4 + EXTENSION)), "after the table words, the view words and the AMD extension table");
-    // Two table words, the view words, the AMD extension table, two
-    // appended tables, the quad mask.
-    assert_eq!(layout.dwords, 1 + 1 + 2 + EXTENSION + 1 + 1 + 1);
+    crate::gpu_build::with_each_card(|card| {
+        // The AMD extension table: one DWORD before the appended ones.
+        let extension = u32::from(card.ags);
+        let cbv = [range(D3D12_DESCRIPTOR_RANGE_TYPE_CBV)];
+        let srv = [range(D3D12_DESCRIPTOR_RANGE_TYPE_SRV)];
+        let title = [table(&cbv), table(&srv)];
+        let (layout, tables) = host_layout(&title);
+        let read = Binding { class: Class::Cbv, space: table_cbv_space(1), register: 8 };
+        assert!(layout.covers(read, ANY_STAGE));
+        assert!(layout.covers(Binding { space: table_cbv_space(0), ..read }, ANY_STAGE));
+        // The serialized signature carries its read-only and written views too.
+        assert!(layout.covers(Binding { class: Class::Srv, ..read }, ANY_STAGE));
+        assert!(layout.covers(Binding { class: Class::Uav, ..read }, ANY_STAGE));
+        assert_eq!((tables.of(0), tables.of(1)), (Some(3 + extension), Some(4 + extension)), "after the table words, the view words and the AMD extension table");
+        // Two table words, the view words, the AMD extension table, two
+        // appended tables, the quad mask.
+        assert_eq!(layout.dwords, 1 + 1 + 2 + extension + 1 + 1 + 1);
+    });
 }
 
 #[test]
 fn an_uncarried_table_constant_view_is_named_for_its_cause() {
-    let cbv = [range(D3D12_DESCRIPTOR_RANGE_TYPE_CBV)];
-    let samplers = [range(D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER)];
-    let read = |param| Binding { class: Class::Cbv, space: table_cbv_space(param), register: 8 };
-    // Room left: a sampler table or a constants parameter cannot carry one.
-    let (layout, _) = host_layout(&[table(&cbv), table(&samplers), constants(4)]);
-    assert!(!layout.covers(read(1), ANY_STAGE));
-    assert_eq!(unbound_shape(read(1), &layout), "table-cbv-param-not-a-view-table");
-    assert_eq!(unbound_shape(read(2), &layout), "table-cbv-param-not-a-view-table");
-    assert_eq!(unbound_shape(read(7), &layout), "table-cbv-param-not-a-view-table");
-    // No DWORD left: 57 (58 without the extension table) + 2 table words + 2 view words + the AMD extension
-    // table = 62, one DWORD for the first table's constant views, the last
-    // for the quad mask.
-    let other = [D3D12_DESCRIPTOR_RANGE1 { RegisterSpace: 1, ..cbv[0] }];
-    let (full, tables) = host_layout(&[constants(58 - EXTENSION), table(&cbv), table(&other)]);
-    assert_eq!(full.dwords, 64);
-    assert_eq!((tables.of(1), tables.of(2)), (Some(4 + EXTENSION), None));
-    assert!(full.covers(read(1), ANY_STAGE));
-    assert_eq!(unbound_shape(read(2), &full), "table-cbv-root-signature-full");
-    assert_eq!(unbound_shape(Binding { class: Class::Srv, ..read(2) }, &full), "table-cbv-root-signature-full");
-    assert_eq!(unbound_shape(read(0), &full), "table-cbv-param-not-a-view-table", "a constants parameter, even when full");
+    crate::gpu_build::with_each_card(|card| {
+        // The AMD extension table: one DWORD before the appended ones.
+        let extension = u32::from(card.ags);
+        let cbv = [range(D3D12_DESCRIPTOR_RANGE_TYPE_CBV)];
+        let samplers = [range(D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER)];
+        let read = |param| Binding { class: Class::Cbv, space: table_cbv_space(param), register: 8 };
+        // Room left: a sampler table or a constants parameter cannot carry one.
+        let (layout, _) = host_layout(&[table(&cbv), table(&samplers), constants(4)]);
+        assert!(!layout.covers(read(1), ANY_STAGE));
+        assert_eq!(unbound_shape(read(1), &layout), "table-cbv-param-not-a-view-table");
+        assert_eq!(unbound_shape(read(2), &layout), "table-cbv-param-not-a-view-table");
+        assert_eq!(unbound_shape(read(7), &layout), "table-cbv-param-not-a-view-table");
+        // No DWORD left: 57 (58 on a card without the extension table) + 2 table words + 2 view words + the AMD extension
+        // table = 62, one DWORD for the first table's constant views, the last
+        // for the quad mask.
+        let other = [D3D12_DESCRIPTOR_RANGE1 { RegisterSpace: 1, ..cbv[0] }];
+        let (full, tables) = host_layout(&[constants(58 - extension), table(&cbv), table(&other)]);
+        assert_eq!(full.dwords, 64);
+        assert_eq!((tables.of(1), tables.of(2)), (Some(4 + extension), None));
+        assert!(full.covers(read(1), ANY_STAGE));
+        assert_eq!(unbound_shape(read(2), &full), "table-cbv-root-signature-full");
+        assert_eq!(unbound_shape(Binding { class: Class::Srv, ..read(2) }, &full), "table-cbv-root-signature-full");
+        assert_eq!(unbound_shape(read(0), &full), "table-cbv-param-not-a-view-table", "a constants parameter, even when full");
+    });
 }

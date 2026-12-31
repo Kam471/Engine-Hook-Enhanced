@@ -8,7 +8,7 @@ mod figures;
 mod folder;
 pub(crate) mod report;
 #[cfg(feature = "telemetry")]
-mod trial;
+pub(crate) mod trial;
 #[cfg(test)]
 mod tests;
 
@@ -25,7 +25,7 @@ use enginehook_settings::model::Settings;
 
 pub(crate) use folder::Folders;
 pub(crate) use figures::Figures;
-pub(crate) use report::{Summary, newest};
+pub(crate) use report::{Summary, card_name, newest};
 
 use crate::play;
 
@@ -82,7 +82,7 @@ pub(crate) fn start(options: &Benchmark) -> Result<()> {
     #[cfg(feature = "telemetry")]
     options.trial.set()?;
     let own_console = play::console_is_ours();
-    let player = data_folder::open_for(options.exe.as_deref())?;
+    let player = crate::moved::open_for(options.exe.as_deref())?;
     let folders = Folders::of(&player.data_dir);
     // The launcher looks for the log of a failed start there.
     let own = Config { data_dir: folders.run.clone(), ..player.clone() };
@@ -90,7 +90,14 @@ pub(crate) fn start(options: &Benchmark) -> Result<()> {
     let config = crate::progress::link::connect(options.launcher.channel.as_deref())
         .and_then(|_| ready(&player, &folders))
         .inspect_err(record)?;
-    let play = play::Play { exe: options.exe.clone(), no_mods: true, title_args: Vec::new(), launcher: play::Launcher { channel: None } };
+    let play = play::Play {
+        exe: options.exe.clone(),
+        no_mods: true,
+        title_args: Vec::new(),
+        launcher: play::Launcher { channel: None },
+        #[cfg(feature = "telemetry")]
+        held: trial::Held::default(),
+    };
     let ready = play::prepare(&play, &config, crate::run::BENCHMARK).inspect_err(record)?;
     crate::launcher::controls_from_file(&config);
     crate::init_logging();
@@ -102,7 +109,7 @@ pub(crate) fn start(options: &Benchmark) -> Result<()> {
 }
 
 /// Holds the player's folder, makes the run's and makes it this process's
-/// data folder. The cache stays the player's: the same shaders, and nothing is
+/// data folder. The game data stays the player's: the same shaders, and nothing is
 /// converted twice.
 fn ready(player: &Config, folders: &Folders) -> Result<Config> {
     std::mem::forget(play::hold(&player.data_dir)?);
@@ -110,7 +117,8 @@ fn ready(player: &Config, folders: &Folders) -> Result<Config> {
     // SAFETY: the start of the program, before its threads.
     unsafe {
         std::env::set_var("ENGINEHOOK_HOME", &folders.run);
-        std::env::set_var("ENGINEHOOK_CACHE_DIR", &player.cache_dir);
+        std::env::remove_var("ENGINEHOOK_CACHE_DIR");
+        std::env::set_var("ENGINEHOOK_GAME_DATA_DIR", &player.game_data_dir);
     }
     play::one_at_a_time()?;
     data_folder::open()

@@ -24,7 +24,7 @@ use windows::Win32::Graphics::Direct3D12::ID3D12Device;
 use windows::Win32::System::Memory::{PAGE_PROTECTION_FLAGS, PAGE_READWRITE, VirtualProtect};
 use windows::core::Interface;
 
-use super::ffx::Sdk;
+use super::ffx::{Provider, Sdk, provider_is_4};
 
 /// The user's FSR 4 model choice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +43,8 @@ pub const MODEL_DLL_UNKNOWN: Refusal = Refusal::new("fsr4-model-dll-unknown");
 pub const MODEL_LAYOUT: Refusal = Refusal::new("fsr4-model-layout");
 /// The DLL's own checks say this GPU cannot run the chosen model.
 pub const MODEL_UNSUPPORTED: Refusal = Refusal::new("fsr4-model-unsupported");
+/// Neither the DLL nor the driver has an FSR 4 for this GPU, whatever the model.
+pub const CARD_UNSUPPORTED: Refusal = Refusal::new("fsr4-card-unsupported");
 /// The vtable slot could not be written.
 pub const MODEL_PATCH: Refusal = Refusal::new("fsr4-model-patch");
 /// A forced model while the user's own upscaler answers: it chooses by itself.
@@ -54,6 +56,12 @@ pub const AUTO_UNKNOWN_BUILD: &str = "unknown build: AMD's choice, model not ide
 /// The log name for `Auto` on a module whose live provider table is not the
 /// known row's (another tool in the process changed it, e.g. OptiScaler).
 pub const AUTO_FOREIGN_LAYOUT: &str = "changed provider table: AMD's choice, model not identified";
+
+/// The log name for `Auto` where only the driver has an FSR 4 for the GPU.
+pub const AUTO_DRIVER: &str = "the driver's own FSR 4";
+/// The log name for `Auto` where the DLL has none for the GPU and the SDK does
+/// not say whether the driver has one: the create answers.
+pub const AUTO_NOT_TOLD: &str = "none of the DLL's; the SDK does not list the driver's";
 
 /// One FSR 4 provider of a known DLL build.
 #[derive(Clone, Copy, Debug)]
@@ -157,6 +165,8 @@ pub fn runs(model: Model, supported: [bool; 4]) -> bool {
 pub enum Offer {
     /// The shipped DLLs; INT8 Lite runs on the card, or not.
     Shipped { lite: bool },
+    /// The shipped DLLs on a card without any FSR 4; they are unloaded again.
+    Nothing,
     /// The user's own upscaler ([`super::origin::Origin::is_own`]).
     Own,
 }
@@ -164,8 +174,9 @@ pub enum Offer {
 /// Whether the FSR 4 DLL in `dir` runs INT8 Lite on `device`, by its own
 /// device checks: what the first start asks before it chooses an upscaler. The
 /// DLL's answers are read only, nothing is forced; the user's own upscaler is
-/// not asked. `Err`: a DLL is missing, or its checks cannot be asked.
-pub fn offer(dir: &Path, device: &ID3D12Device) -> Result<Offer, Refusal> {
+/// not asked. `Err`: a DLL is missing, or its checks cannot be asked. `keep`:
+/// after a yes the shipped DLLs stay loaded, for the create that follows.
+pub fn offer(dir: &Path, device: &ID3D12Device, keep: bool) -> Result<Offer, Refusal> {
     let sdk = Sdk::load(dir)?;
     if sdk.origin.is_own() {
         return Ok(Offer::Own);
@@ -173,7 +184,12 @@ pub fn offer(dir: &Path, device: &ID3D12Device) -> Result<Offer, Refusal> {
     let build = build_of(&sdk.upscaler_blake3).ok_or(MODEL_DLL_UNKNOWN)?;
     // SAFETY: the effect module `Sdk::load` loaded from the hashed file.
     let supported = unsafe { original_checks(sdk.upscaler_base, build, device) }?;
-    Ok(Offer::Shipped { lite: runs(Model::Int8Lite, supported) })
+    let none = first(supported).is_none() && without_the_dlls(Model::Auto, sdk.versions(device)) == Err(CARD_UNSUPPORTED);
+    if none || !keep {
+        // SAFETY: no context was made.
+        unsafe { sdk.unload() };
+    }
+    Ok(if none { Offer::Nothing } else { Offer::Shipped { lite: runs(Model::Int8Lite, supported) } })
 }
 
 /// What the loaded effect DLL (`sdk`) will run under `model` on `device`: the
@@ -184,6 +200,8 @@ pub fn offer(dir: &Path, device: &ID3D12Device) -> Result<Offer, Refusal> {
 /// is refused by name. On a known row `force` writes the slots (`Auto` puts
 /// the DLL's own back after an earlier forced choice). With the user's own
 /// upscaler in place the model is its choice: nothing is read or written.
+/// Where none of the DLL's providers accepts the GPU the SDK's own list of
+/// versions decides ([`without_the_dlls`]); every other card is not asked for it.
 pub fn apply(sdk: &Sdk, model: Model, device: &ID3D12Device) -> Result<&'static str, Refusal> {
     if sdk.origin.is_own() {
         return unidentified(model, AUTO_OWN_UPSCALER, MODEL_OWN_UPSCALER);
@@ -196,10 +214,27 @@ pub fn apply(sdk: &Sdk, model: Model, device: &ID3D12Device) -> Result<&'static 
         Ok(providers) => providers,
         Err(refusal) => return unidentified(model, AUTO_FOREIGN_LAYOUT, refusal),
     };
-    Ok(match providers.force(model, device)? {
-        Some(index) => providers.name(index),
-        None => "none: no FSR 4 provider accepts this GPU",
-    })
+    match providers.force(model, device) {
+        Ok(Some(index)) => Ok(providers.name(index)),
+        Err(refusal) if refusal != MODEL_UNSUPPORTED || first(providers.supported(device)).is_some() => Err(refusal),
+        Ok(None) | Err(_) => without_the_dlls(model, sdk.versions(device)),
+    }
+}
+
+/// The name, or refusal, for `model` on a GPU that none of the DLL's FSR 4
+/// providers accepts, by the `versions` the SDK lists for it ([`Sdk::versions`]).
+/// Without an FSR 4 of the driver's the card has none. A list that was not given
+/// proves nothing: `Auto` goes on and the create answers under its own name.
+fn without_the_dlls(model: Model, versions: Result<Vec<Provider>, u32>) -> Result<&'static str, Refusal> {
+    let name = match versions {
+        Ok(versions) if versions.iter().any(|version| provider_is_4(&version.name)) => AUTO_DRIVER,
+        Ok(_) => return Err(CARD_UNSUPPORTED),
+        Err(code) => {
+            tracing::warn!(code, "upscale: the FidelityFX DLL does not list its versions for this card");
+            AUTO_NOT_TOLD
+        }
+    };
+    unidentified(model, name, MODEL_UNSUPPORTED)
 }
 
 /// The name, or refusal, for `model` when the effect module cannot be

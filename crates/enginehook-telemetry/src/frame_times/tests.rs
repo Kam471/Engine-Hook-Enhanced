@@ -5,7 +5,7 @@ fn cpu(frame: u64) -> Record {
 }
 
 fn gpu(lane: GpuLane, frame: u64) -> Record {
-    Record::Gpu(GpuFrame { lane, frame, span_ns: Some(5_000_000), busy_ns: 4_000_000, untimed: 0 })
+    Record::Gpu(GpuFrame { lane, frame, span_ns: Some(5_000_000), busy_ns: 4_000_000, untimed: 0, end_ns: None })
 }
 
 fn push_all(joiner: &mut Joiner, records: &[Record]) -> Vec<Row> {
@@ -29,8 +29,8 @@ fn a_row_waits_for_the_direct_record_of_its_frame() {
 
 #[test]
 fn a_frame_waits_for_all_compute_queues_and_adds_them_up() {
-    let slower = Record::Gpu(GpuFrame { lane: GpuLane::Compute, frame: 1, span_ns: Some(5_000_000), busy_ns: 5_000_000, untimed: 0 });
-    let faster = Record::Gpu(GpuFrame { lane: GpuLane::Compute, frame: 1, span_ns: Some(4_000_000), busy_ns: 3_000_000, untimed: 0 });
+    let slower = Record::Gpu(GpuFrame { lane: GpuLane::Compute, frame: 1, span_ns: Some(5_000_000), busy_ns: 5_000_000, untimed: 0, end_ns: None });
+    let faster = Record::Gpu(GpuFrame { lane: GpuLane::Compute, frame: 1, span_ns: Some(4_000_000), busy_ns: 3_000_000, untimed: 0, end_ns: None });
     let mut j = Joiner::new();
     let rows = push_all(&mut j, &[cpu(1), faster, gpu(GpuLane::Direct, 1), slower, cpu(2), gpu(GpuLane::Direct, 2)]);
     assert!(rows.is_empty(), "another compute queue may still report frame 1");
@@ -89,12 +89,42 @@ fn a_row_is_written_in_milliseconds_with_empty_unknowns() {
     let row = Row {
         frame: 7,
         cpu: Some(CpuFrame { frame: 7, at: 3_000_000, wall: Some(8_000_000), cpu: Some(2_500_000), busy: None, present: Some(100_000), pace: None }),
-        gpu: [Some(GpuFrame { lane: GpuLane::Direct, frame: 7, span_ns: Some(6_250_000), busy_ns: 6_000_000, untimed: 1 }), None],
+        gpu: [Some(GpuFrame { lane: GpuLane::Direct, frame: 7, span_ns: Some(6_250_000), busy_ns: 6_000_000, untimed: 1, end_ns: Some(10_250_000) }), None],
     };
     let mut out = Vec::new();
-    // 1 ns per tick; origin one millisecond before the present.
-    write_row(&mut out, &row, 2_000_000, 1.0, 3).unwrap();
+    // 1 ns per tick; origin one millisecond before the present. The counter
+    // stood at 10 ms when the TSC did at 2.5 ms.
+    let clocks = Clocks { origin: 2_000_000, ns_per_tick: 1.0, joined: Some((10_000_000, 2_500_000)) };
+    write_row(&mut out, &row, &clocks, 3).unwrap();
     let line = String::from_utf8(out).unwrap();
-    assert_eq!(line, "7\t0.0010\t8.000\t2.500\t\t0.100\t\t6.250\t6.000\t\t\t1\t3\n");
+    assert_eq!(line, "7\t0.0010\t8.000\t2.500\t\t0.100\t\t6.250\t6.000\t\t\t1\t3\t0.000750\n");
     assert_eq!(line.trim_end().split('\t').count(), HEADER.split('\t').count());
+}
+
+#[test]
+fn the_end_of_a_frame_is_empty_without_a_clock_and_the_later_of_two_queues() {
+    let of = |end_ns| GpuFrame { lane: GpuLane::Direct, frame: 7, span_ns: Some(1), busy_ns: 1, untimed: 0, end_ns };
+    let end = |gpu: Option<GpuFrame>, joined| {
+        let mut out = Vec::new();
+        write_row(&mut out, &Row { frame: 7, cpu: None, gpu: [gpu, None] }, &Clocks { origin: 5_000_000_000, ns_per_tick: 0.5, joined }, 0).unwrap();
+        String::from_utf8(out).unwrap().trim_end_matches('\n').rsplit('\t').next().unwrap().to_owned()
+    };
+    let joined = Some((1_000_000, 5_000_000_000));
+    assert_eq!(end(Some(of(Some(2_000_000))), joined), "0.001000");
+    assert_eq!(end(Some(of(Some(500_000))), joined), "-0.000500", "before the first present");
+    assert_eq!(end(Some(of(Some(2_000_000))), None), "", "no performance counter");
+    assert_eq!(end(Some(of(None)), joined), "", "no calibration yet");
+    assert_eq!(end(None, joined), "", "no direct work");
+    let mut j = Joiner::new();
+    let rows = push_all(&mut j, &[Record::Gpu(of(Some(30))), Record::Gpu(of(Some(20))), Record::Gpu(of(None)), cpu(7)]);
+    assert_eq!(rows[0].gpu[0].unwrap().end_ns, Some(30));
+}
+
+#[cfg(windows)]
+#[test]
+fn the_counter_runs_at_the_rate_of_the_system_s_clock() {
+    let (from, at) = (clock::counter_ns().unwrap(), Instant::now());
+    std::thread::sleep(Duration::from_millis(20));
+    let (to, past) = (clock::counter_ns().unwrap(), at.elapsed().as_nanos() as u64);
+    assert!((to - from).abs_diff(past) < 5_000_000, "{} against {past}", to - from);
 }

@@ -3,7 +3,7 @@
 //! translated, one changes its code at boot. `on` keeps the effect, `off`
 //! leaves it out (next launch).
 
-use enginehook_text::t;
+use enginehook_text::{Text, t};
 
 /// One screen effect.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,30 +48,28 @@ impl Effect {
 
     /// The name a window shows.
     pub fn label(self) -> &'static str {
-        let text = match self {
+        self.name().get()
+    }
+
+    pub(crate) const fn name(self) -> Text {
+        match self {
             Effect::DepthOfField => t::F10_EFFECT_DEPTH_OF_FIELD,
             Effect::Vignette => t::F10_EFFECT_VIGNETTE,
             Effect::DarkEdges => t::F10_EFFECT_DARK_EDGES,
             Effect::HeatHaze => t::F10_EFFECT_HEAT_HAZE,
             Effect::AimVignette => t::F10_EFFECT_AIM_VIGNETTE,
-        };
-        text.get()
+        }
     }
 
     /// One line of help.
-    pub fn about(self) -> &'static str {
-        let text = match self {
+    pub const fn about(self) -> Text {
+        match self {
             Effect::DepthOfField => t::F10_EFFECT_DEPTH_OF_FIELD_ABOUT,
             Effect::Vignette => t::F10_EFFECT_VIGNETTE_ABOUT,
             Effect::DarkEdges => t::F10_EFFECT_DARK_EDGES_ABOUT,
             Effect::HeatHaze => t::F10_EFFECT_HEAT_HAZE_ABOUT,
             Effect::AimVignette => t::F10_EFFECT_AIM_VIGNETTE_ABOUT,
-        };
-        text.get()
-    }
-
-    pub(crate) fn by_key(key: &str) -> Option<Effect> {
-        Effect::ALL.into_iter().find(|effect| effect.key() == key)
+        }
     }
 }
 

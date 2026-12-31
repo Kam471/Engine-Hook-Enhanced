@@ -12,6 +12,8 @@ pub struct FrameGpu {
     pub span: Option<u64>,
     /// Sum of the timed executes' intervals.
     pub busy: u64,
+    /// The last end of the timed executes (`None`: none timed).
+    pub end: Option<u64>,
     /// Executes without a usable pair.
     pub untimed: u32,
 }
@@ -48,9 +50,11 @@ impl FrameSpan {
     }
 
     fn finished(&self) -> FrameGpu {
+        let timed = self.first != 0 && self.last >= self.first;
         FrameGpu {
             frame: self.frame,
-            span: (self.first != 0 && self.last >= self.first).then(|| self.last - self.first),
+            span: timed.then(|| self.last - self.first),
+            end: timed.then_some(self.last),
             busy: self.busy,
             untimed: self.untimed,
         }

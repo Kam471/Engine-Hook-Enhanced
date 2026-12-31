@@ -156,6 +156,7 @@ impl Ledger {
                         a: u64::from(_record.stored_len),
                         b: u64::from(_record.raw_len),
                         d: _record.enqueued,
+                        extra: u8::from(_record.codec != StoredCodec::GDeflate),
                         ..Event::new(Op::Loaded)
                     });
                 }

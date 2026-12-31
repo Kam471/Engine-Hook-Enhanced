@@ -44,6 +44,7 @@
 //! environment); `dstoragecore.dll` must sit beside `dstorage.dll`.
 
 mod again;
+mod cpu;
 mod deferred;
 mod entries;
 mod ffi;
@@ -55,6 +56,8 @@ mod state;
 mod support;
 #[cfg(feature = "telemetry")]
 pub(crate) use flow::line as flow_line;
+pub use cpu::{CPU_NONE, CPU_QUEUE, CPU_START};
+use cpu::threads_here;
 pub use support::runtime_version;
 #[cfg(feature = "diagnostics")]
 pub(crate) use state::{error_line, state_line};
@@ -64,6 +67,9 @@ mod tests;
 #[cfg(test)]
 #[path = "storage/tests/again.rs"]
 mod tests_again;
+#[cfg(test)]
+#[path = "storage/tests/custom.rs"]
+mod tests_custom;
 #[cfg(test)]
 mod tests_queues;
 
@@ -115,6 +121,11 @@ counters! {
     pub STORAGE_STORED = "storage/stored-bytes";
     // Time from the enqueue of a load to its proof read.
     pub STORAGE_LATENCY = "storage/load-latency";
+    // Loads our threads unpack (`cpu.rs`), their unpacked bytes, and the
+    // threads' time from a unit or a block taken to its bytes copied.
+    pub STORAGE_CPU_LOADS = "storage/cpu-loads";
+    pub STORAGE_CPU_BYTES = "storage/cpu-bytes";
+    pub STORAGE_CPU_TIME = "storage/cpu-unpack-time";
     // A run that watches the staging (`flow.rs`): the stretches with loads on
     // their way, by who worked.
     pub STORAGE_BOTH = "storage/disk-and-gpu";
@@ -141,7 +152,7 @@ pub const RUNTIME_OLD: Refusal = Refusal::new("storage-runtime-older-than-1-4");
 pub const CREATE_FAILED: Refusal = Refusal::new("storage-create-failed");
 /// `SetStagingBufferSize` refused the size.
 pub const STAGING_FAILED: Refusal = Refusal::new("storage-staging-size");
-/// `CreateQueue1` refused the descriptor.
+/// `CreateQueue` refused the descriptor.
 pub const QUEUE_FAILED: Refusal = Refusal::new("storage-queue-create");
 /// `CreateFence` failed.
 pub const FENCE_CREATE: Refusal = Refusal::new("storage-fence-create");
@@ -183,13 +194,35 @@ impl<'a> Target<'a> {
     }
 }
 
+/// How a storage is opened. The product's way is the default; the rest is for
+/// tests and the measuring build.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Options {
+    /// Threads that unpack [`StoredCodec::Blocks`] (`cpu.rs`). 0, for tests:
+    /// none, and such a load is refused ([`CPU_NONE`]).
+    pub cpu_threads: usize,
+    /// Microsoft's shader unpacks in place of the driver's own way
+    /// (`DisableGpuDecompressionMetacommand`).
+    pub no_metacommand: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self { cpu_threads: threads_here(), no_metacommand: false }
+    }
+}
+
 /// What the queues share: the factory with its staging size, the opened files
 /// and the modules.
 struct Common {
     factory: IDStorageFactory1,
-    /// Opened files and the paths they name (for a failure report).
+    /// Opened files and the paths they name (for a failure report). None goes
+    /// before the queues: a queue's error record holds a pointer to the file
+    /// that failed and no reference, and reading the record reads the file.
     files: Mutex<Vec<(IDStorageFile, std::path::PathBuf)>>,
     staging: u32,
+    /// The threads that unpack. Gone before the rest.
+    cpu: Option<cpu::Unpackers>,
     /// Who works while content loads (`flow.rs`), in a run that asks.
     #[cfg(feature = "telemetry")]
     flow: Option<Arc<flow::Flow>>,
@@ -204,9 +237,11 @@ unsafe impl Send for Common {}
 unsafe impl Sync for Common {}
 
 impl Drop for Common {
-    /// Closes the files; the modules ([`Modules`], the last field) unload
-    /// after every reference.
+    /// Every queue closed by now ([`Lane`] holds this), so no unit waits for
+    /// an answer: ends the threads that unpack, then closes the files; the
+    /// modules ([`Modules`], the last field) unload after every reference.
     fn drop(&mut self) {
+        self.cpu = None;
         for (file, _) in self.files.get_mut().unwrap_or_else(|p| p.into_inner()).iter() {
             // SAFETY: a file of ours, closed once.
             unsafe { file.Close() };
@@ -280,18 +315,23 @@ impl GpuStorage {
     /// belong to the process-wide DirectStorage factory: a second
     /// `GpuStorage` while one is open is refused ([`CONFIGURE_FAILED`]).
     pub fn open(dll_dir: &Path, device: &ID3D12Device, staging: u32, capacity: u16) -> Result<Self, Refusal> {
+        Self::open_with(dll_dir, device, staging, capacity, Options::default())
+    }
+
+    /// [`Self::open`] with `options`.
+    pub fn open_with(dll_dir: &Path, device: &ID3D12Device, staging: u32, capacity: u16, options: Options) -> Result<Self, Refusal> {
         let core = load_module(dll_dir, "dstoragecore.dll")?;
         let module = load_module(dll_dir, "dstorage.dll").inspect_err(|_| free(core))?;
         // On a refusal `create` dropped what it made; the modules go last.
         let modules = Modules { module, core };
         use crate::machine::memory::shared_ledger::{Item, around, made};
         let _doing = enginehook_telemetry::doing::enter(enginehook_telemetry::doing::Doing::StorageOpen);
-        let storage = around(Item::Storage, || Self::create(modules, device, staging, capacity))?;
+        let storage = around(Item::Storage, || Self::create(modules, device, staging, capacity, options))?;
         made(Item::Storage, u64::from(staging));
         Ok(storage)
     }
 
-    fn create(modules: Modules, device: &ID3D12Device, staging: u32, capacity: u16) -> Result<Self, Refusal> {
+    fn create(modules: Modules, device: &ID3D12Device, staging: u32, capacity: u16, options: Options) -> Result<Self, Refusal> {
         if staging == 0 || !(ffi::MIN_CAPACITY..=ffi::MAX_CAPACITY).contains(&capacity) {
             return Err(CREATE_FAILED);
         }
@@ -302,7 +342,7 @@ impl GpuStorage {
         // SAFETY: the export's signature in dstorage.h.
         let configure: ffi::SetConfiguration = unsafe { std::mem::transmute(proc) };
         // The runtime reports its use from the player's PC unless told not to.
-        let configuration = ffi::Configuration { disable_telemetry: 1, ..Default::default() };
+        let configuration = ffi::Configuration { disable_telemetry: 1, disable_gpu_metacommand: options.no_metacommand.into(), ..Default::default() };
         // SAFETY: a record of the header's layout.
         let hr = unsafe { configure(&configuration) };
         if hr.is_err() {
@@ -329,8 +369,11 @@ impl GpuStorage {
             tracing::error!(why = STAGING_FAILED.name(), hresult = hr.0, staging, "DirectStorage staging size");
             return Err(STAGING_FAILED);
         }
+        // Before any queue: a unit handed out finds its threads.
+        let cpu = (options.cpu_threads != 0).then(|| cpu::Unpackers::start(&factory, options.cpu_threads)).transpose()?;
         let common = Arc::new(Common {
             factory,
+            cpu,
             files: Mutex::new(Vec::new()),
             staging,
             #[cfg(feature = "telemetry")]

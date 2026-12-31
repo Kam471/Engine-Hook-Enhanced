@@ -19,7 +19,7 @@ use windows::Win32::Graphics::Direct3D12::{ID3D12Device, ID3D12GraphicsCommandLi
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
 
 use crate::pipeline::prepare::compile_progress;
-use crate::present::{lane, pacer};
+use crate::present::{lane, pacer, shown};
 
 pub mod canvas;
 pub mod draw;
@@ -61,6 +61,11 @@ static ASLEEP: AtomicBool = AtomicBool::new(false);
 /// The worker, started the first time the panel shows (`None`: refused).
 static WORKER: OnceLock<Option<std::thread::Thread>> = OnceLock::new();
 
+/// A frame of the title's took so long.
+pub(super) fn note(ms: f32) {
+    TIMES.push(ms);
+}
+
 /// One present while the panel shows: notes the frame's time and answers
 /// the picture to [`paint`] into back buffer `image`, if one is ready.
 pub(super) fn present(
@@ -71,7 +76,7 @@ pub(super) fn present(
     frame_ms: Option<f32>,
 ) -> Option<usize> {
     if let Some(ms) = frame_ms {
-        TIMES.push(ms);
+        note(ms);
     }
     OUTPUT.store(u64::from(output.0) | u64::from(output.1) << 32, Ordering::Relaxed);
     let worker = WORKER.get_or_init(|| {
@@ -94,8 +99,11 @@ pub(super) fn paint(list: &ID3D12GraphicsCommandList, picture: usize, inv: [f32;
     FRONT.draw(list, picture, inv, onto);
 }
 
-/// The build as the panel's corner names it.
-const VERSION: &str = crate::gpu_build::PANEL_VERSION;
+/// The program and the kind of card as the panel's corner names them.
+fn version() -> &'static str {
+    static TEXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    TEXT.get_or_init(|| format!("{}  {}", crate::gpu_build::RELEASE, crate::gpu_build::card().corner))
+}
 
 /// Everything the worker keeps between two pictures.
 struct Worker {
@@ -105,6 +113,7 @@ struct Worker {
     ink: canvas::Ink,
     canvas: canvas::Canvas,
     minute: times::Minute,
+    displayed: shown::Rate,
     figures: Figures,
     scale: f32,
     pictures: u32,
@@ -125,6 +134,7 @@ impl Worker {
             ink: canvas::Ink::new()?,
             canvas: canvas::Canvas::default(),
             minute,
+            displayed: shown::Rate::default(),
             figures: Figures { parts: system.parts((source.folder)()), ..Figures::default() },
             system,
             scale: 0.0,
@@ -182,7 +192,8 @@ impl Worker {
             self.ink.clear();
         }
         self.minute.now(&mut f.frames, draw::graph_slices(scale));
-        draw::draw(&mut self.canvas, &mut self.ink, f, VERSION, scale);
+        f.frames.shown = self.displayed.now();
+        draw::draw(&mut self.canvas, &mut self.ink, f, version(), scale);
         // In the corner the settings name; a picture larger than the output
         // starts at its edge.
         let along = |whole: u32, own: usize, far: bool, margin: u32| {

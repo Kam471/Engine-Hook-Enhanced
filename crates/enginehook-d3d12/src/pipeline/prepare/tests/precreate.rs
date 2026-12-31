@@ -16,6 +16,7 @@ use super::precreate::{self, GraphicsKeys, Recorder};
 use super::super::stage::stage_store::StageStore;
 use super::super::stage::stages::HostStage;
 use super::super::*;
+use super::folders;
 
 fn device() -> ID3D12Device {
     enginehook_contract::test_card::warp().device()
@@ -179,16 +180,17 @@ fn the_flags_survive_the_round_trip() {
     assert_eq!(m.source, want.source, "the sources and the pixel form survive");
 }
 
-/// A list another flavour recorded names the title's own target formats: the
-/// walk makes the pipeline the title's create will ask for.
+/// A list another kind of card recorded names the title's own target formats:
+/// the walk makes the pipeline the title's create will ask for.
 #[test]
-fn a_recorded_target_format_is_read_as_this_build_makes_it() {
+fn a_recorded_target_format_is_read_as_this_card_has_it() {
     let mut g = graphics_entry();
     g.rtv_formats[0] = DXGI_FORMAT(86);
-    let Some(Record::Graphics(back)) = list::decode(&list::encode(&Record::Graphics(Box::new(g)))) else {
-        panic!("not a graphics record");
-    };
-    assert_eq!(back.rtv_formats[0].0, if crate::gpu_build::NVIDIA { 28 } else { 86 });
+    let bytes = list::encode(&Record::Graphics(Box::new(g)));
+    crate::gpu_build::with_each_card(|card| {
+        let Some(Record::Graphics(back)) = list::decode(&bytes) else { panic!("not a graphics record") };
+        assert_eq!(back.rtv_formats[0].0, if card.vendor == crate::gpu_build::NVIDIA.vendor { 28 } else { 86 });
+    });
 }
 
 /// The early masked form is a record of its own: read back, refused beside a
@@ -292,31 +294,33 @@ fn a_list_of_the_previous_version_is_dropped() {
 
 #[test]
 fn one_list_names_the_stored_stages_of_two_hosts() {
-    use super::super::stage::{stage_key::{source_key, stage_key}, translate::with_test_device};
-    // A console container's stage key as the create and the precompile take
-    // it (`stage_key`), under one host; the list must name the key
-    // the precompile stores under any host.
-    let container = b"a console container for the list".as_slice();
-    // The other host: the AGS device, in the standard flavour WARP.
-    let amd = crate::gpu_build::AMD_VENDOR;
-    let off = (amd, false, 0, false, false);
-    let on = if crate::gpu_build::AGS { (amd, true, u32::MAX, false, false) } else { (0, false, 0, false, false) };
-    let key = |device| with_test_device(device, || stage_key(container, PixelForm::PLAIN));
-    assert_ne!(key(off), key(on), "the host facts are part of the stage key");
+    crate::gpu_build::with_each_card(|card| {
+        use super::super::stage::{stage_key::{source_key, stage_key}, translate::with_test_device};
+        // A console container's stage key as the create and the precompile take
+        // it (`stage_key`), under one host; the list must name the key
+        // the precompile stores under any host.
+        let container = b"a console container for the list".as_slice();
+        // The other host: the AGS device, on a card without AGS WARP.
+        let amd = crate::gpu_build::AMD_VENDOR;
+        let off = (amd, false, 0, false, false);
+        let on = if card.ags { (amd, true, u32::MAX, false, false) } else { (0, false, 0, false, false) };
+        let key = |device| with_test_device(device, || stage_key(container, PixelForm::PLAIN));
+        assert_ne!(key(off), key(on), "the host facts are part of the stage key");
 
-    let (recorder, log) = recorder(Default::default());
-    prepare::precreate::send_to(&recorder, Record::Compute(Compute { cs: key(off), ..compute_entry(1) }), false);
-    recorder.flush();
-    // The log keeps the source identity, no host's key.
-    let raw = listed(&log);
-    let Some(Record::Compute(stored)) = raw.records.first() else { panic!("one compute record") };
-    assert_eq!(stored.cs, source_key(container, PixelForm::PLAIN));
-    // Read under either host, it names that host's stage key.
-    for device in [off, on] {
-        let read = with_test_device(device, || list::host(listed(&log)));
-        let Some(Record::Compute(c)) = read.records.first() else { panic!("one compute record") };
-        assert_eq!(c.cs, key(device), "{device:?}");
-    }
+        let (recorder, log) = recorder(Default::default());
+        prepare::precreate::send_to(&recorder, Record::Compute(Compute { cs: key(off), ..compute_entry(1) }), false);
+        recorder.flush();
+        // The log keeps the source identity, no host's key.
+        let raw = listed(&log);
+        let Some(Record::Compute(stored)) = raw.records.first() else { panic!("one compute record") };
+        assert_eq!(stored.cs, source_key(container, PixelForm::PLAIN));
+        // Read under either host, it names that host's stage key.
+        for device in [off, on] {
+            let read = with_test_device(device, || list::host(listed(&log)));
+            let Some(Record::Compute(c)) = read.records.first() else { panic!("one compute record") };
+            assert_eq!(c.cs, key(device), "{device:?}");
+        }
+    });
 }
 
 #[test]
@@ -462,9 +466,9 @@ fn listed(given: &Given) -> list::List {
     list
 }
 
-/// Writes `records` into the pipeline logs under the cache `root`.
+/// Writes `records` into the pipeline logs under the game data folder `root`.
 fn log_of(root: &Path, records: &[Record]) {
-    let folder = super::super::stage::stage_store::folder(root);
+    let folder = folders::store(root);
     let (writer, _) = enginehook_cache::pipeline_logs::Writer::open(&folder, None).unwrap();
     records.iter().for_each(|record| prepare::precreate::stored::keep(&writer, record.id(), list::encode(record)));
 }

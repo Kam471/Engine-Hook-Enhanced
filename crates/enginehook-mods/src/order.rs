@@ -66,6 +66,12 @@ impl LoadOrder {
         self.entries.iter().find(|e| e.id == id).and_then(|e| e.enabled)
     }
 
+    /// Whether the player wants `m`: the list's word, else the mod's own (a
+    /// `.disabled` name, `"enabled": false` in its manifest).
+    pub fn wants(&self, m: &Mod) -> bool {
+        self.enabled(&m.manifest.id).unwrap_or(!m.parked && m.manifest.enabled)
+    }
+
     /// Reads the file of `mods_dir`; none is an empty list.
     pub fn read(mods_dir: &Path) -> Result<Option<Self>, json::Fault> {
         match std::fs::read_to_string(mods_dir.join(FILE)) {
@@ -116,6 +122,9 @@ impl LoadOrder {
 /// `mods` must be sorted by folder name (step 1).
 pub fn resolve(mods: &mut [Mod], order: &LoadOrder, target: &Target, notes: &mut Vec<Said>) -> Vec<usize> {
     let lower = |m: &Mod| m.folder.to_ascii_lowercase();
+    for m in mods.iter_mut() {
+        m.wanted = order.wants(m);
+    }
 
     // 2. One id, one mod: the first folder keeps it.
     let mut seen: HashMap<String, usize> = HashMap::new();
@@ -138,13 +147,8 @@ pub fn resolve(mods: &mut [Mod], order: &LoadOrder, target: &Target, notes: &mut
     // 3. Switches, then what the mod is made for.
     let program = version_triple(&target.program).unwrap_or([0; 3]);
     for m in mods.iter_mut().filter(|m| m.status == Status::Candidate) {
-        let chosen = order.enabled(&m.manifest.id);
-        if chosen == Some(false) {
-            m.status = Status::Off;
-        } else if m.parked && chosen != Some(true) {
-            m.status = Status::Parked;
-        } else if !m.manifest.enabled && chosen != Some(true) {
-            m.status = Status::Off;
+        if !m.wanted {
+            m.status = if m.parked && order.enabled(&m.manifest.id).is_none() { Status::Parked } else { Status::Off };
         } else if !m.manifest.targets.is_empty() && !m.manifest.targets.iter().any(|t| t.matches(target)) {
             let made_for = m.manifest.targets.iter().map(|t| t.words()).collect::<Vec<_>>().join(" / ");
             let said = Said::new(texts::OTHER_GAME).with("mod", m.shown()).with("made_for", made_for).with("this", target.words());

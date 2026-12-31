@@ -12,6 +12,7 @@
 //! The engine addresses come from the site table (`textures::sites`), never
 //! from literals here.
 
+use std::time::Instant;
 
 use enginehook_contract::proof::Proof;
 use enginehook_contract::refusal::{Refusal, Value, stop_with};
@@ -21,14 +22,14 @@ use enginehook_telemetry::{count, timed};
 use super::capture::engine_reads;
 use super::engine::{DEVICE_MISSING, Facts, RING_BOUNDS, SLOT_UNCONSTRUCTED, facts};
 use super::given_up::{Change, Place};
-use super::load::{Dest, load_mips, name};
+use super::load::{Dest, lacking, load_mips, name};
 use super::sites::SEAM_STREAM;
 use super::stream::{self, LayoutRecord, RECORD_BYTES, StreamPlan};
 use crate::device;
 use crate::texture::record::off;
 
 /// Engine job fields.
-mod job {
+pub(super) mod job {
     pub const NEXT: usize = 0x00;
     pub const SEQ: usize = 0x58;
     pub const RING: usize = 0x60;
@@ -46,6 +47,9 @@ mod job {
     /// Net units: pool units + `LARGE_UNITS`; the flush charges it only when
     /// positive.
     pub const RESERVED: usize = 0x7C;
+    /// Entries whose slot held nothing or a short state (`+0x90 += 1`): what the
+    /// title's cap of first loads counts.
+    pub const FIRST_LOADS: usize = 0x90;
 }
 
 /// The ring entry's page record, `tag` (current) and `state` (wanted).
@@ -176,6 +180,7 @@ pub extern "system" fn block(job: *mut u8) -> u64 {
     enginehook_telemetry::by_role!(StreamBlock);
     enginehook_contract::progress::note(enginehook_contract::progress::Signal::Load);
     let f = facts();
+    let began = Instant::now();
     // SAFETY: the drain's job; the globals are the verified site facts. The drain
     // holds its locks.
     unsafe {
@@ -228,6 +233,8 @@ pub extern "system" fn block(job: *mut u8) -> u64 {
         done_tail.write(job);
         let seq = std::mem::transmute::<usize, extern "system" fn() -> u64>(f.batch_seq)();
         field(job::SEQ).cast::<u64>().write(seq);
+        // The job is off the pending list: its head is the next group.
+        super::frame_limit::ran(f, began);
         seq
     }
 }
@@ -294,7 +301,8 @@ pub(super) unsafe fn run_entry(f: &Facts, entry: *mut u64, owed: &mut Proof) -> 
 /// The upgrade: the texture of the new state (`residency::target`: the
 /// current one when it already holds that chain, else a new one with the
 /// kept mips copied in and published in the record), then the engine's own
-/// read call, its requests held; then either a DirectStorage load of the
+/// read call, its requests held, less the mips the slot holds already
+/// ([`lacking`]); then either a DirectStorage load of the
 /// stored mips (the held reads are dropped unread). The conversion before
 /// play stored every unit; one without an entry stops by name
 /// (`stored-texture-missing`). Answers the job entry word (the replaced
@@ -320,6 +328,8 @@ pub(super) unsafe fn issue(f: &Facts, page: usize, slot: usize, record: &LayoutR
     // SAFETY: `page` is the entry's page record and the facts are the verified site rows.
     let asked = unsafe { engine_reads(f, page, record, &shape, read) }?;
     let content = residency::content(asked.archive()?, asked.chain, record);
+    let whole = read.last_mip;
+    let read = lacking(owner, current, content, record, &shape, read)?;
     let (dest, word, new) = match timed!(super::STREAM_TARGET_TIME, residency::target(owner, current, &plan, shape.desc.block, read.first_mip, Some(content)))? {
         Target::Keep(c) => (Dest { key: c.key, plan, host_top: c.top }, 0, false),
         Target::Back { key, raw, top } => {
@@ -344,6 +354,9 @@ pub(super) unsafe fn issue(f: &Facts, page: usize, slot: usize, record: &LayoutR
         super::given_up::list(owner, place, now, &plan, shape.desc.block, read.first_mip);
     }
     let loads = load_mips(slot, owner, record, &shape, read, asked, dest, owed)?;
+    if loads != 0 && read.last_mip < whole {
+        count!(super::STREAM_HELD, u64::from((whole - read.last_mip) * read.planes));
+    }
     if reload::on() {
         reload::record(Event {
             op: Op::Asked,

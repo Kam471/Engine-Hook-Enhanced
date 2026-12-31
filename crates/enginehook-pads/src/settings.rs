@@ -3,23 +3,33 @@
 
 use std::sync::LazyLock;
 
+use crate::motors::Allowed;
+
 /// Which PlayStation pads are read (`ENGINEHOOK_DUALSENSE`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Mode {
+pub enum Mode {
     /// None (`0`).
     Off,
-    /// Only while XInput has no pad: a remapper's pad wins (no value).
+    /// Unless a pad XInput reads may be another program's translation of one
+    /// (no value).
     Auto,
-    /// Beside the XInput pads (`1`).
+    /// Always, also beside such a pad (`1`).
     Both,
 }
 
+impl Mode {
+    /// The value's meaning (pure).
+    pub fn of(value: Option<&str>) -> Mode {
+        match value {
+            Some("0") => Mode::Off,
+            Some("1") => Mode::Both,
+            _ => Mode::Auto,
+        }
+    }
+}
+
 pub(crate) fn sony() -> Mode {
-    static MODE: LazyLock<Mode> = LazyLock::new(|| match std::env::var("ENGINEHOOK_DUALSENSE").as_deref() {
-        Ok("0") => Mode::Off,
-        Ok("1") => Mode::Both,
-        _ => Mode::Auto,
-    });
+    static MODE: LazyLock<Mode> = LazyLock::new(|| Mode::of(std::env::var("ENGINEHOOK_DUALSENSE").ok().as_deref()));
     *MODE
 }
 
@@ -43,20 +53,28 @@ pub(crate) fn buttons() -> Option<&'static str> {
     TEXT.as_deref()
 }
 
-/// Whether the trigger motors are used: on unless the player turned them off.
-pub fn trigger_motors() -> bool {
-    static ON: LazyLock<bool> =
-        LazyLock::new(|| trigger_motors_wanted(std::env::var("ENGINEHOOK_PAD_TRIGGER_MOTORS").ok().as_deref()));
-    *ON
+/// The motors that may run: all unless the player turned some off.
+pub fn motors() -> Allowed {
+    static ALLOWED: LazyLock<Allowed> = LazyLock::new(|| {
+        let vibration = std::env::var("ENGINEHOOK_PAD_VIBRATION").ok();
+        let triggers = std::env::var("ENGINEHOOK_PAD_TRIGGER_MOTORS").ok();
+        motors_wanted(vibration.as_deref(), triggers.as_deref())
+    });
+    *ALLOWED
 }
 
-/// `ENGINEHOOK_PAD_TRIGGER_MOTORS=0` leaves the trigger motors alone (pure).
-fn trigger_motors_wanted(value: Option<&str>) -> bool {
-    value.is_none_or(|value| value.trim() != "0")
+/// `ENGINEHOOK_PAD_VIBRATION`: `0` or `off` stops every motor, those in the
+/// triggers too; `ENGINEHOOK_PAD_TRIGGER_MOTORS` those alone (pure).
+fn motors_wanted(vibration: Option<&str>, triggers: Option<&str>) -> Allowed {
+    let grips = unless_off(vibration);
+    Allowed { grips, triggers: grips && unless_off(triggers) }
 }
 
-/// The light bar when the player chose none: the blue the pads' makers give
-/// the first player, at half strength.
+/// The light bar when the player chose none: what is shown before the title's
+/// first order and after it gave the light back, which on the console is the
+/// system's colour for the first player. That it is blue is well documented;
+/// this strength is the Linux driver's for the same pad (`hid-playstation.c`,
+/// by Sony), no measured value of the console (SDL uses half of it).
 pub(crate) const LIGHT: [u8; 3] = [0x00, 0x00, 0x80];
 
 /// The light bar the player chose; `None`: the pad's own light stays.
@@ -84,6 +102,15 @@ fn light_wanted(value: Option<&str>) -> Option<[u8; 3]> {
 pub(crate) fn trigger_effects() -> bool {
     static ON: LazyLock<bool> =
         LazyLock::new(|| unless_off(std::env::var("ENGINEHOOK_PAD_TRIGGER_EFFECTS").ok().as_deref()));
+    *ON
+}
+
+/// Whether the right trigger has its notch in vehicles and the vehicle keeps
+/// to the speed of the road below it: on unless `ENGINEHOOK_PAD_SPEED_LIMITER`
+/// is `0` or `off`. One option for both, as in the title's PS5 build.
+pub(crate) fn speed_limiter() -> bool {
+    static ON: LazyLock<bool> =
+        LazyLock::new(|| unless_off(std::env::var("ENGINEHOOK_PAD_SPEED_LIMITER").ok().as_deref()));
     *ON
 }
 
@@ -194,8 +221,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_trigger_motors_can_be_turned_off() {
-        assert!(trigger_motors_wanted(None) && trigger_motors_wanted(Some("1")) && !trigger_motors_wanted(Some(" 0 ")));
+    fn all_motors_or_those_in_the_triggers_can_be_turned_off() {
+        let allowed = |grips, triggers| Allowed { grips, triggers };
+        assert_eq!(motors_wanted(None, None), allowed(true, true));
+        assert_eq!(motors_wanted(Some("1"), Some("1")), allowed(true, true));
+        assert_eq!(motors_wanted(None, Some(" 0 ")), allowed(true, false));
+        assert_eq!(motors_wanted(Some("0"), Some("1")), allowed(false, false));
     }
 
     #[test]

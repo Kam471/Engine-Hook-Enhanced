@@ -13,9 +13,14 @@
 //! decides what [`evict`] may remove, never what is served.
 //!
 //! Two things remove a generation. [`evict`] keeps the converted game data
-//! (`assets`, `pieces`) within a room after a finished fill. [`remove_old`]
+//! (`textures`, `world`) within a room after a finished fill. [`remove_old`]
 //! takes every generation but one, when the player asks. An open, a partial
-//! fill or a killed run never removes one.
+//! fill or a killed run never removes one. A folder whose data nothing names and
+//! the converter found useless ([`crate::Unnamed`]) waits beside them as one being
+//! removed: it goes with the next removals, or earlier for its room
+//! ([`remove_set_aside`]).
+
+mod renamed;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -26,6 +31,8 @@ use enginehook_contract::refusal::Refusal;
 use crate::manifest::{Identity, read_identity};
 use crate::refusals::{CACHE_IO, CACHE_NO_CURRENT};
 use crate::sealed::{Sealed, read_sealed, write_sealed};
+
+pub use renamed::{rename_order, renames};
 
 /// The order file's tag: this layout of its text (one folder name a line).
 const TAG: u64 = 1;
@@ -51,13 +58,14 @@ pub struct Held {
 }
 
 /// The side folder's name for `identity`.
-fn side_name(kind: &str, identity: &Identity) -> String {
-    let mut text = Vec::new();
-    for field in [&identity.image_hash, &identity.producer, &identity.producer_version] {
-        text.extend_from_slice(&(field.len() as u64).to_le_bytes());
-        text.extend_from_slice(field.as_bytes());
-    }
-    format!("{kind}-{:016x}", crate::checksum::checksum(&text))
+pub(crate) fn side_name(kind: &str, identity: &Identity) -> String {
+    format!("{kind}-{:016x}", identity.digest())
+}
+
+/// Whether `dir` is the side folder of `kind` made for `identity`: its name
+/// says so.
+pub(crate) fn is_side_of(dir: &Path, kind: &str, identity: &Identity) -> bool {
+    dir.file_name().is_some_and(|name| name == side_name(kind, identity).as_str())
 }
 
 /// Whether `name` is a folder of `kind`: the plain one or a side one.
@@ -71,8 +79,8 @@ fn is_generation(kind: &str, name: &str) -> bool {
 
 /// The folder that holds, or would hold, `kind` for `identity` under `root`.
 /// Creates and changes nothing. The plain folder when it names `identity`, or
-/// when no generation can claim it (absent, or no readable manifest proves
-/// its entries) and `identity` has no side folder; else the side folder.
+/// when it names nobody (absent, or its manifests are lost) and `identity` has
+/// no side folder; else the side folder.
 pub fn kind_dir(root: &Path, kind: &str, identity: &Identity) -> Result<PathBuf, Refusal> {
     let plain = root.join(kind);
     let holder = read_identity(&plain)?;
@@ -106,7 +114,7 @@ fn recorded(root: &Path, kind: &str) -> Result<Vec<String>, Refusal> {
 /// Every generation folder of `kind` on disk, last used first: the recorded
 /// order, then any folder it does not name (written before the order file
 /// existed, or the file was lost) by its own write time, newest first.
-fn by_use(root: &Path, kind: &str) -> Result<Vec<String>, Refusal> {
+pub(crate) fn by_use(root: &Path, kind: &str) -> Result<Vec<String>, Refusal> {
     let mut on_disk: Vec<(String, SystemTime)> = Vec::new();
     for entry in fs::read_dir(root).map_err(|_| CACHE_IO)? {
         let entry = entry.map_err(|_| CACHE_IO)?;
@@ -144,7 +152,7 @@ pub(crate) fn note_use(root: &Path, kind: &str, dir: &Path) -> Result<(), Refusa
 }
 
 /// The bytes of every file under `dir`.
-fn size(dir: &Path) -> Result<u64, Refusal> {
+pub(crate) fn size(dir: &Path) -> Result<u64, Refusal> {
     let mut total = 0;
     for entry in fs::read_dir(dir).map_err(|_| CACHE_IO)? {
         let entry = entry.map_err(|_| CACHE_IO)?;
@@ -154,15 +162,46 @@ fn size(dir: &Path) -> Result<u64, Refusal> {
     Ok(total)
 }
 
-/// Removes what a cut removal left.
-fn finish_removals(root: &Path, kind: &str) -> Result<(), Refusal> {
+/// The folders of `kind` under the name of one being removed.
+fn doomed(root: &Path, kind: &str) -> Result<Vec<PathBuf>, Refusal> {
+    let mut out = Vec::new();
     for entry in fs::read_dir(root).map_err(|_| CACHE_IO)? {
         let entry = entry.map_err(|_| CACHE_IO)?;
         if entry.file_name().to_str().and_then(|n| n.strip_suffix(DOOMED)).is_some_and(|n| is_generation(kind, n)) {
-            fs::remove_dir_all(entry.path()).map_err(|_| CACHE_IO)?;
+            out.push(entry.path());
         }
     }
-    Ok(())
+    Ok(out)
+}
+
+/// Removes what a cut removal left, and what was set aside.
+fn finish_removals(root: &Path, kind: &str) -> Result<(), Refusal> {
+    doomed(root, kind)?.into_iter().try_for_each(|dir| fs::remove_dir_all(dir).map_err(|_| CACHE_IO))
+}
+
+/// Gives the folder `dir` of `kind` the name of one being removed. One that has it
+/// already goes now: it was of no use before this one.
+pub(crate) fn set_aside(root: &Path, kind: &str, dir: &Path) -> Result<(), Refusal> {
+    finish_removals(root, kind)?;
+    let name = dir.file_name().and_then(|name| name.to_str()).ok_or(CACHE_IO)?;
+    fs::rename(dir, root.join(format!("{name}{DOOMED}"))).map_err(|_| CACHE_IO)
+}
+
+/// Gives the folder `dir` of a kind, whose files are closed, the new name `own`.
+pub(crate) fn rename_kept(dir: &Path, own: &Path) -> Result<(), Refusal> {
+    fs::rename(dir, own).map_err(|_| CACHE_IO)
+}
+
+/// Removes the folders of `kind` that wait to be removed, and says how many bytes
+/// they held. For a fill that has no room beside them; with the kind's store open,
+/// or before it is.
+pub fn remove_set_aside(root: &Path, kind: &str) -> Result<u64, Refusal> {
+    let mut bytes = 0;
+    for dir in doomed(root, kind)? {
+        bytes += size(&dir)?;
+    }
+    finish_removals(root, kind)?;
+    Ok(bytes)
 }
 
 /// Removes old generations of `kind`, after a finished fill of `identity`'s.

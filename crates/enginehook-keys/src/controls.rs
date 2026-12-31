@@ -112,6 +112,17 @@ pub fn letter_position(vk: u8) -> Option<u32> {
     LETTER_POSITIONS.iter().find(|(_, letter)| *letter == vk).map(|&(scan, _)| scan)
 }
 
+/// The key of a key message (`WM_KEYDOWN` and the like): a letter by its place
+/// on the keyboard, as every binding means it. `None`: a letter where a US
+/// keyboard has none.
+#[must_use]
+pub fn key_of_message(virtual_key: u16, lparam: isize) -> Option<u8> {
+    let (scan, extended) = ((lparam >> 16) as u32 & 0xFF, lparam & 1 << 24 != 0);
+    let letter = LETTER_POSITIONS.iter().find(|&&(at, _)| at == scan && !extended).map(|&(_, letter)| letter);
+    let key = u8::try_from(virtual_key).ok().filter(|key| (1..0xFF).contains(key));
+    letter.or(key.filter(|key| !key.is_ascii_uppercase()))
+}
+
 #[must_use]
 pub fn letter_in_layout(letter: u8, scan_to_vk: impl Fn(u32) -> u32) -> u8 {
     match letter_position(letter).map(scan_to_vk) {

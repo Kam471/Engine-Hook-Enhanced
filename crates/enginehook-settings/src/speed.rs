@@ -1,5 +1,6 @@
 //! Rows that trade a little of the picture or of the world for frames, live
-//! but for one. At its first value every one but the film grain is the game as it is. From
+//! but for three. At its first value every one but the film grain and the steady sun
+//! shadows is the game as it is. From
 //! EngineHook Revamped (`extras.rs`, GPL-3.0-or-later), there after Darner's
 //! settings (`darner_game::settings`, GPL-3.0-or-later).
 
@@ -21,9 +22,16 @@ pub enum SpeedKnob {
     /// The grain and the texture the title lays over the whole picture. (No row for
     /// frames: here because it is as live as they are.)
     FilmGrain,
+    /// The edges of the sun's shadows without the noise the title's own smoothing
+    /// took out, where DLSS runs in its place. (No row for frames either.)
+    SteadySun,
+    /// Tequila's longer changes between far and near trees and objects. Off since
+    /// 31 December: players saw cars appear on top of others with them, and they cost
+    /// frames (every object drawn is looked at once more, trees are drawn twice longer).
+    SmootherLod,
 }
 
-pub const SPEED_KNOBS: usize = 8;
+pub const SPEED_KNOBS: usize = 10;
 
 /// [`SpeedKnob::TextureSharpness`]: the title's own, one level less, none.
 pub const BIAS_OWN: f32 = 0.0;
@@ -39,6 +47,9 @@ const ON: &[Choice] = &[("on", "On", 1.0), ("off", "Off", 0.0)];
 /// Off unless the player wants it: a player saw grain that came after half an hour
 /// and stayed.
 const OFF: &[Choice] = &[("off", "Off", 0.0), ("on", "On (game)", 1.0)];
+const SMOOTHER: &[Choice] = &[("off", "Off (game)", 0.0), ("on", "On", 1.0)];
+/// On at first: with DLSS the shadows of leaves boil without it.
+const STEADY: &[Choice] = &[("on", "On", 1.0), ("off", "Off (game)", 0.0)];
 const DENSITY: &[Choice] = &[
     ("100", "100 %", 1.0),
     ("125", "125 %", 1.25),
@@ -73,6 +84,8 @@ impl SpeedKnob {
         SpeedKnob::WaterLight,
         SpeedKnob::FarShadows,
         SpeedKnob::FilmGrain,
+        SpeedKnob::SteadySun,
+        SpeedKnob::SmootherLod,
     ];
 
     pub const fn key(self) -> &'static str {
@@ -85,6 +98,8 @@ impl SpeedKnob {
             SpeedKnob::WaterLight => "water_light",
             SpeedKnob::FarShadows => "distant_rt_shadows",
             SpeedKnob::FilmGrain => "film_grain",
+            SpeedKnob::SteadySun => "steady_sun_shadows",
+            SpeedKnob::SmootherLod => "smoother_lod",
         }
     }
 
@@ -102,6 +117,8 @@ impl SpeedKnob {
             SpeedKnob::WaterLight => "Water light",
             SpeedKnob::FarShadows => "Distant RT shadows",
             SpeedKnob::FilmGrain => "Film grain",
+            SpeedKnob::SteadySun => "Steady sun shadows",
+            SpeedKnob::SmootherLod => "Smoother LOD changes",
         }
     }
 
@@ -116,10 +133,13 @@ impl SpeedKnob {
             SpeedKnob::WaterLight => "Off: water is darker and bluer, and a little faster.",
             SpeedKnob::FarShadows => "Off: far lamps cast no ray traced shadows. A bit faster.",
             SpeedKnob::FilmGrain => "On: the game may lay grain over the whole picture.",
+            SpeedKnob::SteadySun => "With DLSS: calmer tree shadows. Soft shadows start at Low.",
+            SpeedKnob::SmootherLod => "On: trees and objects fade in. Costs FPS, cars may pop in.",
         }
     }
 
-    /// The first is the one without a choice: the title's own, but for the film grain.
+    /// The first is the one without a choice: the title's own, but for the
+    /// film grain and the steady sun shadows.
     pub const fn choices(self) -> &'static [Choice] {
         match self {
             SpeedKnob::TextureSharpness => SHARPNESS,
@@ -128,13 +148,15 @@ impl SpeedKnob {
             SpeedKnob::CarDetail => DISTANCE,
             SpeedKnob::WaterLight | SpeedKnob::FarShadows => ON,
             SpeedKnob::FilmGrain => OFF,
+            SpeedKnob::SteadySun => STEADY,
+            SpeedKnob::SmootherLod => SMOOTHER,
         }
     }
 
-    /// The title makes its samplers once, at its start.
+    /// The title makes its samplers once, at its start, and the shaders are there by then.
     pub const fn applies(self) -> Applies {
         match self {
-            SpeedKnob::TextureSharpness => Applies::NextLaunch,
+            SpeedKnob::TextureSharpness | SpeedKnob::SteadySun | SpeedKnob::SmootherLod => Applies::NextLaunch,
             _ => Applies::Now,
         }
     }
@@ -167,13 +189,6 @@ impl Speed {
         let by = if forward { 1 } else { order.len() - 1 };
         self.set(knob, order[(now + by) % order.len()]);
     }
-
-    /// Takes a value of the file; `false`: it is none.
-    pub(crate) fn read(&mut self, knob: SpeedKnob, text: &str) -> bool {
-        let Some(at) = knob.choices().iter().position(|choice| choice.0 == text) else { return false };
-        self.set(knob, at);
-        true
-    }
 }
 
 impl SpeedKnob {
@@ -202,7 +217,7 @@ mod tests {
             let field = Field::Speed(knob);
             assert_eq!((knob as usize, SpeedKnob::by_key(knob.key())), (place, Some(knob)));
             assert!(knob.about().len() <= crate::knobs::ABOUT_MAX && knob.about().is_ascii(), "{knob:?}");
-            assert!(Tab::of(field).own_rows().contains(&field), "{knob:?}");
+            assert!(Tab::of(field).rows(false).contains(&crate::menu::Row::Set(field)), "{knob:?}");
             assert_eq!(field.applies(), knob.applies());
             for (at, choice) in knob.choices().iter().enumerate() {
                 assert_eq!(knob.choices().iter().filter(|c| c.0 == choice.0).count(), 1);
@@ -225,6 +240,8 @@ mod tests {
         }
         assert_eq!((usual.value(SpeedKnob::TextureSharpness), usual.choice(SpeedKnob::DrivingTextures).0), (BIAS_OWN, "game"));
         assert_eq!(usual.value(SpeedKnob::FilmGrain), 0.0, "off unless wanted");
+        assert_eq!(usual.value(SpeedKnob::SteadySun), 1.0, "on unless not wanted");
+        assert_eq!(usual.value(SpeedKnob::SmootherLod), 0.0, "the title's own changes");
     }
 
     /// Its library is loaded for a start with it on: turned on later it waits for
@@ -251,5 +268,15 @@ mod tests {
         assert_eq!(speed.value(SpeedKnob::Cars), 1.5);
         speed.step(SpeedKnob::Cars, true);
         assert_eq!(speed.value(SpeedKnob::Cars), 0.0, "the ends meet");
+    }
+
+    /// EngineHook 3.4 has the two rows itself, in other steps and one by another name.
+    #[test]
+    fn the_people_and_the_traffic_of_enginehooks_own_file_are_kept() {
+        let of = |text: &str| crate::file::parse(text).map(|s| (s.speed.choice(SpeedKnob::People).0, s.speed.choice(SpeedKnob::Cars).0));
+        assert_eq!(of("people_density = 50\ntraffic_density = 100"), Ok(("50", "100")));
+        assert_eq!(of("people_density = 60\ntraffic_density = 90"), Ok(("65", "85")));
+        assert_eq!(of("people_density = 70\ntraffic_density = 80"), Ok(("75", "75")));
+        assert_eq!(of("crowd_density = 150\ntraffic_density = 0"), Ok(("150", "0")), "ours as before");
     }
 }

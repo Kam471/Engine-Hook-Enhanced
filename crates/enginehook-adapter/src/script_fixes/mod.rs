@@ -86,6 +86,9 @@ unsafe fn correct(program: *mut u8, all: &[Row]) {
     rows::apply(rows, code, |row, outcome| {
         if outcome.is_ok() {
             row.slots().for_each(time::used);
+            if row.reads_fields() {
+                time::fields_used();
+            }
         }
         if row.told.swap(true, Ordering::Relaxed) {
             return;
@@ -138,7 +141,7 @@ fn install_rows(rows: &str, image_base: usize, observed: &ImageIdentity, fixes: 
     let at = image_base + site.rva;
     // SAFETY: a caller-supplied loaded image that holds the site.
     unsafe { install::live(image_base, [(site.rva, &site.call[..])], REFUSALS) }?;
-    let clock = rows.iter().any(|row| row.slots().next().is_some()).then(|| time::check(image_base, observed)).transpose()?;
+    let clock = rows.iter().any(|row| row.slots().next().is_some() || row.reads_fields()).then(|| time::check(image_base, observed)).transpose()?;
     // SAFETY: the constructor of the verified image, `ptr(program, context)`.
     let title = unsafe { std::mem::transmute::<usize, Construct>(image_base + site.target) };
     let count = rows.len();

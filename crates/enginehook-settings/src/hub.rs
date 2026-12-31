@@ -23,21 +23,25 @@ use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering};
 use std::time::Instant;
 
+use enginehook_keys::bindings::Action;
 use enginehook_text::m;
 
-use crate::file::{self, FileError, Unknown};
+use crate::achievements::Standings;
+use crate::distances::Distances;
+use crate::file::{self, FileError, Read, Unknown};
 use crate::first_start::Found;
 use crate::hdr::HDR_KNOBS;
 use crate::neural::NEURAL_KNOBS;
 use crate::speed::{SPEED_KNOBS, SpeedKnob};
 use crate::input::{self, Key};
 use crate::knobs::{self, KNOB_COUNT, KNOBS, Store, TitleRequest};
-use crate::menu::{Effect, Menu};
-use crate::model::{Field, FpsCap, Language, PerfOverlay, PresentMode, Settings};
+use crate::menu::{Effect, Menu, Tab};
+use crate::model::{Field, FpsCap, Language, PerfOverlay, PresentMode, Settings, Upscaler};
 use crate::upscaling::Live;
 
 pub mod title_menu;
 mod pointer;
+pub mod shortcuts;
 pub use pointer::{opening, pad, pointer, press, release, revision, scene, wheel};
 
 /// Menu open or performance overlay on.
@@ -49,6 +53,9 @@ static PANEL: AtomicBool = AtomicBool::new(false);
 static COUNTER: AtomicU32 = AtomicU32::new(0);
 /// The menu shows the title's settings: the update reads the live levels.
 static WANTS_LEVELS: AtomicBool = AtomicBool::new(false);
+/// The menu shows the achievements: its picture reads them.
+static SHOWS_ACHIEVEMENTS: AtomicBool = AtomicBool::new(false);
+static ACHIEVEMENTS: OnceLock<fn() -> Option<Standings>> = OnceLock::new();
 /// The menu is open: every polled key belongs to the menu.
 static MENU_OPEN: AtomicBool = AtomicBool::new(false);
 /// The present mode is v-sync (one relaxed load per present).
@@ -79,14 +86,26 @@ static FIRST_PERSON_FOV: AtomicU8 = AtomicU8::new(0);
 /// The texture detail in percent of the title's own (one relaxed load per
 /// frame).
 static TEXTURE_DETAIL: AtomicU8 = AtomicU8::new(100);
+/// The distances of grass, ground and surroundings, as [`Distances::code`] (one
+/// relaxed load per frame).
+static DISTANCES: AtomicU8 = AtomicU8::new(0);
+/// The strength of the title's own sharpening, as `f32` bits; [`LEFT`]: the
+/// title's (one relaxed load per settings update).
+static SHARPNESS: AtomicU32 = AtomicU32::new(LEFT);
+/// The strength of FSR 4's sharpening, likewise (one relaxed load per dispatch).
+static FSR_SHARPNESS: AtomicU32 = AtomicU32::new(LEFT);
+/// No choice, in a word of `f32` bits (no number).
+const LEFT: u32 = u32::MAX;
 /// A title request waits for the title's settings update.
 static REQUEST_WAITING: AtomicBool = AtomicBool::new(false);
 /// Another picture choice (output, upscaler) waits for the title's render thread.
 static UPSCALER_WAITING: AtomicBool = AtomicBool::new(false);
-/// The virtual-key code of the frame log's key; 0 without a key, and until
-/// somebody takes it ([`on_frame_log_key`]).
-static FRAME_LOG_KEY: AtomicU32 = AtomicU32::new(0);
+/// Who records the frames ([`on_frame_log_key`]).
 static FRAME_LOG: OnceLock<fn()> = OnceLock::new();
+/// Who changes the title's window ([`on_window_mode`]).
+static WINDOW_MODE: OnceLock<fn()> = OnceLock::new();
+/// The title's window covers the whole screen ([`window_covers`]).
+static FULL_SCREEN: AtomicBool = AtomicBool::new(false);
 
 static HUB: Mutex<Option<Hub>> = Mutex::new(None);
 
@@ -97,7 +116,7 @@ struct Hub {
     menu: Menu,
     path: Option<PathBuf>,
     /// The file was refused (it is not written over until the user changes
-    /// something) or has a key this build does not know: the menu says so.
+    /// something) or has a line that is not used: the menu says so.
     status: Option<String>,
     live: Option<[u32; KNOB_COUNT]>,
     request: Option<TitleRequest>,
@@ -107,13 +126,14 @@ struct Hub {
     /// Members this run asked the title for: given back to the title, they
     /// are asked at their [`Hub::own`] value.
     asked: [bool; KNOB_COUNT],
-    /// Members this PC's graphics card cannot do, and why
-    /// ([`title_unavailable`]).
-    unavailable: [Option<&'static str>; KNOB_COUNT],
+    /// Called at the menu's first opening ([`at_first_opening`]).
+    first_opening: Option<Box<dyn FnOnce() + Send>>,
     /// Why a waiting request is held (the seam's gate), shown in the menu.
     held: Option<&'static str>,
-    /// The file's lines this build does not know, until [`take_unknown`].
-    unknown: Vec<Unknown>,
+    /// The file's lines that are not used, until [`take_unused`].
+    unused: (Vec<FileError>, Vec<Unknown>),
+    /// The file is there and cannot be read: only the player's own save replaces it.
+    unreadable: bool,
     /// What the first start had to say, on the status line for this run.
     note: Option<enginehook_text::Text>,
     /// The upscaler choice of the running title (`None` before
@@ -135,9 +155,10 @@ impl Hub {
             request: None,
             own: None,
             asked: [false; KNOB_COUNT],
-            unavailable: [None; KNOB_COUNT],
+            first_opening: None,
             held: None,
-            unknown: Vec::new(),
+            unused: Default::default(),
+            unreadable: false,
             note: None,
             upscaler: None,
             hands: pointer::Hands::default(),
@@ -179,9 +200,11 @@ impl Hub {
         for knob in SpeedKnob::ALL {
             SPEED[knob as usize].store(self.settings.speed.value(knob).to_bits(), Ordering::Release);
         }
+        DISTANCES.store(self.settings.distances.code(), Ordering::Release);
+        SHARPNESS.store(self.settings.sharpness().map_or(LEFT, f32::to_bits), Ordering::Release);
+        FSR_SHARPNESS.store(self.settings.fsr_sharpness().map_or(LEFT, f32::to_bits), Ordering::Release);
         WANTS_LEVELS.store(self.menu.open && self.menu.tab.has_groups(), Ordering::Release);
-        let key = self.settings.frame_log_key.filter(|_| FRAME_LOG.get().is_some());
-        FRAME_LOG_KEY.store(key.map_or(0, |number| input::vk::F1 - 1 + u32::from(number)), Ordering::Release);
+        SHOWS_ACHIEVEMENTS.store(self.menu.open && self.menu.tab == Tab::Achievements, Ordering::Release);
     }
 
     fn publish_upscaler(&self) {
@@ -192,7 +215,7 @@ impl Hub {
     /// what was chosen; answers why. Choosing the value the title ships asks
     /// nothing of the card.
     fn refuse_unavailable(&mut self, index: usize) -> Option<&'static str> {
-        let why = self.unavailable[index]?;
+        let why = self.menu.limits.unavailable[index]?;
         let knob = &KNOBS[index];
         self.settings.title[index].take_if(|choice| knob.kind.bits(*choice) != knob.own).map(|_| why)
     }
@@ -204,9 +227,10 @@ impl Hub {
     /// level the user gave back to the title is never asked by an older
     /// request. Answers whether a request waits.
     fn queue_title_levels(&mut self) -> bool {
+        let asked = self.settings.asked_levels();
         let mut restore = [None; KNOB_COUNT];
         for (i, slot) in restore.iter_mut().enumerate() {
-            if self.settings.title[i].is_some() {
+            if asked[i].is_some() {
                 self.asked[i] = true;
             } else if self.asked[i] {
                 // The shipped value first: the one read can be an earlier
@@ -214,7 +238,7 @@ impl Hub {
                 *slot = self.own.map(|own| crate::profiles::shipped(i).unwrap_or(own[i]));
             }
         }
-        let request = TitleRequest::with_restore(&self.settings.title, &restore);
+        let request = TitleRequest::with_restore(&asked, &restore);
         let waiting = !request.is_empty();
         self.request = waiting.then_some(request);
         if !waiting {
@@ -230,28 +254,36 @@ fn with<R>(f: impl FnOnce(&mut Hub) -> R) -> Option<R> {
     hub.as_mut().map(f)
 }
 
-/// Loads the file at `path` (a missing file is the defaults; a refused one
+/// Loads the file at `path`, with a line for every setting of this build
+/// ([`file::bring_up_to_date`]) (a missing file is the defaults; a refused one
 /// is the defaults with the reason shown in the menu) and makes the hub.
 /// Returns the settings and the refusal, for the boot's own log. A second
 /// call keeps the first hub.
 pub fn init(path: PathBuf) -> (Settings, Option<FileError>) {
     // Only a file known to be absent: one that cannot be looked at is refused below.
     let absent = matches!(path.try_exists(), Ok(false));
-    let ((mut settings, unknown), error) = match file::load_all(&path) {
+    match file::bring_up_to_date(&path) {
+        Ok(true) => tracing::info!("the settings file lacked settings of this version: it has every one now, and the values are as before"),
+        Ok(false) => {}
+        Err(error) => tracing::warn!(%error, "the settings file could not be brought up to date"),
+    }
+    let (read, error) = match file::load_all(&path) {
         Ok(read) => (read, None),
-        Err(error) => (Default::default(), Some(error)),
+        Err(error) => (Read::default(), Some(error)),
     };
+    let mut settings = read.settings.clone();
     if absent {
         settings = Settings::before_first_start();
     }
     // The file's language is known only now: the line is in it from the start.
     enginehook_text::set_language(settings.interface_language);
     let status = (error.as_ref().map(|e| m::f10_status_file_unused(file::FILE_NAME, &e.to_string())))
-        .or_else(|| unknown.first().map(|u| m::f10_status_unknown_key(file::FILE_NAME, u.line, &u.key)));
+        .or_else(|| read.first_unused().map(|line| m::f10_status_line_unused(file::FILE_NAME, &line)));
     let mut hub = HUB.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if hub.is_none() {
         let mut fresh = Hub::new(settings.clone(), Some(path), status);
-        fresh.unknown = unknown;
+        fresh.unused = (read.wrong, read.unknown);
+        fresh.unreadable = error.is_some();
         fresh.queue_title_levels();
         fresh.publish_flags();
         *hub = Some(fresh);
@@ -259,10 +291,10 @@ pub fn init(path: PathBuf) -> (Settings, Option<FileError>) {
     (settings, error)
 }
 
-/// The lines of the file read at [`init`] that this build does not know, once,
-/// for the boot's own log.
-pub fn take_unknown() -> Vec<Unknown> {
-    with(|hub| std::mem::take(&mut hub.unknown)).unwrap_or_default()
+/// The lines of the file read at [`init`] that are not used, the wrong ones and
+/// those this build does not know, once, for the boot's own log.
+pub fn take_unused() -> (Vec<FileError>, Vec<Unknown>) {
+    with(|hub| std::mem::take(&mut hub.unused)).unwrap_or_default()
 }
 
 /// Whether [`first_start`] has something to decide: no settings file was there
@@ -274,8 +306,8 @@ pub fn first_start_due() -> bool {
 /// Decides what the first start has to ([`Settings::decide`]), once, and writes
 /// it to the file. `None` when it is not due: a file with every row chosen is
 /// never touched.
-/// With a failed write the choice holds for this run and the next start
-/// decides again.
+/// With a failed write, and beside a file that cannot be read, the choice holds
+/// for this run and the next start decides again.
 pub fn first_start(monitor: Option<(u32, u32)>, found: Option<Found>) -> Option<(Settings, Option<FileError>)> {
     first_start_on(monitor, found, None)
 }
@@ -289,11 +321,13 @@ pub fn first_start_on(monitor: Option<(u32, u32)>, found: Option<Found>, memory:
         }
         hub.settings.decide(monitor, found);
         hub.settings.fit(due, memory);
+        hub.queue_title_levels();
         hub.told = hub.settings.clone();
         // Of no use to a player who chose the upscaler.
         hub.note = found.and_then(Found::note).filter(|_| due.has(Field::Upscaler));
-        let error = hub.path.as_ref().and_then(|path| file::save(path, &hub.settings).err());
-        hub.status = error.as_ref().map(|e| m::f10_status_not_saved(&e.to_string()));
+        let error = hub.path.as_ref().filter(|_| !hub.unreadable).and_then(|path| file::save(path, &hub.settings).err());
+        // What was wrong in the file still is, and nobody saw it yet.
+        hub.status = error.as_ref().map(|e| m::f10_status_not_saved(&e.to_string())).or(hub.status.take());
         hub.publish_flags();
         Some((hub.settings.clone(), error))
     })
@@ -309,6 +343,23 @@ pub fn lift_frame_limits() {
         }
         hub.publish_flags();
     });
+}
+
+/// The player chose another number of conversion threads on the page of the
+/// preparation in another window, which writes the file itself: a later save of
+/// these settings keeps it.
+pub fn conversion_threads(chosen: Option<u16>) {
+    with(|hub| {
+        for settings in [&mut hub.settings, &mut hub.told] {
+            settings.conversion_threads = chosen;
+        }
+    });
+}
+
+/// [`conversion_threads`], chosen in this process: written to the file too.
+pub fn save_conversion_threads(chosen: Option<u16>) {
+    conversion_threads(chosen);
+    with(save);
 }
 
 /// The settings as they are now (defaults before [`init`]).
@@ -334,12 +385,12 @@ pub fn subtitles() -> bool {
 }
 
 /// The card cannot do title member `index` (`why` in words, `name` the
-/// refusal): the row takes only the title's shipped value, and a file that
-/// asked for more goes back to the title's own, saying so. Answers whether the
-/// file asked. Call it before [`start_stores`] is read.
+/// refusal): the row takes no value in the menu, and a file that asked for
+/// more than the title's shipped value goes back to the title's own, saying
+/// so. Answers whether the file asked. Call it before [`start_stores`] is read.
 pub fn title_unavailable(index: usize, why: &'static str, name: &'static str) -> bool {
     with(|hub| {
-        hub.unavailable[index] = Some(why);
+        hub.menu.limits.unavailable[index] = Some(why);
         let asked = hub.refuse_unavailable(index).is_some();
         if asked {
             save(hub);
@@ -353,13 +404,40 @@ pub fn title_unavailable(index: usize, why: &'static str, name: &'static str) ->
 
 /// Why this PC's graphics card cannot do title member `index`; `None`: it can.
 pub fn unavailable(index: usize) -> Option<&'static str> {
-    with(|hub| hub.unavailable.get(index).copied().flatten()).flatten()
+    with(|hub| hub.menu.limits.unavailable.get(index).copied().flatten()).flatten()
+}
+
+/// This PC's graphics card has no FSR 4: from here the menu does not take it.
+/// The settings stay as they are.
+pub fn fsr4_unavailable() {
+    with(|hub| {
+        hub.menu.limits.no_fsr4 = true;
+        pointer::touch();
+    });
+}
+
+/// `asked` is called once, when the menu opens for the first time in this run:
+/// for what only the menu needs to know. On the message thread, under the hub's
+/// lock: it starts its work elsewhere and calls nothing of the hub itself.
+pub fn at_first_opening(asked: impl FnOnce() + Send + 'static) {
+    with(|hub| hub.first_opening = Some(Box::new(asked)));
+}
+
+/// Whether the menu offers FSR 4: nothing has said that the card has none.
+pub fn offers_fsr4() -> bool {
+    with(|hub| !hub.menu.limits.no_fsr4).unwrap_or(true)
 }
 
 /// What the seam `policy/profile-override` writes for the members the title
 /// reads once at its init ([`knobs::start_stores`]).
 pub fn start_stores() -> Vec<Store> {
-    knobs::start_stores(&settings().title, crate::profiles::shipped)
+    knobs::start_stores(&settings().asked_levels(), crate::profiles::shipped)
+}
+
+/// What the seam `policy/profile-override` writes once, into the title's first
+/// apply: every member the title can be asked in play too, at the player's choice.
+pub fn asked_stores() -> Vec<Store> {
+    TitleRequest::with_restore(&settings().asked_levels(), &[None; KNOB_COUNT]).stores
 }
 
 /// Whether the user chose v-sync: the present lane's per-present read.
@@ -458,6 +536,7 @@ pub fn without_dlss(why: &str) {
             settings.keep_drawable();
         }
         hub.status = Some(format!("DLSS: {why}"));
+        hub.queue_title_levels();
         hub.publish_flags();
     });
 }
@@ -505,6 +584,26 @@ pub fn texture_detail() -> u8 {
     TEXTURE_DETAIL.load(Ordering::Relaxed)
 }
 
+/// How far the title is to show grass, ground and surroundings in detail.
+#[inline]
+pub fn distances() -> Distances {
+    Distances::of_code(DISTANCES.load(Ordering::Relaxed))
+}
+
+/// The strength chosen for the title's own sharpening, 0 to 1; `None`: the title's.
+#[inline]
+pub fn sharpness() -> Option<f32> {
+    let bits = SHARPNESS.load(Ordering::Relaxed);
+    (bits != LEFT).then(|| f32::from_bits(bits))
+}
+
+/// The strength of FSR 4's sharpening, above 0 to 1; `None`: off.
+#[inline]
+pub fn fsr_sharpness() -> Option<f32> {
+    let bits = FSR_SHARPNESS.load(Ordering::Relaxed);
+    (bits != LEFT).then(|| f32::from_bits(bits))
+}
+
 /// Whether the overlay draws anything: the present's per-frame check.
 #[inline]
 pub fn visible() -> bool {
@@ -540,20 +639,31 @@ pub fn running() -> Settings {
     .unwrap_or_default()
 }
 
-/// A key down from the title client (virtual-key `code`, Shift held or
-/// not, auto-repeat or not). `true`: the key is ours and the title must not
-/// see it. F9 repeats are ignored (one cycle per press).
+/// A key down from the title client (`code` as the bindings name it, Shift
+/// held or not, auto-repeat or not): the keys of the menu, the performance
+/// overlay and the frame log, and those that steer the open menu. `true`: the
+/// key is ours and the title must not see it. A repeat of the first three, and
+/// of Enter in the menu, does nothing (one step per press).
 pub fn key(code: u32, shift: bool, repeat: bool) -> bool {
-    if code != 0 && code == FRAME_LOG_KEY.load(Ordering::Relaxed) {
-        // Outside the hub's lock: the taker asks for the settings.
-        if let Some(pressed) = FRAME_LOG.get().filter(|_| !repeat) {
-            pressed();
+    let key = match u8::try_from(code).ok().and_then(shortcuts::pressed) {
+        Some(Action::RecordFrames) => {
+            // Outside the hub's lock: the taker asks for the settings.
+            if let Some(pressed) = FRAME_LOG.get().filter(|_| !repeat) {
+                pressed();
+            }
+            return true;
         }
-        return true;
-    }
-    let Some(key) = input::from_vk(code, shift) else { return false };
+        Some(Action::PerformanceDisplay) => Key::Overlay,
+        Some(Action::SettingsMenu) => Key::Menu,
+        // The window's own.
+        Some(_) => return false,
+        None => match input::from_vk(code, shift) {
+            Some(key) => key,
+            None => return false,
+        },
+    };
     let answer = with(|hub| {
-        if key == Key::F9 {
+        if key == Key::Overlay {
             if !repeat {
                 hub.settings.perf_overlay = hub.settings.perf_overlay.next();
                 hub.menu.dirty |= hub.menu.open;
@@ -564,10 +674,11 @@ pub fn key(code: u32, shift: bool, repeat: bool) -> bool {
             hub.publish_flags();
             return true;
         }
-        if key != Key::F10 && !hub.menu.open {
+        if key != Key::Menu && !hub.menu.open {
             return false;
         }
-        if key == Key::F10 && repeat {
+        // Held down they press once: what Enter asks is answered by a new press.
+        if repeat && matches!(key, Key::Menu | Key::Enter) {
             return true;
         }
         hub.menu.by_pad = false;
@@ -579,14 +690,36 @@ pub fn key(code: u32, shift: bool, repeat: bool) -> bool {
 
 /// `key` in the menu, and what follows from it.
 fn press_key(hub: &mut Hub, key: Key) {
-    let effect = hub.menu.key(key, &mut hub.settings);
-    follow(hub, effect);
+    let before = hub.settings.clone();
+    let mut effect = hub.menu.key(key, &mut hub.settings);
+    if matches!(key, Key::Left | Key::Right | Key::Enter) {
+        let Hub { menu, settings, .. } = hub;
+        past_the_refused(menu, settings, &before, &mut effect, |menu, settings| menu.key(key, settings));
+    }
+    follow(hub, before, effect);
 }
 
-/// What follows from a key or a click in the menu.
-fn follow(hub: &mut Hub, effect: Effect) {
+/// Goes on in the same direction (`again`) past the upscalers this card cannot do:
+/// the one behind them must be within reach.
+fn past_the_refused(menu: &mut Menu, settings: &mut Settings, before: &Settings, effect: &mut Effect, again: impl Fn(&mut Menu, &mut Settings) -> Effect) {
+    for _ in 0..Upscaler::ALL.len() {
+        if settings.upscaler == before.upscaler || menu.limits.no_upscaler(settings.upscaler).is_none() {
+            return;
+        }
+        *effect = again(menu, settings);
+    }
+}
+
+/// What follows from a key or a click in the menu that found the settings as
+/// `before`.
+fn follow(hub: &mut Hub, before: Settings, effect: Effect) {
     match effect {
-        Effect::Changed(field) if field.of_the_title() => {
+        // As the title's rows: it goes back at once, and says why.
+        Effect::Changed(_) if before.upscaler != hub.settings.upscaler && let Some(why) = hub.menu.limits.no_upscaler(hub.settings.upscaler) => {
+            hub.settings = before;
+            hub.status = Some(why.to_owned());
+        }
+        Effect::Changed(field) if field.of_the_title() || field == Field::LowVideoMemory => {
             // A choice the card cannot do goes back at once, and says why.
             for index in 0..KNOB_COUNT {
                 if let Some(why) = hub.refuse_unavailable(index) {
@@ -595,14 +728,29 @@ fn follow(hub: &mut Hub, effect: Effect) {
             }
             hub.queue_title_levels();
         }
-        Effect::Changed(Field::Internal | Field::Upscaler | Field::RenderScale | Field::Fsr4Model | Field::DlssModel) => {
+        Effect::Changed(field @ (Field::Internal | Field::Upscaler | Field::RenderScale | Field::Fsr4Model | Field::DlssModel)) => {
             if let Some(live) = hub.upscaler.as_mut() {
                 live.change(&hub.settings, Instant::now());
             }
             hub.publish_upscaler();
+            // Soft shadows without a choice go by DLSS.
+            if field == Field::Upscaler {
+                hub.queue_title_levels();
+            }
         }
         Effect::Closed { dirty: true } => save(hub),
-        Effect::Changed(_) | Effect::Opened | Effect::Closed { dirty: false } | Effect::None => {}
+        Effect::WindowMode => {
+            if let Some(change) = WINDOW_MODE.get() {
+                change();
+            }
+        }
+        Effect::Opened => {
+            hub.menu.full_screen = FULL_SCREEN.load(Ordering::Relaxed);
+            if let Some(asked) = hub.first_opening.take() {
+                asked();
+            }
+        }
+        Effect::Changed(_) | Effect::Uncovered | Effect::Closed { dirty: false } | Effect::None => {}
     }
     if !hub.menu.open {
         hub.live = None;
@@ -616,22 +764,46 @@ pub fn menu_open() -> bool {
     MENU_OPEN.load(Ordering::Relaxed)
 }
 
-/// Whether a key the title polls (virtual-key `code`, held now) must be
-/// hidden from it: F9, F10 and the frame log's key always, every key while
-/// the menu is open.
+/// Whether a key the title polls (`code` as the bindings name it, held now)
+/// must be hidden from it: the program's own always, every key while the menu
+/// is open.
 #[inline]
-pub fn hides_polled_key(code: u32) -> bool {
-    code == input::vk::F9 || code == input::vk::F10 || (code != 0 && code == FRAME_LOG_KEY.load(Ordering::Relaxed)) || MENU_OPEN.load(Ordering::Relaxed)
+pub fn hides_polled_key(code: u8) -> bool {
+    MENU_OPEN.load(Ordering::Relaxed) || shortcuts::action(code).is_some()
 }
 
-/// Gives the frame log's key ([`Settings::frame_log_key`]) to `pressed`,
-/// which is called on the message thread at each press. Until then, and
-/// without a key in the settings, no key is taken for it. `false`: somebody
-/// has it already.
+/// Gives the frame log's key ([`Action::RecordFrames`]) to `pressed`, which is
+/// called on the message thread at each press. Until then no key is taken for
+/// it. `false`: somebody has it already.
 pub fn on_frame_log_key(pressed: fn()) -> bool {
-    let taken = FRAME_LOG.set(pressed).is_ok();
-    with(|hub| hub.publish_flags());
-    taken
+    FRAME_LOG.set(pressed).is_ok()
+}
+
+/// Gives the menu's window mode to `change`, which is called with the hub
+/// locked: it asks the window's own thread and does nothing else. `false`:
+/// somebody has it already.
+pub fn on_window_mode(change: fn()) -> bool {
+    WINDOW_MODE.set(change).is_ok()
+}
+
+/// The title's window covers the whole screen now, or is a window again.
+pub fn window_covers(all: bool) {
+    FULL_SCREEN.store(all, Ordering::Relaxed);
+    with(|hub| hub.menu.full_screen = all);
+    pointer::touch();
+}
+
+/// Gives the menu the achievements of this PC: `read` is called on the worker
+/// that draws the menu, and only while its Achievements page shows.
+pub fn achievements_from(read: fn() -> Option<Standings>) {
+    let _ = ACHIEVEMENTS.set(read);
+}
+
+/// One was unlocked: the page that shows them is drawn again.
+pub fn achievement_unlocked() {
+    if SHOWS_ACHIEVEMENTS.load(Ordering::Acquire) {
+        pointer::touch();
+    }
 }
 
 /// Tells the log what the user changed since it was last told.
@@ -794,6 +966,9 @@ pub fn upscaler_refused(why: &str, name: &str) {
         let back = (hub.upscaler.as_mut()).is_some_and(|live| live.refused(&mut hub.settings, why, name, Instant::now()));
         hub.publish_upscaler();
         pointer::touch();
+        if back {
+            hub.queue_title_levels();
+        }
         // An open menu writes the file when it closes.
         if back && !hub.menu.open {
             save(hub);

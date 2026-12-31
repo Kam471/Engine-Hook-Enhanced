@@ -46,9 +46,9 @@ pub(crate) fn offline(exe: &Path) -> anyhow::Result<()> {
     enginehook_hle::runtime::stay_at_full_speed();
     let cfg = enginehook_host::Config::load()?;
     let title = Title::of(exe)?;
-    let cache = cfg.cache_subdir(enginehook_host::layout::CONVERTED)?;
+    let cache = cfg.game_data()?;
     // The boot's settings and device facts before the store opens.
-    enginehook_adapter::title_settings::overlay::load(&cfg.data_dir);
+    enginehook_adapter::title_settings::overlay::load(&cfg.settings_dir());
     let _open = enginehook_adapter::device::open_pipeline_device(Some(&cache), false);
     ensure(&title, &cache, None, &OnceCell::new()).map_err(|e| anyhow::anyhow!("precompile: {e}"))
 }

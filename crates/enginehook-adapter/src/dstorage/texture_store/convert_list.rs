@@ -1,4 +1,4 @@
-//! The converted-asset list: each streamed upgrade that missed the `assets`
+//! The converted-asset list: each streamed upgrade that missed the `textures`
 //! cache in play, with every fact `enginehook prewarm` needs to convert it
 //! with the title closed.
 //!
@@ -24,7 +24,7 @@
 //!
 //! # File
 //!
-//! `<cache root>/assets/convert.list`, inside the `assets` kind folder: a new
+//! `assets/textures/convert.list`, inside the `textures` kind folder: a new
 //! converter version has a folder, and a list, of its own. The header names the same identity, so a list that
 //! survived under another one is dropped.
 //!
@@ -57,7 +57,7 @@ use super::units::UnitId;
 
 /// File magic and format version.
 const MAGIC: &[u8; 8] = b"EHTXCL02";
-/// The list's name inside the `assets` folder.
+/// The list's name inside the `textures` folder.
 pub const FILE: &str = "convert.list";
 /// Pending bytes play keeps before it hands them to a background append.
 pub const APPEND_BYTES: usize = 64 << 10;
@@ -424,7 +424,7 @@ struct Appender<F = File> {
 
 static APPENDER: OnceLock<Appender> = OnceLock::new();
 
-/// Opens the list in the `assets` folder `dir` for play: keeps its valid
+/// Opens the list in the `textures` folder `dir` for play: keeps its valid
 /// records (their keys are not listed again), puts a list of another identity
 /// aside, and registers the append of what is still pending at a stop and at
 /// the title's end. A list that cannot be opened is a warning: play notes

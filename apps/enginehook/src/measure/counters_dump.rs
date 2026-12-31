@@ -138,6 +138,7 @@ mod on {
             enginehook_d3d12::resource::UPLOAD_ORDER_COUNTERS,
             enginehook_adapter::title_controls::COUNTERS,
             enginehook_adapter::title_counts::geometry_reads::COUNTERS,
+            enginehook_adapter::image_faults::COUNTERS,
             enginehook_d3d12::console::labels::COUNTERS,
             enginehook_d3d12::console::allocator_data::COUNTERS,
             enginehook_d3d12::console::queue::CLOCK_COUNTERS,
@@ -167,7 +168,6 @@ mod on {
             enginehook_d3d12::pipeline::PRECREATE_COUNTERS,
             enginehook_d3d12::pipeline::STAGE_COUNTERS,
             enginehook_d3d12::pipeline::STAGE_STORE_COUNTERS,
-            enginehook_d3d12::pipeline::REPLACE_COUNTERS,
             enginehook_d3d12::pipeline::MASKED_COUNTERS,
             enginehook_d3d12::pipeline::MASKED_JOB_COUNTERS,
             enginehook_d3d12::pipeline::SCHEDULER_COUNTERS,
@@ -324,6 +324,9 @@ mod on {
         enginehook_d3d12::descriptor::shared_census::start(dir.join("shared-tables.tsv"));
         if let Err(error) = enginehook_telemetry::reload::start(&dir.join("reload-trace.bin"), reload_room) {
             eprintln!("telemetry: reload-trace.bin not started: {error}");
+        }
+        if let Err(error) = enginehook_telemetry::original_reads::start(&dir.join("original-reads.tsv")) {
+            eprintln!("telemetry: original-reads.tsv not started: {error}");
         }
         enginehook_d3d12::machine::memory::memory_detail::set_file(dir.join("mem-detail.tsv"));
         enginehook_d3d12::machine::memory::target_log::set_file(dir.join("mem-targets.tsv"));

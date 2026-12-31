@@ -1,7 +1,7 @@
 //! The D3D12 side: heaps, dedicated heaps and placed resources.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 
 use enginehook_contract::refusal::Refusal;
 use enginehook_core::budget::MemoryUsage;
@@ -22,6 +22,7 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
 use windows::core::Interface;
 
 use super::castable::{desc1, placement_info};
+use super::give_back::{GiveBack, HEAP_NO_MEMORY, Wanted};
 use super::info_cache::{Info, InfoCache, class_width};
 use super::made_log::{self, Made};
 use super::pool::{self, BlockSource, Pool, PoolAlloc};
@@ -32,6 +33,7 @@ use super::{
 };
 use crate::device::DeviceInfo;
 use crate::heap::{HeapContents, HeapKind, RESOURCE_FLAG_USE_TIGHT_ALIGNMENT, heap_flags};
+use crate::residency::Holds;
 use super::range::{RANGE_BAD_ALIGNMENT, RANGE_ZERO_SIZE};
 
 /// D3D12's default placement alignment, and the granule of every pool but
@@ -158,9 +160,13 @@ impl HeapCategory {
         self as usize
     }
 
-    /// Whether the category's heaps ask for a high residency priority.
-    pub const fn written(self) -> bool {
-        matches!(self, HeapCategory::Written | HeapCategory::RtDs | HeapCategory::Msaa | HeapCategory::Accel | HeapCategory::Build)
+    /// What the category's heaps hold, for their residency priority.
+    pub const fn holds(self) -> Holds {
+        match self {
+            HeapCategory::Buffers => Holds::ReadBuffers,
+            HeapCategory::Textures | HeapCategory::Movable => Holds::Textures,
+            HeapCategory::Written | HeapCategory::RtDs | HeapCategory::Msaa | HeapCategory::Accel | HeapCategory::Build => Holds::Written,
+        }
     }
 }
 
@@ -286,9 +292,8 @@ pub struct Allocator {
     dedicated_bytes: [AtomicU64; CLASSES],
     /// The heap reserve thread's wake-up ([`super::reserve_thread`]).
     wake: Arc<super::reserve_thread::ReserveWake>,
-    /// Placed resources the GPU is done with, for the reserve thread to free
-    /// ([`Allocator::free_later`]).
-    retired: Mutex<Vec<PlacedResource>>,
+    /// What goes back, later or at a refusal ([`super::give_back`]).
+    give_back: GiveBack,
     /// The build outputs' blocks no console allocator has.
     build_blocks: super::build_blocks::BuildBlocks,
     /// Dedicated GPU-written textures own their memory ([`Kind::Committed`]).
@@ -536,6 +541,8 @@ pub struct CategoryStats {
     /// Blocks less than a quarter used, and their free bytes.
     pub sparse_blocks: u64,
     pub sparse_free_bytes: u64,
+    /// Free bytes in the blocks that hold something.
+    pub part_free_bytes: u64,
 }
 
 impl Allocator {
@@ -575,7 +582,7 @@ impl Allocator {
             local_bytes: AtomicU64::new(0),
             dedicated_bytes: Default::default(),
             wake: Default::default(),
-            retired: Mutex::new(Vec::new()),
+            give_back: Default::default(),
             build_blocks: Default::default(),
             commits: AtomicBool::new(false),
         })
@@ -597,10 +604,14 @@ impl Allocator {
         self.pools[i].lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Bytes free inside the default-memory sampled-texture blocks. Two pool
-    /// locks for two reads: the memory reader, once a second.
-    pub fn free_texture_bytes(&self) -> u64 {
-        self.free_and_empty_bytes(HeapCategory::Textures).0 + self.free_and_empty_bytes(HeapCategory::Movable).0
+    /// Bytes free inside the default-memory sampled-texture blocks, and the
+    /// bytes of those blocks. Four pool locks: the memory reader, once a second.
+    pub fn texture_block_bytes(&self) -> (u64, u64) {
+        let pools = [HeapCategory::Textures, HeapCategory::Movable].into_iter().flat_map(|category| [SizeClass::Small, SizeClass::Medium].map(|size| (category, size)));
+        pools.fold((0, 0), |(free, held), (category, size)| {
+            let pool = self.pool(pool_index(HeapKind::Default, category, size));
+            (free + pool.free_bytes(), held + pool.blocks() as u64 * pool.block_bytes())
+        })
     }
 
     /// Bytes free inside the default-memory blocks of `category`, and those of
@@ -610,6 +621,10 @@ impl Allocator {
             let pool = self.pool(pool_index(HeapKind::Default, category, size));
             (free + pool.free_bytes(), empty + u64::from(pool.empty_blocks()) * pool.block_bytes())
         })
+    }
+
+    pub(super) fn give_back(&self) -> &GiveBack {
+        &self.give_back
     }
 
     pub(super) fn build_blocks(&self) -> &super::build_blocks::BuildBlocks {
@@ -721,18 +736,11 @@ impl Allocator {
         });
         // SAFETY: `desc` is an initialised C struct that outlives the call
         // and `heap` is a valid out slot.
-        let mut make = || enginehook_telemetry::zeroed!(at zero_site(class, category, backing), bytes, unsafe { self.device.CreateHeap(&desc, &mut heap as *mut Option<ID3D12Heap>) });
-        make()
-            .or_else(|error| {
-                // No memory left: what lies empty goes, and it is tried once more.
-                if !out_of_memory(&error) {
-                    return Err(error);
-                }
-                let given = self.give_back_now();
-                tracing::warn!(target: "enginehook::resource", ?class, bytes, given, "[alloc] no memory for a heap: the empty blocks were given back, tried again");
-                make()
-            })
+        enginehook_telemetry::zeroed!(at zero_site(class, category, backing), bytes, unsafe { self.device.CreateHeap(&desc, &mut heap as *mut Option<ID3D12Heap>) })
             .map_err(|error| {
+                if out_of_memory(&error) {
+                    return HEAP_NO_MEMORY;
+                }
                 tracing::error!(
                     target: "enginehook::resource",
                     hresult = format_args!("{:#010x}", error.code().0),
@@ -743,12 +751,10 @@ impl Allocator {
                 ALLOC_HEAP_CREATE
             })?;
         let heap = heap.ok_or(ALLOC_HEAP_CREATE)?;
-        // GPU-written memory stays on the card before streamed content:
-        // one priority per heap, set where the heap is made.
-        if class == HeapKind::Default && category.written() {
+        // What leaves the card last: one priority per heap, set where it is made.
+        if local(class) && let Some(priority) = category.holds().priority(bytes) {
             let pageable: ID3D12Pageable = heap.cast().map_err(|_| ALLOC_PRIORITY)?;
-            crate::residency::set_priority(&self.device, &pageable, D3D12_RESIDENCY_PRIORITY_HIGH)
-                .map_err(|_| ALLOC_PRIORITY)?;
+            crate::residency::set_priority(&self.device, &pageable, priority).map_err(|_| ALLOC_PRIORITY)?;
         }
         if local(class) {
             self.local_bytes.fetch_add(bytes, Ordering::Relaxed);
@@ -817,10 +823,11 @@ impl Allocator {
         let align = align.max(min_align(class, category, self.tight_buffers));
         let rounded = size.checked_next_multiple_of(align.min(PLACEMENT_ALIGN)).ok_or(RANGE_BAD_ALIGNMENT)?;
         if let Some(sc) = size_class(self.block_bytes, category, rounded, align) {
-            let pool = &self.pools[pool_index(class, category, sc)];
+            let index = pool_index(class, category, sc);
             let block_bytes = pool_block_bytes(self.block_bytes, (class, category, sc));
             let src = HeapMaker { a: self, class, category, block_bytes, asked: rounded };
-            let (a, block) = pool::alloc(pool, &src, rounded, align)?;
+            let wanted = Wanted { class, category, bytes: block_bytes, pool: Some(index) };
+            let (a, block) = self.with_memory(wanted, || pool::alloc(&self.pools[index], &src, rounded, align))?;
             super::trace::record(pool_index(class, category, sc) as u8, true, rounded, align, range_place(&a));
             count!(super::ALLOC, a.size);
             let kind = Kind::Pooled(a, sc);
@@ -853,7 +860,8 @@ impl Allocator {
         let block = enginehook_telemetry::timed!(
             super::HEAP_CREATE_CALLER_TIME,
             made_log::timed((Made::Own, class, category), rounded, heap_bytes, || {
-                self.create_block(class, category, heap_bytes, Backing::Dedicated)
+                let wanted = Wanted { class, category, bytes: heap_bytes, pool: None };
+                self.with_memory(wanted, || self.create_block(class, category, heap_bytes, Backing::Dedicated))
             })
         )?;
         self.dedicated_bytes[class_index(class)].fetch_add(heap_bytes, Ordering::Relaxed);
@@ -910,6 +918,7 @@ impl Allocator {
                     row.empty_blocks += st.empty_blocks;
                     row.sparse_blocks += st.sparse_blocks;
                     row.sparse_free_bytes += st.sparse_free_bytes;
+                    row.part_free_bytes += st.part_free_bytes;
                 }
                 if row.blocks != 0 {
                     out.push(row);
@@ -1144,8 +1153,8 @@ impl Allocator {
         self.check_class(class)?;
         let (desc, info) = enginehook_telemetry::timed!(super::ALLOCATION_INFO_TIME, self.allocation_info(category, desc, placement.cast()));
         if info.SizeInBytes == 0 || info.SizeInBytes == u64::MAX {
-            // A build with stand-in formats names the use of the format its card refuses.
-            let why = if crate::gpu_build::STAND_IN_TARGETS { crate::target_format::refused_use(&self.device, &desc) } else { None };
+            // A card with stand-in formats names the use of the format it refuses.
+            let why = if !crate::gpu_build::card().stand_ins.is_empty() { crate::target_format::refused_use(&self.device, &desc) } else { None };
             let why = why.unwrap_or(ALLOC_INVALID_DESC);
             self.refused(why, 0, class, &desc, placement, (0, info.Alignment, info.SizeInBytes));
             return Err(why);
@@ -1172,7 +1181,7 @@ impl Allocator {
             && let Err(error) = &made
             && out_of_memory(error)
         {
-            let given = self.give_back_now();
+            let given = self.free_unused(None).bytes;
             tracing::warn!(target: "enginehook::resource", bytes = info.SizeInBytes, given, "[alloc] no memory for a target: the empty blocks were given back, tried again");
             resource = None;
             made = create(allocation.heap(), allocation.offset(), &desc, &mut resource);
@@ -1290,36 +1299,6 @@ impl Allocator {
         crate::measure::va_check::name_destroyed(&resource);
         drop(resource);
         self.free(allocation)
-    }
-
-    /// [`Allocator::free_placed`] on the reserve thread, woken for it: for a
-    /// caller on a title thread, where the resource's release and an emptied
-    /// surplus block's heap release (a kernel video-memory free) do not
-    /// belong. The caller guarantees the same as for `free`: the GPU is done
-    /// with every item. The bytes count as used until the thread frees them.
-    /// Without the thread (tests) they wait for [`Allocator::free_retired`]
-    /// or the allocator's own drop.
-    pub fn free_later(&self, items: impl IntoIterator<Item = PlacedResource>) {
-        self.retired.lock().unwrap_or_else(PoisonError::into_inner).extend(items);
-        self.wake.wake();
-    }
-
-    /// Frees everything [`Allocator::free_later`] took so far: the reserve
-    /// thread, at each wake and tick.
-    pub(crate) fn free_retired(&self) {
-        self.free_now(std::mem::take(&mut *self.retired.lock().unwrap_or_else(PoisonError::into_inner)));
-    }
-
-    /// Frees `items` here: the reserve thread.
-    pub(super) fn free_now(&self, items: Vec<PlacedResource>) {
-        for item in items {
-            count!(super::RETIRED_FREE, item.allocation.size());
-            if let Err(why) = self.free_placed(item) {
-                // The range came from this allocator and is freed once: a
-                // bookkeeping defect, never a GPU hazard.
-                tracing::error!(why = why.name(), "retired range not returned");
-            }
-        }
     }
 }
 

@@ -42,19 +42,6 @@ const PAD_SIZE: usize = 0x4B0;
 static SEND: AtomicUsize = AtomicUsize::new(0);
 static FIRST_PAD: AtomicUsize = AtomicUsize::new(0);
 
-/// The right trigger of the title's first pad, 0 to 1 behind its dead zone;
-/// -1 where it cannot be read, as the PS5 build has it.
-pub(crate) fn right_trigger() -> f32 {
-    const RIGHT: usize = 0x4C;
-    let pad = FIRST_PAD.load(Ordering::Relaxed);
-    if pad == 0 {
-        return -1.0;
-    }
-    // SAFETY: the title's own pads, which are there as long as its image.
-    let pulled = unsafe { ((pad + RIGHT) as *const f32).read_volatile() };
-    if pulled.is_finite() { pulled.clamp(-1.0, 1.0) } else { -1.0 }
-}
-
 /// Which of the title's pads `pad` is, given the first of them.
 fn player_of(pad: usize, first: usize) -> Option<usize> {
     let offset = pad.checked_sub(first)?;

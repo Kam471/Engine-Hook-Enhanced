@@ -77,6 +77,24 @@ pub fn sealed_tag(path: &Path) -> Result<Option<u64>, Refusal> {
     }
 }
 
+/// The payload of the blob at `path`, whatever its tag, for a reader that must
+/// change nothing: `None` when there is no file or a damaged one, which stays.
+pub fn peek_sealed(path: &Path) -> Result<Option<Vec<u8>>, Refusal> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(CACHE_IO),
+    };
+    if bytes.len() < SEALED_HEADER_LEN {
+        return Ok(None);
+    }
+    let tag = u64_at(&bytes, 16);
+    Ok(match verify(bytes, tag) {
+        Sealed::Payload(payload) => Some(payload),
+        Sealed::Missing | Sealed::Stale | Sealed::Corrupt => None,
+    })
+}
+
 fn verify(mut bytes: Vec<u8>, tag: u64) -> Sealed {
     if bytes.len() < SEALED_HEADER_LEN || bytes[..8] != SEALED_MAGIC {
         return Sealed::Corrupt;

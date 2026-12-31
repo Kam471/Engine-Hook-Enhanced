@@ -1,7 +1,7 @@
 //! The code the title-capacity rows install. Pure byte builders: the
 //! installer places them; the tests read them.
 
-use crate::cpu_heaps::far_jump;
+pub(super) use crate::cpu_heaps::far_jump;
 
 use super::plan::{Count, FULL_SITE, R4_SITE, Records, SLOT_ALLOC_SITE};
 
@@ -52,7 +52,7 @@ pub fn descriptor_count_stub(register: Count, count: usize, shift: u8) -> Vec<u8
 /// [r9]`), `ret; fail: jmp [empty]`. `r9` is the allocator's own scratch. At
 /// `fail` the stack is as at a function entry.
 pub fn slot_alloc_stub(live: Option<usize>, empty: usize) -> Vec<u8> {
-    let count = live.map_or_else(Vec::new, |live| slot_count(0x01, live));
+    let count = live.map_or_else(Vec::new, |live| slot_count(live));
     let mut stub = SLOT_ALLOC_SITE[..6].to_vec();
     stub.extend_from_slice(&[0x4D, 0x85, 0xC0, 0x74, count.len() as u8 + 1]);
     stub.extend_from_slice(&count);
@@ -61,24 +61,11 @@ pub fn slot_alloc_stub(live: Option<usize>, empty: usize) -> Vec<u8> {
     stub
 }
 
-/// The slot release's start in the measuring build (call stub, in place of
-/// `mov rax, rcx; sub rax, [base]`): the same through `r9` (`mov r9, base;
-/// sub rax, [r9]`), then one locked subtract from `live`, `ret`. The title
-/// writes `r9` and the flags before it reads them.
-pub fn slot_free_stub(base: usize, live: usize) -> Vec<u8> {
-    let mut stub = vec![0x48, 0x89, 0xC8, 0x49, 0xB9];
-    stub.extend_from_slice(&(base as u64).to_le_bytes());
-    stub.extend_from_slice(&[0x49, 0x2B, 0x01]);
-    stub.extend_from_slice(&slot_count(0x09, live));
-    stub.push(0xC3);
-    stub
-}
-
-/// `mov r9, live; lock inc|dec qword [r9]`.
-fn slot_count(modrm: u8, live: usize) -> Vec<u8> {
+/// `mov r9, live; lock inc qword [r9]`.
+fn slot_count(live: usize) -> Vec<u8> {
     let mut code = vec![0x49, 0xB9];
     code.extend_from_slice(&(live as u64).to_le_bytes());
-    code.extend_from_slice(&[0xF0, 0x49, 0xFF, modrm]);
+    code.extend_from_slice(&[0xF0, 0x49, 0xFF, 0x01]);
     code
 }
 
@@ -143,11 +130,11 @@ pub fn aimed_ref(bytes: &[u8], disp_at: usize, disp: i32) -> Vec<u8> {
     new
 }
 
-/// `mov eax, contexts` in place of the pool maker's five-byte call of the
+/// `mov eax, count` in place of a pool maker's five-byte call of the
 /// configuration lookup: the call's one result is `eax`, and the maker reads
 /// no other volatile register after it: it sets `ecx`, `dl` and `esi` itself.
-pub fn job_contexts(contexts: u32) -> Vec<u8> {
+pub fn pool_count(count: u32) -> Vec<u8> {
     let mut code = vec![0xB8];
-    code.extend(contexts.to_le_bytes());
+    code.extend(count.to_le_bytes());
     code
 }

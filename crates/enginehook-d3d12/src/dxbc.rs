@@ -15,7 +15,6 @@ impl FourCC {
     pub const PSV0: FourCC = FourCC(*b"PSV0");
     pub const ISG1: FourCC = FourCC(*b"ISG1");
     pub const OSG1: FourCC = FourCC(*b"OSG1");
-    pub const PSG1: FourCC = FourCC(*b"PSG1");
     pub const SFI0: FourCC = FourCC(*b"SFI0");
 }
 

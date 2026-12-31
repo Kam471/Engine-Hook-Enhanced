@@ -7,7 +7,7 @@ pub const CACHE_WRITER_BACKLOG: Refusal = Refusal::new("cache-writer-backlog");
 /// A stored entry failed its checksum or length check. It is never served and
 /// is removed from the index so the fill path rewrites it.
 pub const CACHE_ENTRY_CORRUPT: Refusal = Refusal::new("cache-entry-corrupt");
-/// `index.bin` is damaged or from another layout; the cache folder is rebuilt.
+/// `index.bin` is damaged or from another layout; the packs stay as they are.
 pub const CACHE_INDEX_CORRUPT: Refusal = Refusal::new("cache-index-corrupt");
 /// A host I/O operation on the cache folder failed.
 pub const CACHE_IO: Refusal = Refusal::new("cache-io");
@@ -18,6 +18,13 @@ pub const CACHE_DISK_FULL: Refusal = Refusal::new("cache-disk-full");
 pub const CACHE_LAYOUT_UNKNOWN: Refusal = Refusal::new("cache-layout-unknown");
 /// A manifest file could not be parsed or written.
 pub const CACHE_MANIFEST_INVALID: Refusal = Refusal::new("cache-manifest-invalid");
+/// A kind's folder holds data, neither its manifests nor its name say whose it is,
+/// and its converter did not find it out first ([`crate::Unnamed`]). Nothing in it
+/// was changed; the log names it.
+pub const CACHE_IDENTITY_LOST: Refusal = Refusal::new("cache-identity-lost");
+/// A kind's manifest is there and could not be read (another program holds it,
+/// or the disk fails), and the other one does not say whose the folder is.
+pub const CACHE_IDENTITY_UNREAD: Refusal = Refusal::new("cache-identity-unread");
 /// A key field does not fit its packed width.
 pub const CACHE_KEY_RANGE: Refusal = Refusal::new("cache-key-range");
 /// The entry names a codec the caller did not supply.
@@ -46,7 +53,7 @@ pub const GDEFLATE_COMPRESS_FAILED: Refusal = Refusal::new("gdeflate-compress-fa
 pub const CACHE_OLD_LAYOUT: Refusal = Refusal::new("cache-old-layout");
 /// The asset store's manifest is damaged or from another format version.
 pub const CACHE_STORE_CORRUPT: Refusal = Refusal::new("cache-store-corrupt");
-/// A damaged asset store manifest was replaced from its copy (a log name:
+/// A damaged or missing asset store manifest was replaced from its copy (a log name:
 /// nothing is lost).
 pub const CACHE_MANIFEST_RESTORED: Refusal = Refusal::new("cache-manifest-restored");
 /// The asset data file is not the length its manifest names: it is not valid.

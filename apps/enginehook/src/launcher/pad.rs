@@ -9,6 +9,7 @@
 //! behind [`Pads`] so that the tests can script a pad. While the window is
 //! not in front, and before the game starts, the reader rests.
 
+use enginehook_pads::settings::Mode;
 use enginehook_pads::{DeskFamily, DeskPads};
 
 use super::scene::{Family, Way};
@@ -28,7 +29,7 @@ pub(super) struct Seen {
 pub(super) trait Pads {
     /// The pads that are connected now. `sony`, `others`: the player's
     /// choices for PlayStation pads read directly and for the other pads.
-    fn read(&mut self, sony: bool, others: bool) -> Vec<Seen>;
+    fn read(&mut self, sony: Mode, others: bool) -> Vec<Seen>;
     /// Nothing is read until the next [`Pads::read`]: the window is not in
     /// front, or the game starts.
     fn rest(&mut self);
@@ -158,11 +159,11 @@ impl Reader {
 /// The host's reader, alive only between a reading and the next rest.
 #[derive(Default)]
 pub(super) struct Desk {
-    pads: Option<(DeskPads, bool, bool)>,
+    pads: Option<(DeskPads, Mode, bool)>,
 }
 
 impl Pads for Desk {
-    fn read(&mut self, sony: bool, others: bool) -> Vec<Seen> {
+    fn read(&mut self, sony: Mode, others: bool) -> Vec<Seen> {
         if self.pads.as_ref().is_some_and(|(_, s, o)| (*s, *o) != (sony, others)) {
             // One reader at a time: the old one goes before the new one comes.
             self.pads = None;

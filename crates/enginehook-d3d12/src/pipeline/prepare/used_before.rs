@@ -23,9 +23,9 @@ use enginehook_cache::pipeline_logs::{Opened, Used, Writer};
 use enginehook_cache::{Sealed, read_sealed};
 use enginehook_core::pipelines::Form;
 
-use super::precreate::LIST_KIND;
 use super::precreate::list::{self, Id, List, Record};
-use super::super::{stage::{stage_key, stage_store}, variant::variants};
+use super::super::{stage::stage_key, variant::variants};
+use super::folders;
 
 /// The mark of a finished takeover.
 pub(in crate::pipeline) const TAKEN: &str = "uses-by-recipe";
@@ -39,7 +39,7 @@ type Keys = HashSet<u128, foldhash::fast::RandomState>;
 
 /// The names in the old file under `root`; none without one.
 fn old_file(root: &Path) -> Vec<u128> {
-    match read_sealed(&root.join(LIST_KIND).join(OLD), OLD_TAG) {
+    match read_sealed(&folders::lists(root).join(OLD), OLD_TAG) {
         Ok(Sealed::Payload(bytes)) => bytes.as_chunks::<16>().0.iter().map(|id| u128::from_le_bytes(*id)).collect(),
         Ok(Sealed::Missing | Sealed::Stale | Sealed::Corrupt) => Vec::new(),
         Err(refusal) => {
@@ -93,7 +93,7 @@ pub(in crate::pipeline) fn take_over(root: &Path, writer: &Writer, opened: &mut 
     let ended = || -> io::Result<Used> {
         let named = |refusal: enginehook_contract::refusal::Refusal| io::Error::other(refusal.name());
         writer.flush_until(Instant::now() + LONG).map_err(named)?;
-        let used = Used::read(&stage_store::folder(root))?;
+        let used = Used::read(&folders::store(root))?;
         writer.mark(TAKEN);
         writer.flush_until(Instant::now() + LONG).map_err(named)?;
         Ok(used)

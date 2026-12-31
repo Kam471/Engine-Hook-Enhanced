@@ -249,7 +249,10 @@ fn the_block_keeps_the_engine_bookkeeping() {
     ring[0] = entries.as_mut_ptr() as u64;
     ring[2] = 4; // capacity at +16
     let mut job = vec![0u8; 0x90];
-    let next_job = 0x5150usize;
+    // The next job of the list: the limit may read it, should this one take long.
+    let next = [0u64; 0x12];
+    let next_job = next.as_ptr() as usize;
+    let frame = Box::new(7u32);
     let job_ptr = job.as_mut_ptr();
     // SAFETY: a local 0x90-byte job.
     unsafe {
@@ -275,11 +278,14 @@ fn the_block_keeps_the_engine_bookkeeping() {
         texture_update: 0,
         slot_construct: 0,
         submit: 0,
+        job_append: 0,
         descriptor_init: 0,
         resource_replace: 0,
         page_locks: 0,
         lock_acquire: 0,
         lock_release: 0,
+        frame: &*frame as *const u32 as usize,
+        gate: 0x88,
     }));
     // The pending head's first qword is the next job.
     assert_eq!(block(job_ptr), 42);

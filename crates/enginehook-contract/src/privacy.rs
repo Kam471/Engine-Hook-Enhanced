@@ -27,10 +27,10 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 
 pub use filter::Filter;
 
-/// EngineHook's own folder (settings, logs, default caches and saves).
+/// EngineHook's own folder (settings, logs, by default the game data and the saves).
 pub const DATA: &str = "<data>";
-/// The cache folder, wherever it is.
-pub const CACHE: &str = "<cache>";
+/// The game data folder, when it is not in EngineHook's own.
+pub const GAME_DATA: &str = "<game-data>";
 /// The saves folder, wherever it is.
 pub const SAVES: &str = "<saves>";
 /// The game's folder.
@@ -62,7 +62,7 @@ pub const ARG: &str = "<arg>";
 
 /// Every token, in the order of the table in `docs/debugging.md`.
 pub const TOKENS: [&str; 16] =
-    [DATA, CACHE, SAVES, GAME, EXE, WINDOWS, USER, PATH, PC, HOST, IP, MAC, MAIL, ID, DEVICE, ARG];
+    [DATA, GAME_DATA, SAVES, GAME, EXE, WINDOWS, USER, PATH, PC, HOST, IP, MAC, MAIL, ID, DEVICE, ARG];
 
 /// The personal values of this machine.
 #[derive(Clone, Debug, Default)]

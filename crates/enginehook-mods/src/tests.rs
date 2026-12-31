@@ -2,6 +2,7 @@ use std::path::Path;
 
 use crate::layout::{Layer, Shape, safe_relative};
 use crate::manifest::{Manifest, Target, normalize_id, version_triple};
+use crate::texts::{self, Said};
 use crate::{Mode, Status, held, json, scan};
 
 fn put(root: &Path, rel: &str, text: &str) {
@@ -117,6 +118,7 @@ fn what_is_not_content_is_left_out_by_name() {
     put(&mods, "broken/mod.json", "{ not json");
     put(&mods, "broken/data/common/a.xml", "x");
     put(&mods, "parked.disabled/data/common/a.xml", "x");
+    put(&mods, "loose.exe", "code");
     put(&mods, "loose.dll", "code");
     put(&mods, ".hidden/data/common/a.xml", "x");
     let s = scan(&mods, &target(), &ALL);
@@ -129,7 +131,8 @@ fn what_is_not_content_is_left_out_by_name() {
     assert_eq!(status("parked.disabled"), Status::Parked);
     assert_eq!(s.mods.len(), 6);
     assert!(s.index.is_empty() && s.order.is_empty());
-    assert!(s.sentences().iter().any(|l| l.starts_with("\"loose.dll\" in the mods folder is a program")));
+    assert!(s.sentences().iter().any(|l| l.starts_with("\"loose.exe\" in the mods folder is a program")));
+    assert!(!s.sentences().iter().any(|l| l.contains("loose.dll")), "the program lists it");
     for line in s.sentences() {
         assert!(!line.contains('{'), "an unfilled sentence: {line}");
     }
@@ -148,6 +151,37 @@ fn a_layer_that_is_not_served_is_said_and_stays_out_of_the_table() {
     let s = scan(&mods, &target(), &Mode { unpack: false, no_mods: false, served: &[] });
     assert_eq!((s.mods[0].status, s.order.len(), s.index.is_empty()), (Status::NotYet, 0, true));
     assert_eq!(crate::report::log_lines(&s)[0], "mods: 0 in use of 1 found");
+}
+
+#[test]
+fn a_mod_without_a_file_left_is_not_in_use_and_one_with_some_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let mods = dir.path().join("mods");
+    put(&mods, "a-good/data/common/a.meta", "a");
+    put(&mods, "b-some/data/common/bad.meta", "b");
+    put(&mods, "b-some/data/common/b.meta", "b");
+    put(&mods, "c-none/data/common/a.meta", "bad");
+    put(&mods, "c-none/data/common/bad.meta", "bad");
+    put(&mods, "d-later/data/common/bad.meta", "bad");
+    put(&mods, "d-later/stream/car.zft", "model");
+    let mut s = scan(&mods, &target(), &Mode { unpack: false, no_mods: false, served: &[Layer::Data] });
+    assert_eq!((s.order.len(), s.conflicts.len()), (4, 2));
+    s.set_aside(&[Layer::Data], |_, m, file| {
+        let bad = file.layer == Layer::Data && (file.key.ends_with("bad.meta") || m.folder == "c-none");
+        bad.then(|| Said::new(texts::DATA_NOT_READ).with("mod", m.shown()).with("file", file.key.clone()).with("what", "bad"))
+    });
+    let status: Vec<Status> = s.mods.iter().map(|m| m.status).collect();
+    assert_eq!(status, [Status::Active, Status::Active, Status::NoFileLeft, Status::NotYet]);
+    assert_eq!(s.active().map(|m| m.folder.as_str()).collect::<Vec<_>>(), ["a-good", "b-some"]);
+    // A file that is not used does not hide the one of an earlier mod.
+    assert_eq!((s.index.data.len(), s.index.data["common/a.meta"].owner, s.conflicts.len()), (2, 0, 0));
+    assert_eq!([s.state_of(0), s.state_of(1), s.state_of(2)].map(|s| s.sentence()), ["Used, number 1 of 2 in the order", "Used, number 2 of 2 in the order", "Not used"]);
+    assert_eq!((s.mods[1].said.len(), s.mods[2].said.len()), (1, 3));
+    assert!(s.mods[2].said[0].sentence().contains("none of its files"));
+    let log = crate::report::log_lines(&s);
+    assert_eq!(log[0], "mods: 2 in use of 4 found");
+    assert!(log.contains(&"mods: skip id=\"c-none\" folder=\"c-none\" status=no_file_left".to_owned()), "{log:?}");
+    assert!(crate::report::json_text(&s, &target(), &[]).contains("no_file_left"));
 }
 
 #[test]
@@ -176,6 +210,14 @@ fn a_game_that_does_not_end_in_order_holds_every_mod_off() {
     assert!(s.held && s.index.is_empty());
     assert_eq!(s.mods[0].status, Status::Held);
     assert_eq!(s.notes[0].text.name, "mods.held");
+    // What the next start will do is known before it: the mark of a game that
+    // runs is not yet one that stopped, and looking changes nothing.
+    held::release(&mods).unwrap();
+    held::starting(&mods, &["one".into()]).unwrap();
+    assert!(crate::preview(&mods, &target(), &Layer::ALL, false).held);
+    assert!(!crate::preview(&mods, &target(), &Layer::ALL, true).held);
+    assert!(held::is_marked(&mods) && !held::is_held(&mods));
+    held::settle(&mods).unwrap();
     held::release(&mods).unwrap();
     assert_eq!(scan(&mods, &target(), &ALL).mods[0].status, Status::Active);
     // One start without mods keeps the choices.

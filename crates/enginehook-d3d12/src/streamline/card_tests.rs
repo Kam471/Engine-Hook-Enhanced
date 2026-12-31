@@ -298,10 +298,9 @@ fn dlss_and_generated_frames_on_the_card() {
                 chain.call(0, chain.tearing_supported()).unwrap().make().expect("a present of its own");
             }
             if id % 30 == 29 {
-                eprintln!("after frame {id}: shown for one {:?}", generation::shown_for_one());
+                eprintln!("after frame {id}: generating {}", generation::generating());
             }
         }
-        eprintln!("generating: {}, shown for one: {:?}", generation::generating(), generation::shown_for_one());
         assert!(generation::generating(), "switched on, and eight frames of grace held it on");
         // SAFETY: a live device.
         unsafe { open.device().GetDeviceRemovedReason() }.expect("the device is still there");

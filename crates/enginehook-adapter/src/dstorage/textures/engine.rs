@@ -33,6 +33,7 @@ pub const SLOT_REQUEST: Refusal = Refusal::new("texture-stream-slot-view-request
 
 /// Engine facts decoded from the verified site rows (absolute addresses).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(Default))]
 pub struct Facts {
     pub layout_table: usize,
     /// The qword holding the slot table pointer.
@@ -53,6 +54,8 @@ pub struct Facts {
     /// `(key, desc)`, answers the slot's record or 0.
     pub slot_construct: usize,
     pub submit: usize,
+    /// Adds one texture's change of level to the frame's job.
+    pub job_append: usize,
     pub descriptor_init: usize,
     /// `(rec, 0)` hands `rec+0x20` to the engine's deferred release list
     /// (`residency::defer_release`).
@@ -62,6 +65,10 @@ pub struct Facts {
     /// Re-entrant for the thread that holds the lock.
     pub lock_acquire: usize,
     pub lock_release: usize,
+    /// The number of the title's frame, one more at each frame close.
+    pub frame: usize,
+    /// Offset in a job of the frame from which the drain may take it.
+    pub gate: usize,
 }
 
 /// The engine's lock of one page record, held until dropped. Whoever holds it

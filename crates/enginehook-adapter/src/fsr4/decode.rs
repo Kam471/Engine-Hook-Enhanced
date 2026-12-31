@@ -175,6 +175,18 @@ impl DispatchFacts {
     }
 }
 
+/// `enableSharpening` (a byte) and `sharpness` (`f32`, 0 to 1).
+const SHARPEN_AT: usize = 0x188;
+const SHARPNESS_AT: usize = 0x18C;
+
+/// Turns FSR's own sharpening on at `strength`; `None` leaves the description as
+/// the title wrote it.
+pub fn sharpen(desc: &mut [u8; DISPATCH_UPSCALE_SIZE], strength: Option<f32>) {
+    let Some(strength) = strength else { return };
+    desc[SHARPEN_AT] = 1;
+    desc[SHARPNESS_AT..SHARPNESS_AT + 4].copy_from_slice(&strength.to_le_bytes());
+}
+
 /// Reads a dispatch description ([`dispatch_known`] accepted its header).
 pub fn dispatch_facts(desc: &[u8; DISPATCH_UPSCALE_SIZE]) -> DispatchFacts {
     let word = |at: usize| u32::from_le_bytes([desc[at], desc[at + 1], desc[at + 2], desc[at + 3]]);
@@ -189,7 +201,7 @@ pub fn dispatch_facts(desc: &[u8; DISPATCH_UPSCALE_SIZE]) -> DispatchFacts {
         vector_scale: [float(0x170), float(0x174)],
         render: [word(0x178), word(0x17C)],
         output: [word(0x180), word(0x184)],
-        sharpness: (desc[0x188] != 0).then(|| float(0x18C)),
+        sharpness: (desc[SHARPEN_AT] != 0).then(|| float(SHARPNESS_AT)),
         frame_time: float(0x190),
         pre_exposure: float(0x194),
         reset: desc[DISPATCH_RESET_AT] != 0,

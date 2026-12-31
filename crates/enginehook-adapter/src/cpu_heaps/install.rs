@@ -8,7 +8,7 @@ use enginehook_seam::install::{self, Names};
 use enginehook_seam::sitetable::{ImageIdentity, SiteEntry, SiteTable};
 use enginehook_seam::{DetourError, call_site, call_stub, call_target, patch};
 
-use super::{Commit, SEAM, arena_alloc, arena_free, first_use, on_demand};
+use super::{Commit, SEAM, arena_alloc, arena_free, first_use, on_demand, room};
 
 /// The site rows, compiled in next to the code that gives them meaning.
 const ROWS: &str = include_str!("../../sites/cpu-heaps.toml");
@@ -23,6 +23,8 @@ const BLOCK_SITES: usize = 1;
 /// The constructor call of the heap that waits for its first block.
 const CONSTRUCT_SITES: usize = 1;
 const TEARDOWN_SITES: usize = 9;
+/// The size of the main heap.
+const SIZE_SITES: usize = 1;
 
 const BAD_TABLE: Refusal = Refusal::new("cpu-heap-site-table");
 const BAD_IMAGE: Refusal = Refusal::new("cpu-heap-image-mismatch");
@@ -62,6 +64,9 @@ enum Form {
     RangeJump { to: usize },
     /// A 6-byte `call [rip+disp]` replaced by `call rel32; nop` to `arena_free`.
     Teardown,
+    /// The size of the title's main heap in its table, made `size` where the PC
+    /// has the room ([`room`]); the objects (RVAs) of that heap and of slot 5's.
+    Size { size: u64, heaps: [usize; 2] },
 }
 
 struct Row<'a> {
@@ -129,6 +134,14 @@ fn decode(entry: &SiteEntry) -> Result<Row<'_>, Refusal> {
             }
             Form::Teardown
         }
+        Some("arena-size") => {
+            let title: [u8; 8] = entry.bytes.as_slice().try_into().map_err(|_| BAD_ROW)?;
+            let size = int(entry, "size").ok_or(BAD_ROW)? as u64;
+            if int(entry, "slot") != Some(0) || !room::may_be(u64::from_le_bytes(title), size) {
+                return Err(BAD_ROW);
+            }
+            Form::Size { size, heaps: [int(entry, "heap_rva").ok_or(BAD_ROW)?, int(entry, "second_rva").ok_or(BAD_ROW)?] }
+        }
         _ => return Err(BAD_ROW),
     };
     Ok(Row {
@@ -184,6 +197,11 @@ unsafe fn apply(image_base: usize, row: &Row<'_>) -> Result<Vec<u8>, Refusal> {
                 call_stub(at, row.bytes, &far_jump(arena_free as *const () as usize))
                     .map_err(detour_failed)?;
             }
+            Form::Size { size, .. } => {
+                if room::there_is() {
+                    patch(at, row.bytes, &size.to_le_bytes()).map_err(detour_failed)?;
+                }
+            }
         }
         Ok(std::slice::from_raw_parts(at as *const u8, row.bytes.len()).to_vec())
     }
@@ -231,6 +249,10 @@ fn complete(rows: &[Row<'_>]) -> Result<(), Refusal> {
     if teardowns != TEARDOWN_SITES {
         missing.push(format!("indirect-call-redirect rows={teardowns} want={TEARDOWN_SITES}"));
     }
+    let sizes = rows.iter().filter(|row| matches!(row.form, Form::Size { .. })).count();
+    if sizes != SIZE_SITES {
+        missing.push(format!("arena-size rows={sizes} want={SIZE_SITES}"));
+    }
     if missing.is_empty() {
         return Ok(());
     }
@@ -275,6 +297,7 @@ pub fn install_table(
             Form::HeapConstruct { construct, table, allocate } => {
                 first_use::set_engine(image_base + construct, image_base + allocate, image_base + table);
             }
+            Form::Size { heaps, .. } => room::set_heaps(heaps.map(|rva| image_base + rva)),
             _ => {}
         }
     }

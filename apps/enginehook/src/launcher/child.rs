@@ -8,7 +8,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
-use super::last_error::{code_text, last_error};
+use super::last_error::{code_text, last_error, with_code_mods};
 use super::session::Kind;
 
 /// The program's console, when it is a console program: none to see.
@@ -81,7 +81,7 @@ impl Failure {
 
 /// The child's command: the game, the benchmark, or the preparation alone for
 /// the game's executable `game` ([`Kind::Clean`]: with an empty driver cache
-/// first). No standard streams: the log has everything, and a question at a
+/// first), or the converted files packed again, which needs no `game`. No standard streams: the log has everything, and a question at a
 /// console nobody sees would wait for ever.
 pub(super) fn command(program: &Path, kind: Kind, game: &Path, options: &[(String, String)]) -> Command {
     let mut command = Command::new(program);
@@ -90,6 +90,7 @@ pub(super) fn command(program: &Path, kind: Kind, game: &Path, options: &[(Strin
         Kind::Benchmark => command.arg("benchmark"),
         Kind::Prepare => command.arg("prewarm").arg(game),
         Kind::Clean => command.arg("prewarm").arg(game).arg("--fresh-driver-cache"),
+        Kind::Repack => command.arg("repack"),
     };
     command.envs(options.iter().map(|(k, v)| (k, v)));
     if let Some(folder) = program.parent() {
@@ -134,7 +135,7 @@ impl Running {
             Ok(status) if status.success() => Ended::Normal,
             status => {
                 let log = crate::play::log_of(&self.logs, pid);
-                let line = log.as_deref().and_then(tail).as_deref().and_then(last_error);
+                let line = log.as_deref().and_then(tail).and_then(|text| Some(with_code_mods(last_error(&text)?, &text)));
                 Ended::Failed(Failure { during: During::Game, code: code_text(status.ok().and_then(|s| s.code())), line, log })
             }
         }
@@ -176,6 +177,7 @@ mod tests {
         assert_eq!(alone(Kind::Benchmark).get_args().collect::<Vec<_>>(), ["benchmark"]);
         assert_eq!(alone(Kind::Prepare).get_args().collect::<Vec<_>>(), ["prewarm", r"D:\My game\game.exe"]);
         assert_eq!(alone(Kind::Clean).get_args().collect::<Vec<_>>(), ["prewarm", r"D:\My game\game.exe", "--fresh-driver-cache"]);
+        assert_eq!(alone(Kind::Repack).get_args().collect::<Vec<_>>(), ["repack"]);
     }
 
     #[test]

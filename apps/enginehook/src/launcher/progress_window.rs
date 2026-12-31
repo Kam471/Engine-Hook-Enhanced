@@ -20,6 +20,7 @@ use super::canvas::{Canvas, Rect, px, wide};
 use super::page_prepare::{self, Preparing};
 use super::scene::{Hot, Id, Scene};
 use super::window;
+use crate::progress::load::Load;
 use crate::progress::{self, Snapshot};
 
 const TITLE: &str = "EngineHook: preparing the game";
@@ -62,8 +63,10 @@ struct State {
     canvas: Option<Canvas>,
     hot: Hot,
     skipped: bool,
+    why: bool,
     finish: Arc<AtomicBool>,
     now: fn() -> Option<Snapshot>,
+    load: fn() -> Option<Load>,
     /// The animation's frame, and whether Windows lets things move.
     frame: u32,
     motion: fn() -> bool,
@@ -71,7 +74,7 @@ struct State {
 
 impl State {
     fn new(finish: Arc<AtomicBool>) -> State {
-        State { hwnd: std::ptr::null_mut(), dpi: 96, canvas: None, hot: Hot::default(), skipped: false, finish, now: progress::snapshot, frame: 0, motion: window::animations }
+        State { hwnd: std::ptr::null_mut(), dpi: 96, canvas: None, hot: Hot::default(), skipped: false, why: false, finish, now: progress::snapshot, load: progress::load_now, frame: 0, motion: window::animations }
     }
 
     fn scene(&self) -> Scene {
@@ -79,7 +82,7 @@ impl State {
         let mut s = Scene::new(self.hot);
         // This window lives only while its process prepares.
         s.phase = (self.motion)().then_some(self.frame);
-        let view = Preparing { at: at.as_ref(), stopping: false, skipped: self.skipped };
+        let view = Preparing { at: at.as_ref(), stopping: false, skipped: self.skipped, load: (self.load)(), chosen: enginehook_settings::hub::settings().conversion_threads, why: self.why };
         page_prepare::build(&view, &mut s, Rect::new(EDGE, EDGE, WIDTH - 2 * EDGE, page_prepare::HEIGHT));
         s
     }
@@ -95,6 +98,8 @@ impl State {
                 self.skipped = true;
                 progress::ask_skip();
             }
+            Id::Why => self.why = !self.why,
+            Id::Share(share) => progress::choose_processors(share.threads(page_prepare::processors())),
             Id::Stop => {
                 // SAFETY: this thread's own window; closed once this returns.
                 unsafe { wm::PostMessageW(self.hwnd, wm::WM_CLOSE, 0, 0) };

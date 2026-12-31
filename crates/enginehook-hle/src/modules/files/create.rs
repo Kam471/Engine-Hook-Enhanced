@@ -26,6 +26,8 @@ pub extern "system" fn CreateFileW(
     );
     if handle == INVALID_HANDLE_VALUE {
         failed::win32("CreateFileW", Asked::Open, || failed::shown(p.ptr()));
+    } else {
+        super::originals::opened(handle, || with_nul(p.ptr()));
     }
     handle
 }
@@ -85,6 +87,8 @@ pub extern "system" fn CreateFileA(
     };
     if handle == INVALID_HANDLE_VALUE {
         failed::win32("CreateFileA", Asked::Open, || failed::shown_narrow(host.as_deref(), path));
+    } else {
+        super::originals::opened(handle, || host.clone().or_else(|| narrow_wide(path)).unwrap_or_default());
     }
     handle
 }
@@ -126,6 +130,8 @@ pub extern "system" fn CreateFile2(
     );
     if handle == INVALID_HANDLE_VALUE {
         failed::win32("CreateFile2", Asked::Open, || failed::shown(p.ptr()));
+    } else {
+        super::originals::opened(handle, || with_nul(p.ptr()));
     }
     handle
 }

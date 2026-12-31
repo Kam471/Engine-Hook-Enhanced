@@ -14,9 +14,9 @@ use crate::console::list::tests::{as_this, drop_proven, live_list};
 use crate::console::list::{work, This};
 use crate::resource::buffer::committed_buffer;
 
-#[path = "../../../build_replacements.rs"]
+#[path = "../../../build_dxc.rs"]
 #[allow(dead_code)]
-mod table;
+mod compiler;
 
 const SIDE: u32 = 64;
 /// Bytes of a read-back row: the D3D12 row pitch, 64 pixels of 4 bytes.
@@ -132,18 +132,18 @@ struct Scene {
     heap: ID3D12DescriptorHeap,
 }
 
-fn compiled(source: &str, stage: u8) -> Vec<u8> {
-    let dxc = table::find_dxc().expect("the pinned dxc (docs/building.md)");
+fn compiled(source: &str, profile: &str) -> Vec<u8> {
+    let dxc = compiler::find_dxc().expect("the pinned dxc (docs/building.md)");
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("shader.hlsl");
     std::fs::write(&path, source).unwrap();
-    table::compile(&dxc, &path, stage, &dir.path().join("shader.dxil")).unwrap()
+    compiler::compile(&dxc, &path, profile, &dir.path().join("shader.dxil")).unwrap()
 }
 
 impl Scene {
     fn new() -> Self {
         let device = crate::texture::gpu_detile::tests::warp_device();
-        let (mesh, pixel) = (compiled(MESH, 7), compiled(PIXEL, 6));
+        let (mesh, pixel) = (compiled(MESH, "ms_6_6"), compiled(PIXEL, "ps_6_6"));
         let code = |b: &[u8]| D3D12_SHADER_BYTECODE { pShaderBytecode: b.as_ptr().cast(), BytecodeLength: b.len() };
         let mut formats = [DXGI_FORMAT::default(); 8];
         formats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;

@@ -1,12 +1,15 @@
 //! Streamed textures: the title's texture jobs loaded from the converted store
 //! straight into video memory, and what stays resident of them.
 
+pub mod admission;
 pub mod ahead;
 pub mod block;
 pub(super) mod capture;
+mod cold;
 pub mod compact;
 pub mod engine;
 pub mod finalise;
+pub mod frame_limit;
 pub mod given_up;
 pub mod load;
 pub mod residency;
@@ -32,6 +35,15 @@ enginehook_telemetry::counters! {
     pub STREAM_LOADS = "texture-stream/loads";
     // Re-upgrades of mips already resident: no read, decode or upload.
     pub STREAM_RESIDENT = "texture-stream/resident";
+    // Raises whose slot held a part of what the engine reads (units: levels,
+    // in every slice, that were not read again).
+    pub STREAM_HELD = "texture-stream/held-levels";
+    // Frames whose next group was put off (`frame_limit`; units: groups that
+    // were waiting), frames where it was not because too many were waiting,
+    // and groups put off that a drain which takes everything ran at once.
+    pub STREAM_PUT_OFF = "texture-stream/put-off";
+    pub STREAM_NOT_PUT_OFF = "texture-stream/not-put-off-queue-full";
+    pub STREAM_RUN_AT_ONCE = "texture-stream/put-off-run-at-once";
     pub STREAM_REFUSED = "texture-stream/refused";
     pub STREAM_FINAL_A = "texture-stream/finalise-first";
     pub STREAM_FINAL_B = "texture-stream/finalise-prefix";

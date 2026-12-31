@@ -1,5 +1,5 @@
 use super::{Found, NO_FSR4, OWN_REFUSED, Undecided};
-use crate::model::{Field, FpsCap, Fsr4Model, InternalResolution, Settings, TextureDetail, Upscaler, fsr4_render};
+use crate::model::{Field, FpsCap, Fsr4Model, InternalResolution, Settings, Share, Upscaler, fsr4_render};
 use crate::{file, hub};
 
 use InternalResolution::{P1080, P1440, P2160, P2880};
@@ -43,6 +43,7 @@ fn a_first_start_follows_the_monitor_and_the_card() {
                 upscaler: Upscaler::Native,
                 render_scale: 67,
                 fsr4_model: Fsr4Model::Auto,
+                undecided: Undecided::DEFAULT,
                 ..first
             };
             assert_eq!(rest, Settings::default());
@@ -91,16 +92,47 @@ fn the_hub_decides_once_and_leaves_an_existing_file_alone() {
     assert_eq!(hub::init(path.clone()), (first, None));
     assert!(!hub::first_start_due());
 
-    // Older, partial, empty and refused files stay byte for byte.
+    // Older, partial and empty files keep their meaning.
     for old in ["upscaler = native\ninternal_resolution = 1440p\n", "fps_cap = 120\n", "", "speed = 1\n"] {
         std::fs::write(&path, old).unwrap();
         hub::forget_for_test();
         let (settings, _) = hub::init(path.clone());
         assert_eq!(settings.upscaler, Upscaler::Native, "{old}");
-        assert!(!hub::first_start_due(), "{old}");
-        assert_eq!(hub::first_start(Some((3840, 2160)), Some(Found::Lite)), None, "{old}");
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
+        assert_eq!((file::load(&path), file::parse(old)), (Ok(settings.clone()), Ok(settings.clone())), "{old}");
+        // Open is only what the card alone can say.
+        assert!(settings.undecided == Undecided::DEFAULT && !settings.undecided.picture() && !settings.asks_the_card(), "{old}");
+        let now = std::fs::read_to_string(&path).unwrap();
+        let live = now.lines().filter(|line| !line.is_empty() && !line.starts_with('#') && !line.starts_with("defaults"));
+        let (mut live, mut before): (Vec<_>, Vec<_>) = (live.collect(), old.lines().collect());
+        live.sort_unstable();
+        before.sort_unstable();
+        assert_eq!(live, before, "nothing is set that was not");
+        let decided = Settings { undecided: Undecided::NONE, ..settings };
+        assert_eq!(hub::first_start(Some((3840, 2160)), None), Some((decided.clone(), None)), "{old}");
+        assert_eq!(file::load(&path), Ok(decided), "{old}: the picture stays");
     }
+    hub::reset_for_test(Settings::default());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The first start writes the file itself: a wrong line is still there and still told.
+#[test]
+fn the_first_start_leaves_a_wrong_line_and_its_notice() {
+    let _one = crate::tests::HUB_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let dir = std::env::temp_dir().join(format!("enginehook-first-wrong-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(file::FILE_NAME);
+    std::fs::write(&path, "fps_cap = many\nupscaler = first_start\n").unwrap();
+    hub::forget_for_test();
+    assert_eq!(hub::init(path.clone()).1, None, "the file is used");
+    let told = || hub::status_for_test().unwrap_or_default();
+    assert!(told().contains(": fps_cap cannot be many (line not used)"), "{}", told());
+    assert_eq!(hub::take_unused().0.len(), 1);
+    assert!(hub::first_start(Some((3840, 2160)), Some(Found::Lite)).is_some_and(|(_, error)| error.is_none()));
+    assert!(told().contains("fps_cap cannot be many"));
+    assert!(std::fs::read_to_string(&path).unwrap().contains("\nfps_cap = many\n"));
+    assert!(!path.with_extension("ini.old1").exists());
     hub::reset_for_test(Settings::default());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -135,7 +167,7 @@ fn a_file_with_open_rows_is_decided_by_the_next_start_and_keeps_the_rest() {
         let _ = std::fs::remove_dir_all(&dir);
         file::save(&path, &written).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\nupscaler = first_start\n") && !text.contains("int8"), "no upscaler in it: {text}");
+        assert!(text.contains("\nupscaler = first_start\n") && text.contains("\nfsr4_model = first_start\n"), "no upscaler in it: {text}");
         hub::forget_for_test();
         assert_eq!(hub::init(path.clone()), (written.clone(), None), "read as written");
         assert!(hub::first_start_due() && hub::settings().asks_the_card());
@@ -182,15 +214,15 @@ fn what_the_player_chose_stays_whatever_the_card_answers() {
 fn a_choice_closes_its_row_and_an_open_upscaler_opens_its_scale_and_model() {
     let mut settings = Settings::before_first_start();
     assert_eq!(settings.undecided, Undecided::ALL);
-    for (field, _) in Undecided::ROWS {
+    for field in Undecided::ROWS {
         assert!(settings.choices(field).iter().all(|s| !s.undecided.has(field)), "{field:?}");
         assert!(settings.undecided.has(field));
         settings.step(field, true);
         assert!(!settings.undecided.has(field), "{field:?}");
     }
     settings.leave_to_first_start(Field::Upscaler);
-    let open = Undecided::ROWS.map(|(field, _)| settings.undecided.has(field));
-    assert_eq!(open, [false, true, true, true]);
+    let open = Undecided::ROWS.map(|field| settings.undecided.has(field));
+    assert_eq!(open, [false, true, true, true, false]);
     settings.reset(Field::Upscaler);
     assert!(!settings.undecided.has(Field::Upscaler), "Del in the game's menu is a choice");
     // 5120x2880 chosen before the upscaler is kept.
@@ -199,24 +231,26 @@ fn a_choice_closes_its_row_and_an_open_upscaler_opens_its_scale_and_model() {
     assert!(file::parse("fps_cap = first_start\n").is_err());
 }
 
-/// 8 GB and less: 1080p, 67 % and less texture detail; what the player chose stays.
+/// 8 GB and less: 1080p, 10 and 12 GB: 1440p; what the player chose stays.
 #[test]
-fn a_card_with_little_memory_starts_at_1080p() {
+fn a_card_with_little_memory_starts_smaller() {
     const GIB: u64 = 1 << 30;
     let on = |bytes: Option<u64>| {
         let mut first = Settings::first_start(Some((3840, 2160)), Found::Lite);
         first.fit(Undecided::ALL, bytes);
         (first.internal, first.render_scale, first.texture_detail)
     };
-    let whole = (P2160, 67, TextureDetail::Full);
-    assert_eq!([on(None), on(Some(0)), on(Some(10 * GIB)), on(Some(16 * GIB))], [whole; 4]);
+    let whole = (P2160, 67, Share::Full);
+    assert_eq!([on(None), on(Some(0)), on(Some(16 * GIB)), on(Some(24 * GIB))], [whole; 4]);
+    assert_eq!(on(Some(12 * GIB)), (P1440, 67, Share::Full));
+    assert_eq!(on(Some(10 * GIB)), (P1440, 67, Share::P80));
     // What an 8 GB card says of itself is a little less.
-    assert_eq!([on(Some(8 * GIB)), on(Some(8 * GIB - (200 << 20)))], [(P1080, 67, TextureDetail::P80); 2]);
-    assert_eq!(on(Some(6 * GIB)), (P1080, 67, TextureDetail::P70));
+    assert_eq!([on(Some(8 * GIB)), on(Some(8 * GIB - (200 << 20)))], [(P1080, 67, Share::P80); 2]);
+    assert_eq!(on(Some(6 * GIB)), (P1080, 50, Share::P70));
     let mut small = Settings::first_start(Some((3840, 2160)), Found::Lite);
     small.fit(Undecided::ALL, Some(8 * GIB));
     assert_eq!((small.output_size(), small.render_size()), ((1920, 1080), (1280, 720)));
     let mut chosen = Settings { internal: P2160, ..Settings::default() };
     chosen.fit(Undecided::NONE, Some(6 * GIB));
-    assert_eq!((chosen.internal, chosen.texture_detail), (P2160, TextureDetail::Full), "the player's own choice stays");
+    assert_eq!((chosen.internal, chosen.texture_detail), (P2160, Share::Full), "the player's own choice stays");
 }

@@ -151,7 +151,7 @@ fn a_text_with_values_is_made_in_the_language_asked() {
     assert_eq!(t::F10_CLOSE.name(), "f10-close");
     assert_eq!(m::f10_now_is("High"), "Now: High");
     let english = made_in(book(Lang::En), Text(NAMES.iter().position(|n| *n == "f10-unsupported-count").unwrap() as u16), &[("count", 3.into())]);
-    assert_eq!(english, "Not supported by the game (3)");
+    assert_eq!(english, "No effect, or in doubt (3)");
     assert_eq!(crate::kept("abc".to_owned()).as_ptr(), crate::kept("abc".to_owned()).as_ptr());
 }
 
@@ -169,4 +169,16 @@ fn the_language_changes_only_when_asked() {
     assert_eq!(crate::revision(), before + 1, "the same language again changes nothing");
     crate::set_language(Lang::En);
     assert_eq!((crate::language(), crate::revision()), (Lang::En, before + 2));
+}
+
+/// The player may give the program's own keys to something else, or to
+/// nothing: a text gets the key's name as a value.
+#[test]
+fn no_text_names_a_key_of_the_programs_own() {
+    for lang in Lang::ALL {
+        for line in built_in(lang).lines().filter(|line| !line.starts_with('#')) {
+            let names = ["F6", "F7", "F8", "F9", "F10", "F11", "Alt+Enter"].iter().any(|key| line.contains(key));
+            assert!(!names, "{}: {line}", lang.code());
+        }
+    }
 }

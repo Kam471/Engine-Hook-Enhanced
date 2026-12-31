@@ -1,6 +1,6 @@
 //! The text for a PC compiler names the registers that the product's DXIL of
-//! the same program names, and the pinned compiler takes it: a replacement
-//! written from it fits the root signature of the program it stands for.
+//! the same program names, and the pinned compiler takes it: what it
+//! makes fits the root signature of the program it is the text of.
 #![cfg(windows)]
 
 #[allow(dead_code, reason = "shared with the unit tests")]

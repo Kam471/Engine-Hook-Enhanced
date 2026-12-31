@@ -1,6 +1,6 @@
 //! What a new player starts with.
 
-use crate::model::{Field, Fsr4Model, InternalResolution, Settings, TextureDetail, Upscaler};
+use crate::model::{Field, Fsr4Model, InternalResolution, Settings, Share, Upscaler};
 
 /// The F10 status line of a first start on a card without FSR 4 INT8 Lite.
 pub const NO_FSR4: enginehook_text::Text = enginehook_text::t::F10_NO_FSR4;
@@ -32,7 +32,7 @@ impl Found {
     }
 }
 
-/// The rows of the picture that nobody has chosen yet: the game's next start
+/// The rows of the picture and of the card that nobody has chosen yet: the game's next start
 /// decides them, because only it has asked the card. The file says so in place
 /// of a value ([`crate::file`]), and the values here mean nothing until then.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -42,21 +42,15 @@ impl Undecided {
     pub const NONE: Undecided = Undecided(0);
     pub const ALL: Undecided = Undecided((1 << Undecided::ROWS.len()) - 1);
 
-    /// The rows a first start decides, with their keys in the file.
-    const ROWS: [(Field, &'static str); 4] = [
-        (Field::Internal, "internal_resolution"),
-        (Field::Upscaler, "upscaler"),
-        (Field::RenderScale, "render_scale"),
-        (Field::Fsr4Model, "fsr4_model"),
-    ];
+    /// What a file without a line for them leaves open: only the card can say
+    /// whether it has little memory, for a player of an earlier version too.
+    pub const DEFAULT: Undecided = Undecided(1 << (Undecided::ROWS.len() - 1));
+
+    /// The rows a first start decides; the last is no row of the picture.
+    const ROWS: [Field; 5] = [Field::Internal, Field::Upscaler, Field::RenderScale, Field::Fsr4Model, Field::LowVideoMemory];
 
     fn bit(field: Field) -> u8 {
-        Undecided::ROWS.iter().position(|row| row.0 == field).map_or(0, |at| 1 << at)
-    }
-
-    /// The row of the file's `key`, when a first start decides it.
-    pub(crate) fn by_key(key: &str) -> Option<Field> {
-        Undecided::ROWS.iter().find(|row| row.1 == key).map(|row| row.0)
+        Undecided::ROWS.iter().position(|row| *row == field).map_or(0, |at| 1 << at)
     }
 
     /// Whether a first start decides `field` at all.
@@ -72,6 +66,11 @@ impl Undecided {
         self != Undecided::NONE
     }
 
+    /// Whether the size or the upscaler is open.
+    pub fn picture(self) -> bool {
+        self.0 & !Undecided::DEFAULT.0 != 0
+    }
+
     pub(crate) fn insert(&mut self, field: Field) {
         self.0 |= Undecided::bit(field);
     }
@@ -82,11 +81,21 @@ impl Undecided {
     }
 }
 
-/// Cards with less than this get a smaller picture and less texture detail at a first
-/// start: those sold with 8 GB and less.
-const ROOMY: u64 = 9 << 30;
-/// Those sold with 6 GB and less.
-const SCARCE: u64 = 7 << 30;
+/// Cards by their memory, the smallest first: under so many bytes a first start
+/// chooses at most this output, this texture detail and this render scale. At
+/// 2560x1440 the targets, the geometry and the driver were measured at about 6.7 GiB
+/// before the first texture, at 3840x2160 at 8.5 and more; Windows gives a game some 90 %
+/// of the card, and 1.5 GiB of that stay free (`MARGIN_MIN` in the core).
+const CARDS: [(u64, InternalResolution, Share, u8); 4] = [
+    // Sold with 6 GB and less.
+    (7 << 30, InternalResolution::P1080, Share::P70, 50),
+    // With 8 GB.
+    (9 << 30, InternalResolution::P1080, Share::P80, 67),
+    // With 10 GB.
+    (11 << 30, InternalResolution::P1440, Share::P80, 67),
+    // With 12 GB.
+    (13 << 30, InternalResolution::P1440, Share::Full, 67),
+];
 
 impl Settings {
     /// A new player's, until the first start has decided them.
@@ -107,6 +116,7 @@ impl Settings {
             }
             Field::RenderScale => self.render_scale = default.render_scale,
             Field::Fsr4Model => self.fsr4_model = default.fsr4_model,
+            Field::LowVideoMemory => self.low_video_memory = default.low_video_memory,
             _ => return,
         }
         self.undecided.insert(field);
@@ -124,7 +134,8 @@ impl Settings {
     /// FSR 4 calls (`None`: not asked, [`Settings::asks_the_card`]); what the
     /// player chose stays. FSR 4 INT8 Lite, or the user's own upscaler, at the
     /// largest output the monitor shows whole, from at most 2560x1440; without
-    /// them the title's own upscaler, at most to 2560x1440.
+    /// them the title's own upscaler, at most to 2560x1440. "Low video memory"
+    /// follows the card of this process ([`crate::low_memory::set_card`]).
     pub fn decide(&mut self, monitor: Option<(u32, u32)>, found: Option<Found>) {
         let due = std::mem::take(&mut self.undecided);
         let runs = matches!(found, Some(Found::Lite | Found::Own));
@@ -144,25 +155,28 @@ impl Settings {
             // The user's own upscaler chooses its model by itself.
             self.fsr4_model = if found == Some(Found::Lite) { Fsr4Model::Int8Lite } else { Fsr4Model::Auto };
         }
+        if due.has(Field::LowVideoMemory) {
+            self.low_video_memory = crate::low_memory::default_on();
+        }
         self.keep_drawable();
     }
 
     /// Fits what a first start decided of the picture (`due`: what was open before it)
-    /// to a card of `memory` bytes: 1080p, 67 % and less texture detail on one of 8 GB
-    /// and less. The larger outputs hold several GiB of targets before the first
-    /// texture, and such a card needs that room for the world. On a larger card nothing
-    /// changes, nor does what the player chose. After EngineHook Revamped
-    /// (GPL-3.0-or-later), which goes to 1440p.
+    /// to a card of `memory` bytes. The largest outputs hold several GiB of targets
+    /// before the first texture; a card with little memory needs that room for the
+    /// world. Above the last of [`CARDS`] nothing changes, nor does what the player
+    /// chose. After EngineHook Revamped (GPL-3.0-or-later).
     pub fn fit(&mut self, due: Undecided, memory: Option<u64>) {
-        let Some(memory) = memory.filter(|&bytes| bytes != 0 && bytes < ROOMY) else { return };
+        let Some(memory) = memory.filter(|&bytes| bytes != 0) else { return };
+        let Some(&(_, most, detail, scale)) = CARDS.iter().find(|card| memory < card.0) else { return };
         if due.has(Field::Internal) {
-            self.internal = self.internal.min(InternalResolution::P1080);
-            if self.texture_detail == TextureDetail::Full {
-                self.texture_detail = if memory < SCARCE { TextureDetail::P70 } else { TextureDetail::P80 };
+            self.internal = self.internal.min(most);
+            if self.texture_detail == Share::Full {
+                self.texture_detail = detail;
             }
         }
         if due.has(Field::RenderScale) && self.upscaler.uses_render_scale() {
-            self.render_scale = self.render_scale.min(67);
+            self.render_scale = self.render_scale.min(scale);
         }
         self.keep_drawable();
     }

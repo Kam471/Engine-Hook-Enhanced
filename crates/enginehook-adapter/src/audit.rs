@@ -185,8 +185,11 @@ pub fn audit_all(image: &[u8], observed: &ImageIdentity) -> Vec<Audit> {
         crate::depth_copy::audit(image, observed),
         crate::descriptors::audit(image, observed),
         crate::title_capacity::audit(image, observed),
+        crate::title_pools::audit(image, observed),
         crate::root_srv::audit(image, observed),
         crate::dstorage::audit(image, observed),
+        crate::dstorage::partial_reads::audit(image, observed),
+        crate::dstorage::taken_out::audit(image, observed),
         crate::dstorage::textures::sites::audit(image, observed),
         crate::pipeline_order::audit(image, observed),
         crate::pipeline_deferred::audit(image, observed),
@@ -197,6 +200,8 @@ pub fn audit_all(image: &[u8], observed: &ImageIdentity) -> Vec<Audit> {
         crate::sound_commands::audit(image, observed),
         crate::sound_flags::audit(image, observed),
         crate::title_settings::audit(image, observed),
+        crate::title_distances::audit(image, observed),
+        crate::title_sharpening::audit(image, observed),
         crate::texture_detail::audit(image, observed),
         crate::streets::audit(image, observed),
         crate::profile_override::audit(image, observed),
@@ -205,7 +210,11 @@ pub fn audit_all(image: &[u8], observed: &ImageIdentity) -> Vec<Audit> {
         crate::prompt_icons::audit(image, observed),
         crate::first_person::audit(image, observed),
         crate::pad_effects::audit(image, observed),
+        crate::speed_limiter::audit(image, observed),
         crate::photo_delete::audit(image, observed),
+        crate::exit_game::audit(image, observed),
+        crate::title_saves::audit(image, observed),
+        crate::achievement_origin::audit(image, observed),
         crate::screen_effects::audit(image, observed),
         crate::title_fixes::audit(image, observed),
         crate::script_fixes::audit(image, observed),
@@ -215,7 +224,7 @@ pub fn audit_all(image: &[u8], observed: &ImageIdentity) -> Vec<Audit> {
         crate::rt_gather::audit(image, observed),
     ];
     #[cfg(feature = "telemetry")]
-    let audits = [audits, vec![crate::cull_count::audit(image, observed), crate::effect_placement::audit(image, observed), crate::shadow_lights::audit(image, observed), crate::record_phases::audit(image, observed), crate::thread_roles::audit(image, observed), crate::title_counts::audit(image, observed)]].concat();
+    let audits = [audits, vec![crate::cull_count::audit(image, observed), crate::effect_placement::audit(image, observed), crate::shadow_lights::audit(image, observed), crate::image_faults::audit(image, observed), crate::record_phases::audit(image, observed), crate::thread_roles::audit(image, observed), crate::title_counts::audit(image, observed)]].concat();
     #[cfg(any(feature = "telemetry", feature = "diagnostics"))]
     let audits = [audits, vec![crate::mesh_bounds::audit(image, observed)]].concat();
     audits

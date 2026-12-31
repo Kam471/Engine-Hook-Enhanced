@@ -85,6 +85,14 @@ fn constrained_routines_run_before_suspend_routines() {
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
 #[test]
+fn only_the_first_request_ends_the_title() {
+    let ending = AtomicBool::new(false);
+    assert!(first_request(&ending));
+    assert!(!first_request(&ending));
+    assert!(!first_request(&ending));
+}
+
+#[test]
 fn unregister_waits_for_in_flight_lifecycle_callbacks() {
     use std::sync::mpsc;
 
@@ -425,19 +433,6 @@ fn the_titles_pointer_counts_from_the_pictures_corner() {
         wm::DestroyWindow(hwnd);
         assert_eq!(at(3, 4), ((3, 4), None), "no window, no size");
     }
-}
-
-#[test]
-fn alt_enter_is_told_from_enter_and_other_keys() {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_F4, VK_RETURN};
-    let alt = 1isize << 29;
-    let ret = VK_RETURN as usize;
-    assert!(is_alt_enter(wm::WM_SYSKEYDOWN, ret, alt));
-    assert!(is_alt_enter(wm::WM_SYSKEYUP, ret, alt));
-    assert!(is_alt_enter(wm::WM_SYSCHAR, 0x0d, alt));
-    assert!(!is_alt_enter(wm::WM_SYSKEYDOWN, ret, 0));
-    assert!(!is_alt_enter(wm::WM_KEYDOWN, ret, alt));
-    assert!(!is_alt_enter(wm::WM_SYSKEYDOWN, VK_F4 as usize, alt));
 }
 
 #[test]

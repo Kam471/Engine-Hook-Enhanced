@@ -67,7 +67,8 @@ enum Job<T> {
 
 /// One release thread and the unbounded queue in front of it.
 pub struct Releaser<T: Send + 'static> {
-    tx: Option<Sender<Job<T>>>,
+    /// The only lasting owner: a [`Releaser::settler`] holds it for one send.
+    tx: Option<Arc<Sender<Job<T>>>>,
     /// Handed off and not yet dropped.
     backlog: Arc<AtomicUsize>,
     worker: Option<JoinHandle<()>>,
@@ -80,7 +81,7 @@ impl<T: Send + 'static> Releaser<T> {
         let backlog = Arc::new(AtomicUsize::new(0));
         let left = Arc::clone(&backlog);
         let worker = std::thread::Builder::new().name(name.to_owned()).spawn(move || run(&rx, &release, &left))?;
-        Ok(Self { tx: Some(tx), backlog, worker: Some(worker) })
+        Ok(Self { tx: Some(Arc::new(tx)), backlog, worker: Some(worker) })
     }
 
     /// Hands `items` to the release thread in one message and returns at
@@ -107,11 +108,33 @@ impl<T: Send + 'static> Releaser<T> {
     /// Waits until every object queued before this call was dropped. For
     /// shutdown and tests; never on the frame path.
     pub fn drain(&self) {
-        let (ack, done) = sync_channel(1);
-        let tx = self.tx.as_ref().expect("the sender lives until drop");
-        if tx.send(Job::Barrier(ack)).is_err() || done.recv().is_err() {
-            stop(SEAM_RELEASE, RELEASE_THREAD_GONE);
+        drain(Arc::clone(self.tx.as_ref().expect("the sender lives until drop")));
+    }
+
+    /// [`Releaser::drain`] for a request Windows refused memory: answers how
+    /// many objects were on their way out. It ends: the queue is finite, first
+    /// in first out, and a drop waits for no requester. Nothing to wait for
+    /// once the releaser is gone. Never from the release thread itself.
+    pub fn settler(&self) -> impl Fn() -> usize + Send + Sync + 'static {
+        let tx = Arc::downgrade(self.tx.as_ref().expect("the sender lives until drop"));
+        let backlog = Arc::clone(&self.backlog);
+        move || {
+            let Some(tx) = tx.upgrade() else { return 0 };
+            let waiting = backlog.load(Ordering::Relaxed);
+            drain(tx);
+            waiting
         }
+    }
+}
+
+/// Waits until the jobs sent through `tx` before this call are done. The
+/// sender goes before the wait, so the queue can close meanwhile.
+fn drain<T>(tx: Arc<Sender<Job<T>>>) {
+    let (ack, done) = sync_channel(1);
+    let sent = tx.send(Job::Barrier(ack));
+    drop(tx);
+    if sent.is_err() || done.recv().is_err() {
+        stop(SEAM_RELEASE, RELEASE_THREAD_GONE);
     }
 }
 

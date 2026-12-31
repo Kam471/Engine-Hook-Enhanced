@@ -6,8 +6,9 @@ use std::cell::RefCell;
 
 use enginehook_d3d12::overlay::panel::canvas::{Area, Canvas, Face, Ink, Paint};
 use enginehook_d3d12::overlay::panel::draw::{ACCENT, BAD, BODY, DIM, EDGE, GROUND, RULE, SMALL, TEXT, TITLE, VALUE, WARN};
+use enginehook_settings::achievements::pictures::Pictures;
 use enginehook_settings::hub;
-use enginehook_settings::menu_view::{Align, Font, Scene, Shape, Tone};
+use enginehook_settings::menu_view::{self, Align, Font, Look, Scene, Shape, Tone};
 
 fn paint(tone: Tone) -> Paint {
     let share = |paint: Paint, share| Paint(paint.0, share);
@@ -25,6 +26,10 @@ fn paint(tone: Tone) -> Paint {
         Tone::Off => Paint(0x8C_95_A4, 1.0),
         Tone::Accent => ACCENT,
         Tone::Chosen => share(ACCENT, 0.20),
+        Tone::Action(Look::Rest) => share(ACCENT, 0.10),
+        Tone::Action(Look::Focused) => share(ACCENT, 0.22),
+        Tone::Action(Look::Over) => share(ACCENT, 0.34),
+        Tone::Action(Look::Down) => share(ACCENT, 0.48),
         Tone::Warn => WARN,
         Tone::WarnGround => share(WARN, 0.12),
         Tone::Now => Paint(0x5B_C8_C0, 1.0),
@@ -32,6 +37,8 @@ fn paint(tone: Tone) -> Paint {
         // Less of it than the panel: a few large letters, and the game behind.
         Tone::Plate => share(GROUND, 0.80),
         Tone::Bad => BAD,
+        Tone::Medal(grade) => Paint(grade.colour(), 1.0),
+        Tone::MedalDot => Paint(0x12_15_26, 1.0),
     }
 }
 
@@ -99,18 +106,38 @@ pub(super) fn fitted(ink: &mut Ink, mut face: Face, text: &str, most: f32) -> (F
     (face, short)
 }
 
+/// How much is seen of a faint picture.
+const FAINT: f32 = 0.45;
+
+/// `area` with its edges on whole pixels, and no line thinner than one.
+fn on_pixels(area: menu_view::Area, k: f32) -> Area {
+    let (x, y) = ((area.x * k).round(), (area.y * k).round());
+    let far = |from: f32, own: f32| ((from + own) * k).round();
+    Area { x, y, w: (far(area.x, area.w) - x).max(1.0), h: (far(area.y, area.h) - y).max(1.0) }
+}
+
 /// Draws `shapes` over an empty `canvas` of `size` pixels, `k` pixels to a unit.
-pub(super) fn draw_shapes(canvas: &mut Canvas, ink: &mut Ink, shapes: &[Shape], size: (usize, usize), k: f32) {
+pub(super) fn draw_shapes(canvas: &mut Canvas, ink: &mut Ink, pictures: &mut Pictures, shapes: &[Shape], size: (usize, usize), k: f32) {
     canvas.start(size.0, size.1);
     for shape in shapes {
         match shape {
             Shape::Clip(rows) => canvas.clip(rows.map(|(from, to)| ((from * k).round() as usize, (to * k).round() as usize))),
-            Shape::Fill { area, radius, tone } => {
-                // Edges on whole pixels, and no line thinner than one.
-                let (x, y) = ((area.x * k).round(), (area.y * k).round());
-                let far = |from: f32, own: f32| ((from + own) * k).round();
-                let (w, h) = ((far(area.x, area.w) - x).max(1.0), (far(area.y, area.h) - y).max(1.0));
-                canvas.fill(Area { x, y, w, h }, radius * k, paint(*tone));
+            Shape::Fill { area, radius, tone } => canvas.fill(on_pixels(*area, k), radius * k, paint(*tone)),
+            Shape::Framed { area, radius, edge, ground } => {
+                let (whole, line) = (on_pixels(*area, k), k.round().max(1.0));
+                let inner = Area { x: whole.x + line, y: whole.y + line, w: whole.w - 2.0 * line, h: whole.h - 2.0 * line };
+                canvas.fill(whole, radius * k, paint(*edge));
+                // All of the edge's colour goes, then the action's own comes.
+                for ground in [Paint(GROUND.0, 1.0), paint(*ground)] {
+                    canvas.fill(inner, radius * k - line, ground);
+                }
+            }
+            Shape::Picture { x, y, side, picture, faint } => {
+                let side = (side * k).round().max(1.0) as usize;
+                let at = ((x * k).round() as usize, (y * k).round() as usize);
+                if let Some(pixels) = pictures.at(*picture, side) {
+                    canvas.picture(at, side, pixels, if *faint { FAINT } else { 1.0 });
+                }
             }
             Shape::Text { x, y, align, most, font, tone, text } => {
                 let (face, short) = fitted(ink, face(*font, k), text, most * k);
@@ -125,24 +152,25 @@ pub(super) fn draw_shapes(canvas: &mut Canvas, ink: &mut Ink, shapes: &[Shape], 
         }
     }
     canvas.clip(None);
+    pictures.sweep();
 }
 
 thread_local! {
-    /// The worker's shapes, in the memory of the last picture, and the scale
-    /// of its letters.
-    static SCENE: RefCell<(Scene, f32)> = RefCell::new((Scene::default(), 0.0));
+    /// The worker's shapes, in the memory of the last picture, the scale of its
+    /// letters, and the achievements' pictures it shows.
+    static SCENE: RefCell<(Scene, f32, Pictures)> = RefCell::default();
 }
 
 /// The open menu's picture and its place in the output.
 pub(super) fn draw(canvas: &mut Canvas, ink: &mut Ink, output: (u32, u32), windows: f32) -> Option<(u32, u32)> {
-    SCENE.with_borrow_mut(|(scene, scale)| {
+    SCENE.with_borrow_mut(|(scene, scale, pictures)| {
         let placed = hub::scene(output, windows, scene)?;
         if placed.scale != *scale {
             *scale = placed.scale;
             ink.clear();
         }
         ink.prefer(&other_fonts());
-        draw_shapes(canvas, ink, &scene.shapes, placed.size, placed.scale);
+        draw_shapes(canvas, ink, pictures, &scene.shapes, placed.size, placed.scale);
         Some(placed.at)
     })
 }

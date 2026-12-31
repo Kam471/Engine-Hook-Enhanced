@@ -71,10 +71,14 @@ fn the_packs_give_a_damaged_index_and_manifest_back() {
         holds(what);
     }
     for (what, bytes) in [("manifest zeroed", vec![0; 90]), ("manifest garbage", vec![0xFF; 90])] {
-        std::fs::write(at("cache.toml"), bytes).unwrap();
+        for name in ["cache.toml", "cache.toml.copy"] {
+            std::fs::write(at(name), &bytes).unwrap();
+        }
         holds(what);
     }
-    std::fs::remove_file(at("cache.toml")).unwrap();
+    for name in ["cache.toml", "cache.toml.copy"] {
+        std::fs::remove_file(at(name)).unwrap();
+    }
     std::fs::write(at("index.bin"), [1; 50]).unwrap();
     holds("neither");
 }

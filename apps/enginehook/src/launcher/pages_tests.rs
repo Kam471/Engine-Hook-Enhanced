@@ -5,20 +5,23 @@ use super::super::scene::Family;
 use super::super::canvas::{Canvas, Fit, Rect};
 use super::super::child::{During, Failure};
 use super::super::disk::Room;
+use super::super::downloads::{At, Download, Maker, Then};
 use super::super::game_folder::State;
 use super::super::options::groups;
 use super::super::driver_cache::DriverCache;
 use super::super::old_shaders::{self, OldShaders};
-use super::super::session::Session;
+use super::super::repack::Repack;
+use super::super::session::{Kind, Session};
 use super::*;
-use crate::progress::{CHECK, COMPACT, STEPS, Snapshot};
+use crate::progress::{ALONE, CHECK, COMPACT, Note, RECHECK, REPACK, STEPS, Snapshot};
+use enginehook_adapter::dstorage::settle::MISSING;
 use enginehook_d3d12::pipeline::ShaderSets;
 use enginehook_host::config::{Chosen, file::Folder};
 use enginehook_host::layout;
 use enginehook_settings::profiles::Profile;
 
 fn view_at(frame: Frame, page: Page, group: usize) -> View<'static> {
-    View { frame, page, group, scroll: 0, open: None, waits: None, find: String::new(), unsupported: true, sure: None, guide: None, browse: None, hot: Hot::default() }
+    View { frame, page, group, scroll: 0, open: None, waits: None, types: None, find: String::new(), unsupported: true, sure: None, guide: None, browse: None, why: false, hot: Hot::default() }
 }
 
 fn view(page: Page, group: usize) -> View<'static> {
@@ -26,11 +29,11 @@ fn view(page: Page, group: usize) -> View<'static> {
 }
 
 fn pc(card: &str) -> Option<Pc> {
-    Some(Pc { card: (!card.is_empty()).then(|| card.to_owned()), memory: Some(31 << 30), avx2: !card.contains("old") })
+    Some(Pc { card: (!card.is_empty()).then(|| card.to_owned()), refused: None, card_memory: Some(24 << 30), memory: Some(31 << 30), commit: Some(47 << 30), avx2: !card.contains("old") })
 }
 
 fn found(app: &mut App, game: State) {
-    app.looked(Look { game, room: Room { converted: false, stored: 0, free: Some(300 << 30) }, hashed: None, shaders: Err("not looked".into()), pc: pc("AMD Radeon RX 7900 XTX") });
+    app.looked(Look { game, room: Room { streams: false, converted: false, stored: 0, free: Some(300 << 30) }, hashed: None, shaders: Err("not looked".into()), pc: pc("AMD Radeon RX 7900 XTX") });
 }
 
 /// The frames the layouts are proved at: the smallest, the one the window
@@ -55,7 +58,7 @@ fn led(frame: Frame, out: &mut Vec<(String, Scene)>) {
             for card in cards {
                 for free in [Some(300u64 << 30), Some(3 << 30), None] {
                     let mut app = App::for_test();
-                    app.looked(Look { game: state.clone(), room: Room { converted: false, stored: 0, free }, hashed: None, shaders: Err("not looked".into()), pc: pc(card) });
+                    app.looked(Look { game: state.clone(), room: Room { streams: false, converted: false, stored: 0, free }, hashed: None, shaders: Err("not looked".into()), pc: pc(card) });
                     out.push((format!("guide {step:?} {state:?} {card} {free:?}"), build(&app, &View { guide: Some(step), ..view(Page::Play, 0) })));
                 }
             }
@@ -64,7 +67,7 @@ fn led(frame: Frame, out: &mut Vec<(String, Scene)>) {
             out.push((format!("guide {step:?} {state:?} before the look"), build(&app, &View { guide: Some(step), ..view(Page::Play, 0) })));
             app.failure = Some(Failure { during: During::Preparation, code: "1".into(), line: Some("Error: textures: STRICT STOP seam=convert refusal=cache-io reason=\"not enough space on the disk\"".into()), log: Some("a.log".into()) });
             out.push((format!("guide {step:?} {state:?} failed"), build(&app, &View { guide: Some(step), ..view(Page::Play, 0) })));
-            app.preparing = Some(Session::pretend(Some(Snapshot { stage: STEPS[1], step: 1, name: "x64e.rpf".into(), index: 3, count: 9, done: 155_713, total: 155_714, seconds: 9_000 }), None));
+            app.preparing = Some(Session::pretend(Some(Snapshot { stage: STEPS[1], step: 1, name: "x64e.rpf".into(), index: 3, count: 9, done: 155_713, total: 155_714, seconds: 9_000, note: None }), None));
             out.push((format!("guide {step:?} {state:?} preparing"), build(&app, &View { guide: Some(step), ..view(Page::Play, 0) })));
         }
     }
@@ -78,7 +81,7 @@ fn led(frame: Frame, out: &mut Vec<(String, Scene)>) {
         ("unreadable", Some("D:\\Games\\Locked"), vec![], Some("Access is denied. (os error 5)".to_owned())),
     ];
     for (name, at, entries, error) in lists {
-        for folder in [Folder::Game, Folder::Data, Folder::Cache] {
+        for folder in [Folder::Game, Folder::Data, Folder::GameData] {
             for scroll in [0, 400] {
                 let browse = Browse { folder, at: at.map(Into::into), entries: entries.clone(), error: error.clone(), scroll: if entries.len() > 100 { scroll } else { 0 } };
                 let app = App::for_test();
@@ -138,10 +141,14 @@ fn scenes_at(frame: Frame) -> Vec<(String, Scene)> {
         app.failure = Some(Failure { during: During::Preparation, code: "0xC0000409".into(), line: Some("STRICT STOP seam=a refusal=b".into()), log: Some("a.log".into()) });
         out.push((format!("failed {state:?}"), build(&app, &view(Page::Play, 0))));
         // The longest of the sentences that say what to do.
-        for stop in ["gpu-upload-required", "storage-request-failed"] {
+        for stop in ["gpu-upload-required", "storage-request-failed", "cache-identity-lost", "cache-identity-unread", "cache-io", "stored-originals-damaged"] {
             app.failure.as_mut().unwrap().line = Some(format!("STRICT STOP seam=a refusal={stop} at=crates/a.rs:7"));
             out.push((format!("failed {stop} {state:?}"), build(&app, &view(Page::Play, 0))));
         }
+        // The longest list of missing files.
+        let missing = ["levels.rpf", "navmeshes.rpf", "textures.rpf", "data/ttdb/graphics/ttdb_graphics.ttpf"].join(", ");
+        app.failure.as_mut().unwrap().line = Some(format!("{MISSING} {missing} and 9 more. Put them back, or choose the folder of a whole copy of the game. The converted files were not changed."));
+        out.push((format!("failed, missing files {state:?}"), build(&app, &view(Page::Play, 0))));
         app.failure = None;
         app.result = Some(crate::benchmark::Summary {
             file: "a.txt".into(),
@@ -170,7 +177,7 @@ fn scenes_at(frame: Frame) -> Vec<(String, Scene)> {
         }
         app.asks = false;
         for confirm in [false, true] {
-            app.room = Some(Room { converted: true, stored: 0, free: None });
+            app.room = Some(Room { streams: false, converted: true, stored: 0, free: None });
             app.driver_cache = DriverCache { frees: 1792 << 20, confirm };
             out.push((format!("driver cache {state:?} {confirm}"), build(&app, &view(Page::Play, 0))));
         }
@@ -179,7 +186,7 @@ fn scenes_at(frame: Frame) -> Vec<(String, Scene)> {
     for at in stages.map(|(step, stage)| Some((step, stage))).chain([None]) {
         for (stop, skip) in [(false, false), (false, true), (true, false)] {
             let mut app = App::for_test();
-            let at = at.map(|(step, stage)| Snapshot { stage, step, name: "x64e.rpf".into(), index: 3, count: 9, done: 155_713, total: 155_714, seconds: 9_000 });
+            let at = at.map(|(step, stage)| Snapshot { stage, step, name: "x64e.rpf".into(), index: 3, count: 9, done: 155_713, total: 155_714, seconds: 9_000, note: None });
             let name = format!("preparing {:?} {stop} {skip}", at.as_ref().map(|a| a.stage.id));
             let session = Session::pretend(at, None);
             if stop {
@@ -192,10 +199,52 @@ fn scenes_at(frame: Frame) -> Vec<(String, Scene)> {
             out.push((name, build(&app, &view(Page::Play, 0))));
         }
     }
+    for note in Note::ALL {
+        let mut app = App::for_test();
+        let at = Snapshot { stage: STEPS[1], step: 1, name: "x64e.rpf".into(), index: 3, count: 9, done: 155_713, total: 155_714, seconds: 9_000, note: Some(note) };
+        app.preparing = Some(Session::pretend(Some(at), None));
+        out.push((format!("preparing again {note:?}"), build(&app, &view(Page::Play, 0))));
+        out.push((format!("guide preparing again {note:?}"), build(&app, &View { guide: Some(Step::Prepare), ..view(Page::Play, 0) })));
+    }
+    for (i, load) in super::super::page_prepare::tests::loads().into_iter().enumerate() {
+        let mut app = App::for_test();
+        let at = Snapshot { stage: STEPS[1], step: 1, name: "x64e.rpf".into(), index: 3, count: 9, done: 155_713, total: 155_714, seconds: 9_000, note: None };
+        app.preparing = Some(Session::pretend(Some(at), None).using(load));
+        out.push((format!("preparing with figures {i}"), build(&app, &view(Page::Play, 0))));
+        // The guide has the least room.
+        for why in [false, true].into_iter().filter(|_| i == 0) {
+            out.push((format!("guide with figures {why}"), build(&app, &View { why, guide: Some(Step::Prepare), ..view(Page::Play, 0) })));
+        }
+    }
+    // The files packed again: its texts are in every language already.
+    for lang in enginehook_text::Lang::ALL {
+        for stage in [REPACK, RECHECK, COMPACT] {
+            let mut app = App::for_test();
+            let at = Snapshot { stage, step: ALONE, name: String::new(), index: 0, count: 1, done: 100_000, total: 262_144, seconds: 9_000, note: None };
+            app.preparing = Some(Session::pretend(Some(at), None));
+            for why in [false, true].into_iter().filter(|why| !why || stage == REPACK) {
+                let scene = enginehook_text::in_language(lang, || build(&app, &View { why, ..view(Page::Play, 0) }));
+                out.push((format!("packed again {} {why} {lang:?}", stage.id), scene));
+            }
+        }
+        for (free, confirm) in [(None, false), (None, true), (Some(9 << 30), false)] {
+            let mut app = App::for_test();
+            app.game = State::Found("1.0.2.1");
+            app.room = Some(Room { converted: true, stored: 0, free, streams: false });
+            app.repack = Repack { left: Some(super::super::repack::tests::whole()), confirm };
+            let scene = enginehook_text::in_language(lang, || build(&app, &view(Page::Play, 0)));
+            out.push((format!("offer to pack again {free:?} {confirm} {lang:?}"), scene));
+        }
+        for text in [words::repack_finished, words::repack_stopped] {
+            let mut app = App::for_test();
+            app.notice = Some(Notice::new(false, enginehook_text::in_language(lang, || text().to_owned())));
+            out.push((format!("packed again, notice {lang:?}"), build(&app, &view(Page::Play, 0))));
+        }
+    }
     // The program beside the game folder, and in it; saves are there already.
     let disk = tempfile::tempdir().unwrap();
     let game = disk.path().join("Program Files (x86)").join("Launcher").join("common").join("A Game With A Long Name");
-    for name in [layout::SAVES, layout::CACHE, layout::LOGS] {
+    for name in [layout::SAVES, layout::ASSETS, layout::LOGS] {
         std::fs::create_dir_all(game.join("data").join(name)).unwrap();
     }
     std::fs::write(game.join(layout::GAME_EXE), "MZ").unwrap();
@@ -204,7 +253,7 @@ fn scenes_at(frame: Frame) -> Vec<(String, Scene)> {
             game_dir: Some(game.clone()),
             data_dir: game.join("data"),
             data_from: if program == game { Chosen::Default } else { Chosen::File("data_dir") },
-            cache_dir: game.join("data").join("cache"),
+            game_data_dir: game.join("data"),
             file: program.join(layout::CONFIG),
             program_dir: program.clone(),
             ..enginehook_host::Config::default()
@@ -215,8 +264,33 @@ fn scenes_at(frame: Frame) -> Vec<(String, Scene)> {
         assert!(!scene.find(Id::Play).unwrap().enabled && !scene.find(Id::Prepare).unwrap().enabled);
         out.push((format!("data in the game folder, program in it: {}", program == game), scene));
     }
+    for starts in [false, true] {
+        for (done, at, failure) in [
+            (0, None, None),
+            (0, Some(At { name: "amd_fidelityfx_framegeneration_dx12.dll".into(), number: 3, of: 4, done: 40 << 20, total: 123 << 20 }), None),
+            (1, None, Some("amd_fidelityfx_framegeneration_dx12.dll is not the file this build was tested with; not kept")),
+        ] {
+            let mut app = App::for_test();
+            let then = if starts { Then::Start(Kind::Play) } else { Then::Take(Box::new(app.defaults.clone())) };
+            let name = format!("download {starts} {done} {}", failure.is_some());
+            app.download = Some(Download::for_test(vec![Maker::Nvidia, Maker::Amd], then, done, at, failure));
+            let scene = build(&app, &view(Page::Settings, 0));
+            assert!(scene.find(Id::Play).is_none() && scene.find(Id::LeaveDownload).is_some());
+            assert_eq!(scene.find(Id::AgainDownload).is_some(), failure.is_some());
+            out.push((name, scene));
+        }
+    }
     let broken = App::of(Err(anyhow::anyhow!("parsing enginehook.toml")));
     out.push(("no configuration".into(), build(&broken, &view(Page::Play, 0))));
+    out.push(("achievements, no configuration".into(), build(&broken, &view(Page::Achievements, 0))));
+    for (name, app) in super::super::achievements::tests::states() {
+        out.push((name, build(&app, &view(Page::Achievements, 0))));
+    }
+    out.push(("mods, no configuration".into(), build(&broken, &view(Page::Mods, 0))));
+    let mods = super::super::mods::tests::states();
+    for (name, app, scroll, hot) in &mods {
+        out.push((name.clone(), build(app, &View { scroll: *scroll, hot: *hot, ..view(Page::Mods, 0) })));
+    }
     for (i, group) in groups(true).iter().enumerate() {
         for bad_file in [false, true] {
             let mut app = App::for_test();
@@ -236,7 +310,7 @@ fn scenes_at(frame: Frame) -> Vec<(String, Scene)> {
         let mut app = App::for_test();
         let config = app.config.as_mut().unwrap();
         config.game_from = Chosen::Env("ENGINEHOOK_GAME_DIR");
-        config.cache_from = Chosen::Env("ENGINEHOOK_CACHE_DIR");
+        config.game_data_from = Chosen::Env("ENGINEHOOK_GAME_DATA_DIR");
         config.data_from = Chosen::Env("ENGINEHOOK_HOME");
         out.push((format!("{} locked", group.name), build(&app, &view(Page::Settings, i))));
         for row in 0..group.items.len() {
@@ -244,8 +318,37 @@ fn scenes_at(frame: Frame) -> Vec<(String, Scene)> {
             out.push((format!("{} open {row}", group.name), build(&App::for_test(), &open)));
             let waits = View { waits: Some(row), ..view(Page::Settings, i) };
             out.push((format!("{} waits {row}", group.name), build(&App::for_test(), &waits)));
+            let types = View { types: Some((row, "7680x43201")), ..view(Page::Settings, i) };
+            out.push((format!("{} types {row}", group.name), build(&App::for_test(), &types)));
             let sure = View { sure: Some(row), unsupported: false, ..view(Page::Settings, i) };
             out.push((format!("{} sure {row}", group.name), build(&App::for_test(), &sure)));
+        }
+    }
+    // Every setting of the title away from the tested preset.
+    let mut away = App::for_test();
+    let settings = away.settings.as_mut().unwrap();
+    for index in 0..enginehook_settings::knobs::KNOB_COUNT {
+        let other = settings.choices(enginehook_settings::model::Field::Title(index)).into_iter().find(|s| s.experimental(index));
+        *settings = other.unwrap_or_else(|| settings.clone());
+    }
+    use enginehook_settings::model::Field;
+    for field in [Field::GrassDistance, Field::WorldDistances, Field::Speed(enginehook_settings::speed::SpeedKnob::People), Field::Speed(enginehook_settings::speed::SpeedKnob::Cars)] {
+        settings.step(field, true);
+        assert!(settings.off_tested(field));
+    }
+    for group in [1, 2] {
+        out.push((format!("all changed {group}"), build(&away, &view(Page::Settings, group))));
+    }
+    // What is said of the card. English, as the rest of the page is not yet in the other languages.
+    for on in [None, Some(0), Some(1)] {
+        for card_memory in [None, Some(8 << 30), Some(24 << 30)] {
+            let mut app = App::for_test();
+            app.pc = Some(super::super::pc::Pc { card_memory, ..Default::default() });
+            if let Some(at) = on {
+                let settings = app.settings.as_mut().unwrap();
+                *settings = settings.choices(Field::LowVideoMemory).swap_remove(at);
+            }
+            out.push((format!("low memory {on:?} {card_memory:?}"), build(&app, &view(Page::Settings, 1))));
         }
     }
     let mut changed = App::for_test();
@@ -272,25 +375,32 @@ fn sizes() -> Vec<(u32, Frame)> {
 
 #[test]
 fn no_text_is_cut_at_any_scale_in_any_window() {
-    for (dpi, frame) in sizes() {
-        let mut canvas = Canvas::new((8, 8), dpi).unwrap();
-        // What was measured once is not measured again: most texts are in many scenes.
-        let mut seen = std::collections::HashSet::new();
-        for (name, scene) in scenes_at(frame) {
-            for shape in &scene.shapes {
-                let Shape::Text { area, text, font, fit, .. } = shape else { continue };
-                assert!(area.x >= 0 && area.right() <= frame.w, "{name}, {frame:?}: {text:?} leaves the window at {area:?}");
-                if !seen.insert((text.clone(), font.size, font.bold, area.w, area.h, matches!(fit, Fit::Wrap))) {
-                    continue;
-                }
-                let (width, height) = match fit {
-                    Fit::Path => continue,
-                    Fit::Wrap => canvas.measure(text, *font, Some(area.w)),
-                    _ => canvas.measure(text, *font, None),
-                };
-                let most = (super::super::canvas::px(area.w, dpi), super::super::canvas::px(area.h, dpi));
-                assert!(width <= most.0 && height <= most.1 + 1, "{name}, {dpi} dpi, {frame:?}: {text:?} takes {width}x{height} of {most:?}");
+    // Each size has a canvas of its own, so they are measured side by side.
+    std::thread::scope(|scope| {
+        for (dpi, frame) in sizes() {
+            scope.spawn(move || no_text_is_cut_at(dpi, frame));
+        }
+    });
+}
+
+fn no_text_is_cut_at(dpi: u32, frame: Frame) {
+    let mut canvas = Canvas::new((8, 8), dpi).unwrap();
+    // What was measured once is not measured again: most texts are in many scenes.
+    let mut seen = std::collections::HashSet::new();
+    for (name, scene) in scenes_at(frame) {
+        for shape in &scene.shapes {
+            let Shape::Text { area, text, font, fit, .. } = shape else { continue };
+            assert!(area.x >= 0 && area.right() <= frame.w, "{name}, {frame:?}: {text:?} leaves the window at {area:?}");
+            if !seen.insert((text.clone(), font.size, font.bold, area.w, area.h, matches!(fit, Fit::Wrap))) {
+                continue;
             }
+            let (width, height) = match fit {
+                Fit::Path => continue,
+                Fit::Wrap => canvas.measure(text, *font, Some(area.w)),
+                _ => canvas.measure(text, *font, None),
+            };
+            let most = (super::super::canvas::px(area.w, dpi), super::super::canvas::px(area.h, dpi));
+            assert!(width <= most.0 && height <= most.1 + 1, "{name}, {dpi} dpi, {frame:?}: {text:?} takes {width}x{height} of {most:?}");
         }
     }
 }
@@ -310,11 +420,18 @@ fn every_own_value_of_the_table_fits_its_box() {
     }
 }
 
+/// Runs `test` for every frame, side by side: none needs what another builds.
+fn in_every_frame(test: fn(Frame)) {
+    std::thread::scope(|scope| {
+        for frame in FRAMES {
+            scope.spawn(move || test(frame));
+        }
+    });
+}
+
 #[test]
 fn controls_stay_in_the_window_and_apart() {
-    for frame in FRAMES {
-        controls_at(frame);
-    }
+    in_every_frame(controls_at);
 }
 
 fn controls_at(frame: Frame) {
@@ -325,7 +442,7 @@ fn controls_at(frame: Frame) {
             assert!(whole.holds(t.shown.x, t.shown.y) && t.shown.right() <= frame.w && t.shown.bottom() <= frame.h - BAR, "{name}, {frame:?}: {t:?}");
         }
         // A row holds its own controls; nothing else may overlap.
-        let apart: Vec<_> = press.iter().filter(|t| !matches!(t.id, Id::Row(_))).collect();
+        let apart: Vec<_> = press.iter().filter(|t| !matches!(t.id, Id::Row(_)) && !matches!(t.id, Id::Mods(press) if press.is_row())).collect();
         for (i, a) in apart.iter().enumerate() {
             for b in &apart[i + 1..] {
                 assert!(!a.shown.meets(b.shown), "{name}, {frame:?}: {a:?} and {b:?}");
@@ -429,28 +546,32 @@ fn the_rail_shows_what_is_chosen_in_the_lowest_window() {
             assert_eq!(chosen.shown, chosen.area, "{frame:?}: theme {group} is cut");
             assert!(chosen.area.bottom() <= frame.h, "{frame:?}");
         }
-        let scene = build(&app, &view_at(frame, Page::Play, 0));
-        let play = scene.find(Id::Tab(Page::Play)).unwrap();
-        assert_eq!(play.shown, play.area);
+        for page in [Page::Play, Page::Mods, Page::Achievements] {
+            let scene = build(&app, &view_at(frame, page, 0));
+            let entry = scene.find(Id::Tab(page)).unwrap();
+            assert_eq!(entry.shown, entry.area);
+        }
     }
-    // Play first, then the settings in the order of their groups.
+    // The pages first, then the settings in the order of their groups.
     let scene = build(&app, &view(Page::Play, 0));
     let rail: Vec<Id> = scene.targets.iter().map(|t| t.id).filter(|id| matches!(id, Id::Tab(_) | Id::Group(_) | Id::Find)).collect();
-    let mut wanted = vec![Id::Tab(Page::Play), Id::Find];
+    let mut wanted = vec![Id::Tab(Page::Play), Id::Tab(Page::Mods), Id::Tab(Page::Achievements), Id::Find];
     wanted.extend((0..count).map(Id::Group));
     assert_eq!(rail, wanted);
 }
 
 #[test]
 fn the_hints_stay_in_their_bar_and_show_only_for_the_keyboard_and_a_pad() {
-    for frame in FRAMES {
-        for (name, scene) in scenes_at(frame).iter().filter(|(name, _)| name.starts_with("hints ")) {
-            let in_bar = hints_of_scene(scene, frame);
-            assert_eq!(in_bar.is_empty(), name.contains("Mouse"), "{name}: {in_bar:?}");
-            for (i, (area, text)) in in_bar.iter().enumerate() {
-                assert!(area.x > RAIL && area.right() <= frame.w && area.y >= frame.h - BAR && area.bottom() <= frame.h, "{name}, {frame:?}: {text:?} at {area:?}");
-                assert!(in_bar[i + 1..].iter().all(|(other, _)| !other.meets(*area)), "{name}: {text:?} lies on another");
-            }
+    in_every_frame(hints_at);
+}
+
+fn hints_at(frame: Frame) {
+    for (name, scene) in scenes_at(frame).iter().filter(|(name, _)| name.starts_with("hints ")) {
+        let in_bar = hints_of_scene(scene, frame);
+        assert_eq!(in_bar.is_empty(), name.contains("Mouse"), "{name}: {in_bar:?}");
+        for (i, (area, text)) in in_bar.iter().enumerate() {
+            assert!(area.x > RAIL && area.right() <= frame.w && area.y >= frame.h - BAR && area.bottom() <= frame.h, "{name}, {frame:?}: {text:?} at {area:?}");
+            assert!(in_bar[i + 1..].iter().all(|(other, _)| !other.meets(*area)), "{name}: {text:?} lies on another");
         }
     }
 }
@@ -489,7 +610,7 @@ fn picture_the_layouts() {
         let mut app = App::for_test();
         app.monitor = Some((2560, 1440));
         app.config.as_mut().unwrap().game_dir = (state != State::NotChosen).then(|| r"D:\Games\My copy of the game".into());
-        app.looked(Look { game: state, room: Room { converted, stored: 0, free: Some(412 << 30) }, hashed: None, shaders: Err("not looked".into()), pc: pc("AMD Radeon RX 7900 XTX") });
+        app.looked(Look { game: state, room: Room { streams: false, converted, stored: 0, free: Some(412 << 30) }, hashed: None, shaders: Err("not looked".into()), pc: pc("AMD Radeon RX 7900 XTX") });
         app.first = !converted;
         app
     };
@@ -500,9 +621,11 @@ fn picture_the_layouts() {
     let mut failed = ready(true, found());
     failed.failure = Some(Failure { during: During::Game, code: "0xC0000409".into(), line: Some("STRICT STOP seam=upscaler refusal=fsr4-model-not-supported reason=\"the FidelityFX library does not offer this model on this graphics card; choose another FSR 4 model or upscaler in the settings\"".into()), log: Some("a.log".into()) });
     let mut preparing = ready(false, found());
-    preparing.preparing = Some(Session::pretend(Some(Snapshot { stage: STEPS[1], step: 1, name: "x64/levels/city_01/streamed_textures.rpf".into(), index: 2, count: 7, done: 41_250, total: 155_714, seconds: 754 }), None));
+    preparing.preparing = Some(Session::pretend(Some(Snapshot { stage: STEPS[1], step: 1, name: "x64/levels/city_01/streamed_textures.rpf".into(), index: 2, count: 7, done: 41_250, total: 155_714, seconds: 754, note: None }), None));
     let mut short = ready(false, found());
-    short.room = Some(Room { converted: false, stored: 0, free: Some(9 << 30) });
+    short.room = Some(Room { streams: false, converted: false, stored: 0, free: Some(9 << 30) });
+    let mut short_again = ready(false, found());
+    short_again.room = short.room;
     let asks = |profile: Option<Profile>| {
         let mut app = ready(true, found());
         let settings = app.settings.as_mut().unwrap();
@@ -511,6 +634,11 @@ fn picture_the_layouts() {
             None => (settings.title[0], settings.title[2], settings.title[3]) = (Some(3), Some(3), Some(3)),
         }
         app.asks = true;
+        app
+    };
+    let away = || {
+        let mut app = asks(Some(Profile::Ps5Pro));
+        app.asks = false;
         app
     };
     let low = fitted(144, (1280, 800));
@@ -525,6 +653,12 @@ fn picture_the_layouts() {
         ("small-screen-untested", low.0, asks(Some(Profile::Ps5Pro)), View { hot: hot(Id::Dismiss, xbox), ..view_at(low.1, Page::Play, 0) }),
         ("settings-display-pad", 96, ready(true, found()), View { hot: hot(Id::Row(1), xbox), ..view_at(opens, Page::Settings, 0) }),
         ("settings-graphics-list-playstation", 96, ready(true, found()), View { hot: hot(Id::Row(0), sony), open: Some(Open { row: 0, at: 1 }), ..view_at(opens, Page::Settings, 1) }),
+        ("settings-graphics", 96, ready(true, found()), View { hot: hot(Id::Row(0), keys), ..view_at(opens, Page::Settings, 1) }),
+        ("settings-graphics-experimental", 96, away(), View { hot: hot(Id::Row(0), keys), ..view_at(opens, Page::Settings, 1) }),
+        ("settings-graphics-experimental-rows", 96, away(), View { scroll: 420, ..view_at(opens, Page::Settings, 1) }),
+        // The two pages of the title's settings from top to bottom.
+        ("settings-graphics-whole", 96, ready(true, found()), view_at(Frame { h: 3200, ..opens }, Page::Settings, 1)),
+        ("settings-advanced-whole", 96, ready(true, found()), view_at(Frame { h: 5600, ..opens }, Page::Settings, 2)),
         ("settings-display-upscalers", 96, ready(true, found()), View { hot: hot(Id::Row(3), keys), open: Some(Open { row: 3, at: 3 }), ..view_at(opens, Page::Settings, 0) }),
         ("settings-controls-keys", 96, ready(true, found()), View { hot: hot(Id::Group(4), keys), ..view_at(opens, Page::Settings, 4) }),
         ("settings-search", 96, ready(true, found()), View { find: "shadow".into(), hot: hot(Id::Find, keys), ..view_at(opens, Page::Settings, 0) }),
@@ -532,8 +666,10 @@ fn picture_the_layouts() {
         ("first-1-folder-list", 96, ready(false, State::NotChosen), View { guide: Some(Step::Folder), browse: Some(&browse), hot: hot(Id::Entry(0), xbox), ..view_at(opens, Page::Play, 0) }),
         ("first-2-pc", 96, ready(false, found()), View { guide: Some(Step::Pc), hot: hot(Id::Next, xbox), ..view_at(opens, Page::Play, 0) }),
         ("first-2-pc-short", 96, short, View { guide: Some(Step::Pc), hot: hot(Id::Next, sony), ..view_at(opens, Page::Play, 0) }),
-        ("first-3-prepare", 96, ready(false, found()), View { guide: Some(Step::Prepare), hot: hot(Id::Next, xbox), ..view_at(opens, Page::Play, 0) }),
-        ("first-3-preparing", 96, preparing, View { guide: Some(Step::Prepare), hot: hot(Id::Stop, xbox), ..view_at(opens, Page::Play, 0) }),
+        ("first-3-files", 96, ready(false, found()), View { guide: Some(Step::Files), hot: hot(Id::Next, xbox), ..view_at(opens, Page::Play, 0) }),
+        ("first-3-files-short", 96, short_again, View { guide: Some(Step::Files), hot: hot(Id::SaveSpace, keys), ..view_at(opens, Page::Play, 0) }),
+        ("first-4-prepare", 96, ready(false, found()), View { guide: Some(Step::Prepare), hot: hot(Id::Next, xbox), ..view_at(opens, Page::Play, 0) }),
+        ("first-4-preparing", 96, preparing, View { guide: Some(Step::Prepare), hot: hot(Id::Stop, xbox), ..view_at(opens, Page::Play, 0) }),
         // 1280x800 at 150 %, full screen: the smallest frame in smaller units.
         ("small-screen-play", low.0, ready(true, found()), View { hot: hot(Id::Play, xbox), ..view_at(low.1, Page::Play, 0) }),
         ("small-screen-settings", low.0, ready(true, found()), View { hot: hot(Id::Row(1), xbox), ..view_at(low.1, Page::Settings, 1) }),
@@ -543,8 +679,14 @@ fn picture_the_layouts() {
         ("scale-200-play", 192, ready(true, found()), View { hot: hot(Id::Play, sony), ..view_at(opens, Page::Play, 0) }),
         ("full-screen-1440p-settings", wide.0, ready(true, found()), View { hot: hot(Id::Row(3), xbox), ..view_at(wide.1, Page::Settings, 1) }),
     ];
+    let own = super::super::achievements::tests::states().into_iter().map(|(name, app)| (name.replace(' ', "-"), app));
+    let mods = super::super::mods::tests::states().into_iter().filter(|(name, ..)| !name.starts_with("mods, off"));
+    let mods = mods.map(|(name, app, scroll, hot)| (name.replace([',', ' '], "-"), app, View { scroll, hot, ..view_at(opens, Page::Mods, 0) }));
+    let shots = shots.into_iter().map(|(name, dpi, app, view)| (name.to_owned(), dpi, app, view))
+        .chain(mods.map(|(name, app, view)| (name, 96, app, view)))
+        .chain(own.map(|(name, app)| (name, 96, app, view_at(opens, Page::Achievements, 0))));
     use std::fmt::Write as _;
-    for (name, dpi, app, view) in &shots {
+    for (name, dpi, app, view) in &shots.collect::<Vec<_>>() {
         let (frame, px) = (view.frame, super::super::canvas::px);
         let size = (px(frame.w, *dpi), px(frame.h, *dpi));
         let mut canvas = Canvas::new(size, *dpi).unwrap();
@@ -588,10 +730,24 @@ fn a_stop_is_said_in_plain_words_first_and_its_line_small_under_them() {
 }
 
 #[test]
+fn a_stop_the_player_can_end_has_its_button() {
+    let mut app = App::for_test();
+    found(&mut app, State::Found("1"));
+    let mut buttons = |line: String| {
+        app.failure = Some(Failure { during: During::Preparation, code: "1".into(), line: Some(line), log: Some("a.log".into()) });
+        super::super::page_play::message(&app).unwrap().buttons.into_iter().map(|(id, _)| id).collect::<Vec<_>>()
+    };
+    let plain = buttons("Error: the game ended".into());
+    assert!(!plain.contains(&Id::TryAgain) && !plain.contains(&Id::Pick(Folder::Game)));
+    assert!(buttons("Error: prewarm: pieces: cache-identity-unread".into()).contains(&Id::TryAgain));
+    assert!(buttons(format!("{MISSING} levels.rpf.")).contains(&Id::Pick(Folder::Game)));
+}
+
+#[test]
 fn what_is_converted_is_said_once_and_the_cache_offer_keeps_its_card() {
     let mut app = App::for_test();
     found(&mut app, State::Found("1"));
-    app.room = Some(Room { converted: true, stored: 0, free: None });
+    app.room = Some(Room { streams: false, converted: true, stored: 0, free: None });
     let count = |app: &App, wanted: &str| build(app, &view(Page::Play, 0)).shapes.iter().filter(|s| matches!(s, Shape::Text { text, .. } if text.contains(wanted))).count();
     assert_eq!((count(&app, "files are converted"), count(&app, words::files_title())), (1, 0));
     app.driver_cache = DriverCache { frees: 1792 << 20, confirm: false };

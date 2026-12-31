@@ -105,6 +105,22 @@ target_rva = 0x4ecc4f0
 
 [[site]]
 seam = "content/texture-stream"
+name = "job_append"
+rva = 0x4f9a598
+bytes = "e8132a16fb"
+blake3 = "8a5c8603bc6b2dc0db10ad4882533c70ed089aa293b68bbff2d5fa696a6519ec"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "call-redirect"
+role = "append"
+target_rva = 0xfcfb0
+
+[[site]]
+seam = "content/texture-stream"
 name = "layout_table"
 rva = 0x122d21
 bytes = "4c8d25a8b4b109"
@@ -340,3 +356,37 @@ form = "fact"
 fact = "lock-release"
 disp_at = 1
 target_rva = 0x4d9dab0
+
+[[site]]
+seam = "content/texture-stream"
+name = "frame_number"
+rva = 0x4fd2321
+bytes = "8b0d85149705"
+blake3 = "4475f39676aa78fcef2f4032958c991da63ddcab04be5591465e2c26f1f1bad0"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "fact"
+fact = "frame"
+disp_at = 2
+target_rva = 0xa9437ac
+
+[[site]]
+seam = "content/texture-stream"
+name = "job_gate"
+rva = 0x4fd2327
+bytes = "3b8888000000"
+blake3 = "66e191b1ca34724fb34ed9ebc13736375c1286f8a5fabd377ddf250ddd69a5b1"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "field"
+field = "job-gate"
+disp_at = 2
+target_rva = 0x88

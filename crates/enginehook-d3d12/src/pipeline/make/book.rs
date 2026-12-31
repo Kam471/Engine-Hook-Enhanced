@@ -40,6 +40,8 @@ counters! {
     pub PSO_SHARED = "pipeline/pso-shared";
     // Distinct driver objects kept.
     pub PSO_KEPT = "pipeline/pso-kept";
+    // Pipelines made for the driver's cache only, while memory was short.
+    pub PSO_LET_GO = "pipeline/pso-let-go";
     // A create that waited for the same pipeline on another thread.
     pub PSO_INFLIGHT_JOIN = "pipeline/pso-inflight-join";
 }

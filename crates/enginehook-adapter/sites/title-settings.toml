@@ -123,3 +123,59 @@ flags = ["whole-instructions", "reviewed"]
 
 [site.fields]
 form = "apply-store"
+
+[[site]]
+seam = "policy/title-settings"
+name = "loading_words"
+rva = 0x23cf706
+bytes = "488b056316e407480b054c16e407"
+blake3 = "9c0b3c840870517885538684d525a2d49f39712bccb4b90adb42b857b01e516b"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "loading-words"
+
+[[site]]
+seam = "policy/title-settings"
+name = "unwaited_store"
+rva = 0x225720e
+bytes = "b00188056f9bfb07"
+blake3 = "5db51b5c91e9f7fdd8e3a0a1b4717eb01f8f2cfc163dd2c3f397a72ce3cdae4b"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "unwaited-store"
+
+[[site]]
+seam = "policy/title-settings"
+name = "play_frame_call"
+rva = 0x8126a2
+bytes = "e8f9cfbb01"
+blake3 = "ca0c368c7c59923181a6abd625595651122d56a552a7b15dc2b25ac1ebfae7ee"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "play-frame-call"
+
+[[site]]
+seam = "policy/title-settings"
+name = "update_apply_call"
+rva = 0xcab468
+bytes = "e8b3b25901"
+blake3 = "8c87e963d5a391357dd853feb12555bae06b7a236f4f4f964f526d8c14717eb5"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "update-apply-call"

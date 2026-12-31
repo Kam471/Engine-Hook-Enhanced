@@ -7,7 +7,7 @@ fn k(n: u32) -> Key {
 }
 
 fn e(n: u32) -> Entry {
-    Entry { pack: 0, offset: u64::from(n) * 9, stored_len: 9, raw_len: 9, kind: 1, checksum: u64::from(n) + 77 }
+    Entry { pack: 0, offset: u64::from(n) * 9, stored_len: 9, raw_len: 9, kind: 1, checksum: u64::from(n) + 77, owner: crate::Owner::NONE }
 }
 
 fn records(range: std::ops::Range<u32>) -> Vec<u8> {

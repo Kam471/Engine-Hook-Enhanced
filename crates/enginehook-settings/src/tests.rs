@@ -1,205 +1,21 @@
 use crate::file::{self, FileError};
 use crate::hub;
 use crate::input::{Key, from_vk, vk};
-use crate::knobs::{self, COLLECTION_LEN, NO_MEMBER, KNOB_COUNT, KNOBS, Kind, Store, TitleRequest};
+use crate::knobs::{self, KNOB_COUNT, KNOBS, Store, TitleRequest};
 use crate::layout;
-use crate::menu::{Row, Tab};
+use crate::menu::{Action, Row, Tab};
 use crate::model::{
     Applies, Field, FirstPersonFov, FpsCap, InternalResolution, PerfOverlay, PresentMode, RENDER_SCALES, Settings,
     Upscaler,
 };
 
 mod counter;
+mod own_keys;
 mod presets;
+mod title_rows;
 
 /// The hub is one global: its tests run one at a time.
 pub(crate) static HUB_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-/// The title's member names, by table order (the names live only here: the
-/// table keeps the hashes the title's parser records carry).
-const TITLE_NAMES: [&str; KNOB_COUNT] = [
-    "ambientLightingQuality",
-    "directionalShadowQuality",
-    "globalIlluminationQuality",
-    "hairQuality",
-    "lightingQuality",
-    "localShadowQuality",
-    "mirrorQuality",
-    "particleQuality",
-    "reflectionQuality",
-    "taa",
-    "tessellation",
-    "volumetricsQuality",
-    "waterQuality",
-    "decalQuality",
-    "particleLightingQuality",
-    "scatteringVolumeQuality",
-    "terrainQuality",
-    "terrainShadowQuality",
-    "treeQuality",
-    "imposterQuality",
-    "volumetricsLightingQuality",
-    "volumetricsRaymarchQuality",
-    "waterLightingQuality",
-    "waterReflectionQuality",
-    "waterRefractionQuality",
-    "waterSimulationQuality",
-    "waterTessellationQuality",
-    "bvhQuality",
-    "rtDirectionalShadows",
-    "alphaTransmission",
-    "hairSimulationQuality",
-    "textureStreamingQuality",
-    "shadowGrassShadows",
-    "lodScale",
-    "texLodScale_Global",
-    "smallCullThreshold",
-    "maxTexUpgradesPerFrame",
-    "vehicleLodBias",
-    "directionalScreenSpaceShadowQuality",
-    "worldHeightShadowQuality",
-    "shadowAlphaTintedShadows",
-    "shadowParticleShadows",
-    "treeTessellationEnabled",
-    "vrsEnabled",
-    "fsrQuality",
-    "subsurfaceScatterQuality",
-    "textureQuality",
-    "asyncComputeEnabled",
-    "damageModelsEnabled",
-    "decorationResolutionShift",
-    "deepsurfaceQuality",
-    "grassLod",
-    "hairGpuMemoryBudget",
-    "motionBlur",
-    "motionBlurLimit",
-    "motionBlurScale",
-    "POMQuality",
-    "rtLocalShadows",
-    "rtLODLightShadows",
-    "shadowAlphaShadowQuality",
-    "shadowSoftShadows",
-    "sharpenEnabled",
-    "ssroSampleCount",
-    "transferQueuesEnabled",
-    "vehicleMaxTextureQuality",
-    "vehicleHDCount",
-    "volumetricsRaymarchResolutionUnclamped",
-    "waterReflectionResX",
-    "waterReflectionResY",
-    "waterReflectionSSR",
-    "waterSurfaceWaveSimQuality",
-    "weaponMaxTextureQuality",
-    "timecycleQuality",
-    "manualMipBias",
-    "texLodScale_Mat_High",
-    "texLodScale_Mat_Med",
-    "texLodScale_Mat_Low",
-    "texLodScale_Buildings",
-    "texLodScale_Objects",
-    "texLodScale_HD",
-    "texLodScale_OrphanHD",
-    "texLodScale_LOD",
-    "texLodScale_SLOD1",
-    "texLodScale_SLOD2",
-    "texLodScale_SLOD3",
-    "texLodScale_SLOD4",
-    "lensFlaresScreenResDivExponent",
-    "tripleBuffered",
-    "resolutionFullscreen",
-    "frameRateLimit",
-    "vSync",
-    "uiOverlay",
-    "uiResolution",
-    "windowed",
-    "resolutionWindowed",
-    "pauseOnFocusLoss",
-    "videoCardDescription",
-    "behavior",
-    "components",
-    "motion",
-    "timeslicing",
-    "voiceBudget",
-    "ambisonicBudget",
-    "environmentGroups",
-    "environmentMetrics",
-    "lowFrequencySoundUpdate",
-    "pedDensity",
-    "vehicleDensity",
-    "quality",
-    "anisotropicFiltering",
-    "desiredFPS",
-    "graphicsQualityPreset",
-    "fsrSharpen",
-    "furDisplayQuality",
-    "pedMaxTextureQuality",
-    "pedPropMaxTextureQuality",
-    "rtDynamicShadows",
-    "scalingMode",
-    "shadowLongShadows",
-    "sharpenIntensity",
-    "mapMSAA",
-    "adapterIndex",
-    "outputIndex",
-];
-
-/// The title's request diff: the collection offsets whose change needs the
-/// frame reset, as its body compares them.
-const RESET_DIFF: &[u32] = &[
-    0x1f8, 0x204, 0x208, 0x200, 0x1fc, 0x214, 0x20c, 0x7c, 0x54, 0x44, 0x58, 0x48, 0x50, 0x68, 0x74, 0x6c, 0x78, 0x60,
-    0x20, 0xb4, 0x144, 0x11c, 0x16c, 0xb8, 0x194, 0x198, 0x148, 0x190, 0x128, 0x15c, 0x170, 0x19c, 0x1ac, 0x1b0, 0x1b4,
-];
-
-#[test]
-fn knob_hashes_are_the_titles_member_names() {
-    assert_eq!(KNOBS.len(), KNOB_COUNT);
-    for (knob, name) in KNOBS.iter().zip(TITLE_NAMES) {
-        assert_eq!(knobs::joaat(name), knob.hash, "{name}");
-    }
-    // The quality enum's value names.
-    assert_eq!(knobs::joaat("Low"), 0x0ad8_68c9);
-    assert_eq!(knobs::joaat("Ultra"), 0xc1a9_9b04);
-}
-
-#[test]
-fn knobs_are_distinct_aligned_and_inside_the_collection() {
-    for (i, a) in KNOBS.iter().enumerate() {
-        let width = u32::from(a.kind.width());
-        let there = a.offset != NO_MEMBER;
-        assert!(!there || a.offset % width == 0 && a.offset + width <= COLLECTION_LEN, "{}", a.key);
-        assert_eq!(a.span().is_some(), there, "{}", a.key);
-        let distinct = |b: &knobs::Knob| (!there || b.offset != a.offset) && b.key != a.key && b.hash != a.hash && b.label != a.label;
-        assert!(KNOBS[i + 1..].iter().all(distinct), "{}", a.key);
-        assert!(!a.state.adjustable() || there && a.kind.count() >= 2, "{}", a.key);
-    }
-    // The first 27 keep their order by offset (stable menu and file order).
-    assert!(KNOBS[..27].windows(2).all(|w| w[0].offset < w[1].offset));
-}
-
-#[test]
-fn deferred_marks_follow_the_titles_reset_diff() {
-    for knob in KNOBS {
-        if knob.state.adjustable() && knob.applies != Applies::NextLaunch {
-            assert_eq!(knob.applies == Applies::TitleReset, RESET_DIFF.contains(&knob.offset), "{}", knob.key);
-        }
-        assert_eq!(Field::Title(knobs::by_key(knob.key).unwrap()).applies() == Applies::TitleReset, (knob.applies == Applies::TitleReset));
-    }
-}
-
-#[test]
-fn every_choice_round_trips_through_its_file_value() {
-    for knob in KNOBS {
-        for choice in 0..knob.kind.count() as u8 {
-            let value = knob.kind.file_value(choice).unwrap();
-            assert_eq!(knob.kind.parse(&value), Some(choice), "{} {value}", knob.key);
-            let bits = knob.kind.bits(choice).unwrap();
-            assert_eq!(knob.kind.label_of_bits(bits), knob.kind.label(choice), "{}", knob.key);
-        }
-    }
-    let lod = &KNOBS[knobs::by_key("draw_distance").unwrap()];
-    assert_eq!(lod.kind.bits(2), Some(1.0f32.to_bits()), "1 is the record default");
-    assert_eq!(KNOBS[knobs::by_key("tree_tessellation").unwrap()].kind, Kind::Switch);
-}
 
 #[test]
 fn the_file_round_trips() {
@@ -214,18 +30,18 @@ fn the_file_round_trips() {
     settings.upscaler = Upscaler::Temporal;
     settings.render_scale = 59;
     settings.title[1] = Some(3);
-    settings.title[22] = Some(0);
+    settings.title[knobs::by_key("hair").unwrap()] = Some(0);
     settings.title[knobs::by_key("draw_distance").unwrap()] = Some(4);
     settings.title[knobs::by_key("vehicle_detail_bias").unwrap()] = Some(0);
-    settings.title[knobs::by_key("tree_tessellation").unwrap()] = Some(1);
+    settings.title[knobs::by_key("motion_blur").unwrap()] = Some(1);
     let text = file::render(&settings);
     assert_eq!(file::parse(&text), Ok(settings));
     assert!(text.contains("title.sun_cascades = ultra"));
     assert!(text.contains("title.draw_distance = 1.5"));
     assert!(text.contains("title.vehicle_detail_bias = -1"));
-    assert!(text.contains("title.tree_tessellation = on"));
+    assert!(text.contains("title.motion_blur = on"));
     assert!(matches!(file::parse("title.draw_distance = 7"), Err(FileError::BadValue { .. })));
-    assert!(matches!(file::parse("title.tree_tessellation = high"), Err(FileError::BadValue { .. })));
+    assert!(matches!(file::parse("title.motion_blur = high"), Err(FileError::BadValue { .. })));
 }
 
 #[test]
@@ -300,7 +116,7 @@ fn defaults_keep_the_title_levels_and_cap_at_60() {
 }
 
 #[test]
-fn the_file_is_refused_by_name() {
+fn a_wrong_line_is_refused_by_name() {
     assert_eq!(file::parse("fps_cap 60"), Err(FileError::Syntax { line: 1 }));
     assert!(matches!(file::parse("\nfps_cap = 5"), Err(FileError::BadValue { line: 2, .. })));
     assert!(matches!(file::parse("title.hair = custom"), Err(FileError::BadValue { .. })));
@@ -334,7 +150,9 @@ fn the_render_scale_applies_under_fsr4_only() {
 #[test]
 fn the_display_tab_lists_its_rows_from_one_table() {
     let rows = Tab::Display.own_rows();
-    assert_eq!(Tab::Display.rows(false), rows.iter().map(|f| Row::Set(*f)).collect::<Vec<_>>());
+    let mut shown: Vec<_> = rows.iter().map(|f| Row::Set(*f)).collect();
+    shown.push(Row::Button(Action::WindowMode));
+    assert_eq!(Tab::Display.rows(false), shown);
     for field in rows {
         assert_ne!(layout::label_text(*field), "?");
         assert_ne!(layout::value_text(&Settings::default(), *field), "?");
@@ -372,8 +190,11 @@ fn a_key_of_another_version_is_reported_and_outlives_every_save() {
     hub::forget_for_test();
     let (settings, refused) = hub::init(path.clone());
     assert_eq!((settings.fps_cap, refused), (FpsCap::whole(120), None), "the known keys hold");
-    let unknown: Vec<_> = hub::take_unknown().into_iter().map(|u| (u.line, u.key)).collect();
-    assert_eq!(unknown, [(1, "speed".to_owned()), (3, "title.nothing".to_owned()), (4, "speed".to_owned())]);
+    // The file lacked nearly every setting: it is written again before it is read.
+    let text = std::fs::read_to_string(&path).unwrap();
+    let place = |line: &str| text.lines().position(|l| l == line).unwrap() + 1;
+    let unknown: Vec<_> = hub::take_unused().1.into_iter().map(|u| (u.line, u.key)).collect();
+    assert_eq!(unknown, [(place(lines[0]), "speed".to_owned()), (place(lines[1]), "title.nothing".to_owned()), (place(lines[2]), "speed".to_owned())]);
     for _ in 0..2 {
         assert!(hub::key(crate::input::vk::F9, false, false), "saves");
         let text = std::fs::read_to_string(&path).unwrap();
@@ -391,40 +212,22 @@ fn a_save_keeps_a_refused_file_beside_the_new_one() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(file::FILE_NAME);
     for n in 1..=2 {
-        let text = format!("upscaler = newer{n}\nfps_cap = 120\n");
+        let text = [b"fps_cap = 120\n# \xff ", format!("{n}\n").as_bytes()].concat();
         std::fs::write(&path, &text).unwrap();
+        assert!(matches!(file::load(&path), Err(FileError::Io(_))));
         file::save(&path, &Settings::default()).unwrap();
         assert_eq!(file::load(&path), Ok(Settings::default()));
-        assert_eq!(std::fs::read_to_string(path.with_extension(format!("ini.old{n}"))).unwrap(), text);
+        assert_eq!(std::fs::read(path.with_extension(format!("ini.old{n}"))).unwrap(), text);
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn keys_map_from_virtual_keys() {
-    assert_eq!(from_vk(vk::F9, false), Some(Key::F9));
-    assert_eq!(from_vk(vk::F10, true), Some(Key::F10));
     assert_eq!(from_vk(vk::TAB, false), Some(Key::NextTab));
     assert_eq!(from_vk(vk::TAB, true), Some(Key::PreviousTab));
     assert_eq!(from_vk(vk::DELETE, false), Some(Key::Reset));
     assert_eq!(from_vk(0x41, false), None);
-}
-
-#[test]
-fn title_requests_hold_only_the_set_levels() {
-    let mut levels = [None; KNOB_COUNT];
-    levels[9] = Some(0);
-    levels[4] = Some(3);
-    levels[knobs::by_key("damage_models").unwrap()] = Some(1);
-    // Read once at the start, and nothing in the title reads it: never asked.
-    levels[knobs::by_key("particle_occlusion").unwrap()] = Some(1);
-    levels[knobs::by_key("volumetrics").unwrap()] = Some(3);
-    let mut request = TitleRequest::of(&levels);
-    let s = |offset, value, width, deferred| Store { offset, value, width, deferred };
-    assert_eq!(request.stores, vec![s(0x64, 3, 4, false), s(0x7c, 0, 4, true), s(0xac, 1, 1, false)]);
-    let live = request.take_live();
-    assert_eq!(live.stores, vec![s(0x64, 3, 4, false), s(0xac, 1, 1, false)]);
-    assert_eq!(request.stores, vec![s(0x7c, 0, 4, true)], "the deferred one stays");
 }
 
 #[test]
@@ -446,7 +249,7 @@ fn the_hub_takes_f_keys_and_menu_keys_only() {
     assert!(hub::key(vk::RIGHT, false, false), "menu open: ours (the row of all levels)");
     assert!(hub::title_request_waiting());
     let live = hub::take_title_request().expect("the live levels first");
-    assert!(!live.stores.is_empty() && live.stores.iter().all(|s| !s.deferred && s.value == 0));
+    assert!(!live.stores.is_empty() && live.stores.iter().all(|s| !s.deferred && KNOBS.iter().any(|k| k.offset == s.offset && k.kind.bits(k.kind.at_level(0)) == Some(s.value))));
     assert!(hub::title_request_waiting(), "the deferred levels wait for a later update");
     let deferred = hub::take_title_request().expect("then the deferred ones");
     assert!(deferred.stores.iter().all(|s| s.deferred));
@@ -455,7 +258,7 @@ fn the_hub_takes_f_keys_and_menu_keys_only() {
     assert!(!hub::key(0x41, false, false), "not a menu key");
     assert!(hub::key(vk::ESCAPE, false, false));
     assert!(!hub::wants_title_levels());
-    assert!(!hub::hides_polled_key(0x41) && hub::hides_polled_key(vk::F10));
+    assert!(!hub::hides_polled_key(0x41) && hub::hides_polled_key(0x79));
     let seen = hub::counter().3;
     hub::key(vk::F9, false, false);
     assert!((hub::counter().0, hub::panel()) == (PerfOverlay::Compact, false) && hub::counter().3 != seen);
@@ -547,10 +350,9 @@ fn the_rockstar_upscaler_is_offered_off_by_default_at_the_titles_fixed_scale() {
         let about = layout::about_text(&settings, Field::Upscaler);
         assert!(!about.is_empty() && about.len() <= knobs::ABOUT_MAX, "{about}");
     }
-    // The title's `fsrQuality` member is one constant of that upscaler, a row of
-    // its own.
+    // The title's `fsrQuality` member chooses no upscaler's quality: it has no row.
     assert_eq!(knobs::joaat("fsrQuality"), 0x7cef_da56);
-    assert!(KNOBS.iter().any(|k| k.hash == 0x7cef_da56 && k.offset == 0x54 && k.advanced.is_some()));
+    assert!(KNOBS.iter().all(|k| k.hash != 0x7cef_da56));
 }
 
 #[test]
@@ -732,13 +534,13 @@ fn anti_lag_is_an_optional_next_launch_setting_off_by_default() {
 fn the_two_thread_priorities_are_file_only_on_by_default_and_apart() {
     let of = |settings: &Settings| (settings.recorders_priority, settings.render_priority);
     assert_eq!(of(&Settings::default()), (true, true));
-    assert!(!file::render(&Settings::default()).contains("_priority"), "absent while on");
+    assert!(!file::render(&Settings::default()).contains("_priority = on"), "an example while on");
     for (key, off) in [
         ("recorders_priority", Settings { recorders_priority: false, ..Settings::default() }),
         ("render_priority", Settings { render_priority: false, ..Settings::default() }),
     ] {
         let text = file::render(&off);
-        assert!(text.contains(&format!("{key} = off")));
+        assert!(text.contains(&format!("\n{key} = off")));
         assert_eq!(of(&file::parse(&text).expect("round trip")), of(&off), "one leaves the other on");
         assert_eq!(of(&file::parse(&format!("{key} = on")).unwrap()), (true, true));
         assert!(matches!(
@@ -750,19 +552,19 @@ fn the_two_thread_priorities_are_file_only_on_by_default_and_apart() {
 
 #[test]
 fn our_ray_tracing_walk_is_file_only_and_on_by_default() {
-    assert!(Settings::default().rt_gather && !file::render(&Settings::default()).contains("rt_gather"), "absent while on");
+    assert!(Settings::default().rt_gather && !file::render(&Settings::default()).contains("\nrt_gather"), "an example while on");
     let text = file::render(&Settings { rt_gather: false, ..Settings::default() });
-    assert!(text.contains("rt_gather = off") && !file::parse(&text).expect("round trip").rt_gather);
+    assert!(text.contains("\nrt_gather = off") && !file::parse(&text).expect("round trip").rt_gather);
     assert!(matches!(file::parse("rt_gather = maybe"), Err(FileError::BadValue { line: 1, ref key, .. }) if key == "rt_gather"));
 }
 
 #[test]
 fn the_early_submit_is_a_file_only_trial_off_by_default() {
     assert!(!Settings::default().early_submit);
-    assert!(!file::render(&Settings::default()).contains("early_submit"), "absent while off");
+    assert!(!file::render(&Settings::default()).contains("\nearly_submit"), "an example while off");
     let on = Settings { early_submit: true, ..Settings::default() };
     let text = file::render(&on);
-    assert!(text.contains("early_submit = on"));
+    assert!(text.contains("\nearly_submit = on"));
     assert!(file::parse(&text).expect("round trip").early_submit);
     assert!(!file::parse("early_submit = off").unwrap().early_submit);
     assert!(matches!(
@@ -817,8 +619,8 @@ fn screen_effects_are_rows_and_file_keys_with_only_the_dark_border_left_out() {
         assert!(!Field::Effect(effect).of_the_title());
         assert!(!layout::label_text(Field::Effect(effect)).is_empty());
         assert!(!layout::about_text(&Settings::default(), Field::Effect(effect)).is_empty());
-        assert_eq!(Tab::of(Field::Effect(effect)), Tab::Graphics);
-        assert!(Tab::Graphics.rows(false).contains(&Row::Set(Field::Effect(effect))));
+        assert_eq!(Tab::of(Field::Effect(effect)), Tab::Advanced);
+        assert!(Tab::Advanced.rows(false).contains(&Row::Set(Field::Effect(effect))));
         let mut settings = Settings::default();
         settings.step(Field::Effect(effect), true);
         assert_eq!(settings.effects.on(effect), !default);
@@ -872,141 +674,6 @@ fn the_conversion_threads_are_automatic_or_a_number_and_refuse_other_values() {
     let six = Settings { conversion_threads: Some(6), ..Settings::default() };
     assert_eq!(file::parse(&file::render(&six)), Ok(six));
     assert!(file::render(&Settings::default()).contains("\nconversion_threads = auto\n"));
-}
-
-#[test]
-fn every_member_says_what_it_changes_in_one_line() {
-    for knob in KNOBS {
-        assert!(!knob.about.is_empty() && knob.about.len() <= knobs::ABOUT_MAX, "{}: {}", knob.key, knob.about);
-        assert!(knob.about.is_ascii(), "{}", knob.key);
-        assert!(knob.label.len() <= 26 && knob.label.is_ascii(), "{}: {}", knob.key, knob.label);
-        for why in knob.state.why().into_iter().chain(knob.advanced.map(enginehook_text::Text::get)) {
-            assert!(!why.is_empty() && why.len() <= knobs::ABOUT_MAX && why.is_ascii(), "{}: {why}", knob.key);
-        }
-        assert!(knob.advanced.is_none() || knob.state.adjustable(), "{}: one page or the other", knob.key);
-        for choice in 0..knob.kind.count() as u8 {
-            assert!(knob.kind.label(choice).is_some_and(|l| l.len() <= 17), "{}", knob.key);
-        }
-    }
-    // Labels follow the member names; the file keys stay.
-    let label = |key| KNOBS[knobs::by_key(key).unwrap()].label;
-    assert_eq!(label("sun_cascades"), "Sun shadows");
-    assert_eq!(label("local_light_maps"), "Local light shadows");
-    assert_eq!(label("planar_reflections"), "Mirrors");
-    assert_eq!(label("terrain_sun_maps"), "Terrain shadows");
-    assert_eq!(label("grass_sun_occlusion"), "Grass shadows");
-}
-
-#[test]
-fn taa_is_off_reduced_or_on_and_no_preset_turns_it_off() {
-    let taa = knobs::by_key("taa").unwrap();
-    assert_eq!(KNOBS[taa].kind.count(), 3);
-    assert_eq!(KNOBS[taa].kind.bits(0), Some(0), "off is the member's 0");
-    assert_eq!((KNOBS[taa].kind.bits(1), KNOBS[taa].kind.bits(2)), (Some(1), Some(2)), "reduced, and the consoles' own");
-    assert_eq!(file::parse("title.taa = on").map(|s| s.title[taa]), Ok(Some(2)), "an earlier build's on is the full one");
-    assert!(KNOBS[taa].applies == Applies::TitleReset, "the reset diff lists +0x7C");
-    assert_eq!(file::parse("title.taa = off").map(|s| s.title[taa]), Ok(Some(0)));
-    assert!(matches!(file::parse("title.taa = low"), Err(FileError::BadValue { .. })));
-    assert!(knobs::preset_members().all(|i| i != taa));
-    let mut settings = Settings::default();
-    settings.set_preset(Some(0));
-    assert_eq!(settings.title[taa], None, "a Low preset leaves anti-aliasing to the title");
-}
-
-#[test]
-fn a_row_that_does_nothing_shows_a_reason_and_takes_no_value() {
-    let old = "title.textures = high\ntitle.volumetrics = ultra\ntitle.water = whatever\ntitle.hair = low";
-    let settings = file::parse(old).expect("an earlier build's file loads");
-    assert_eq!(settings.title.iter().flatten().count(), 1, "only the hair");
-    assert_eq!(settings.title[knobs::by_key("hair").unwrap()], Some(0));
-    assert!(!file::render(&settings).contains("title.textures"));
-    for (index, knob) in KNOBS.iter().enumerate().filter(|(_, k)| !k.state.adjustable()) {
-        assert!(knob.state.why().is_some(), "{}", knob.key);
-        let mut settings = Settings::default();
-        settings.step(Field::Title(index), true);
-        settings.set_preset(Some(3));
-        assert_eq!(settings.title[index], None, "{}", knob.key);
-        // Even a value put there some other way never reaches the title.
-        settings.title = [None; KNOB_COUNT];
-        settings.title[index] = Some(1);
-        assert!(TitleRequest::of(&settings.title).is_empty(), "{}", knob.key);
-        assert!(knobs::start_stores(&settings.title, |_| Some(1)).iter().all(|s| s.offset != knob.offset), "{}", knob.key);
-    }
-}
-
-#[test]
-fn ray_tracing_has_no_off() {
-    for knob in KNOBS.iter().filter(|k| k.group == knobs::Group::RayTracing) {
-        assert!(knob.kind == Kind::Level || ["rt_far_lights", "rt_moving_things"].contains(&knob.key), "{}: only levels", knob.key);
-    }
-    // Off is what the title ships for these lamps; the lamps near stay.
-    let far = &KNOBS[knobs::by_key("rt_far_lights").unwrap()];
-    assert!(far.advanced.is_some() && far.applies == Applies::NextLaunch);
-}
-
-#[test]
-fn values_the_titles_menu_has_not_are_marked_or_gone() {
-    let row = |key| &KNOBS[knobs::by_key(key).unwrap()];
-    for (key, inside) in [("draw_distance", [0.75, 1.0]), ("vehicle_detail_bias", [0.0, 1.0])] {
-        let Kind::Choices(list) = row(key).kind else { panic!("{key}: a list") };
-        for choice in list {
-            let value = f32::from_bits(choice.bits);
-            assert_eq!(choice.label.contains("beyond"), value < inside[0] || value > inside[1], "{key} {}", choice.label);
-        }
-        assert!(row(key).advanced.is_some());
-    }
-    assert!(row("water_tessellation").advanced.is_some(), "its Ultra is a level of its own");
-    // Ultra is High in the title's code: gone, and an older file still loads.
-    let grass = knobs::by_key("grass_sun_occlusion").unwrap();
-    assert_eq!(KNOBS[grass].kind.count(), 3);
-    assert_eq!(file::parse("title.grass_sun_occlusion = ultra").map(|s| s.title[grass]), Ok(Some(2)));
-    let mut settings = Settings::default();
-    settings.set_preset(Some(3));
-    assert_eq!((settings.title[grass], settings.preset()), (Some(2), Some(Some(3))));
-}
-
-#[test]
-fn every_row_of_the_titles_hidden_menu_is_here() {
-    use knobs::Section;
-    let rows = |section| KNOBS.iter().filter(|k| k.section() == Some(section)).count();
-    assert_eq!([rows(Section::Video), rows(Section::AdvancedGraphics), rows(Section::Graphics)], [4, 53, 19], "76 rows");
-}
-
-#[test]
-fn triple_buffering_is_a_start_member_of_its_own() {
-    let index = knobs::by_key(knobs::TRIPLE_BUFFERING).unwrap();
-    assert_eq!((KNOBS[index].offset, KNOBS[index].kind.width()), (0x20c, 1));
-    let mut choices = [None; KNOB_COUNT];
-    let asked = |choices: &[Option<u8>; KNOB_COUNT]| knobs::start_stores(choices, |_| None).iter().find(|s| s.offset == 0x20c).map(|s| s.value);
-    assert_eq!(asked(&choices), None, "the title's own");
-    choices[index] = Some(1);
-    assert_eq!(asked(&choices), Some(1));
-    assert!(TitleRequest::of(&choices).is_empty(), "never while the title runs: its targets are made at the start");
-    assert_eq!(Settings::default().title[index], None, "off unless chosen");
-}
-
-#[test]
-fn advanced_rows_go_back_alone() {
-    let mut settings = Settings::default();
-    let (ordinary, advanced) = (knobs::by_key("hair").unwrap(), knobs::by_key("mip_bias").unwrap());
-    settings.title[ordinary] = Some(0);
-    settings.title[advanced] = Some(0);
-    settings.fps_cap = FpsCap::whole(120);
-    settings.reset_advanced();
-    assert_eq!((settings.title[ordinary], settings.title[advanced], settings.fps_cap), (Some(0), None, FpsCap::whole(120)));
-}
-
-#[test]
-fn a_member_given_back_is_asked_at_the_titles_own_value() {
-    let mut choices = [None; KNOB_COUNT];
-    let mut restore = [None; KNOB_COUNT];
-    restore[0] = Some(2);
-    choices[4] = Some(3);
-    restore[4] = Some(1);
-    let request = TitleRequest::with_restore(&choices, &restore);
-    let s = |offset, value, deferred| Store { offset, value, width: 4, deferred };
-    assert_eq!(request.stores, vec![s(0x44, 2, true), s(0x64, 3, false)], "a choice wins over the own value");
-    assert!(TitleRequest::with_restore(&[None; KNOB_COUNT], &[None; KNOB_COUNT]).is_empty());
 }
 
 /// Whether the open menu shows a line starting with `words`.
@@ -1097,7 +764,7 @@ fn the_choices_of_a_field_are_the_ones_its_steps_reach() {
         _ => true,
     };
     for field in every_field().into_iter().filter(steps) {
-        let start = Settings::default();
+        let start = Settings { undecided: crate::first_start::Undecided::NONE, ..Settings::default() };
         if matches!(field, Field::Title(index) if !KNOBS[index].state.adjustable()) {
             assert!(start.choices(field).is_empty(), "{field:?}: shown, not chosen");
             continue;
@@ -1157,65 +824,31 @@ fn hdr_is_a_file_key_off_by_default() {
 }
 
 #[test]
-fn the_frame_log_key_is_a_free_function_key_or_off() {
-    let key = |line: &str| file::parse(line).map(|s| s.frame_log_key);
-    assert_eq!(Settings::default().frame_log_key, Some(6));
-    assert_eq!((key("frame_log_key = F12"), key("frame_log_key = f1"), key("frame_log_key = off")), (Ok(Some(12)), Ok(Some(1)), Ok(None)));
-    // F7 to F11 are the program's own.
-    for bad in ["F7", "F9", "F11", "F0", "F13", "6", "G", "F", "none", ""] {
-        assert!(
-            matches!(key(&format!("frame_log_key = {bad}")), Err(FileError::BadValue { line: 1, ref key, .. }) if key == "frame_log_key"),
-            "{bad:?} is refused by name"
-        );
-    }
-    let off = Settings { frame_log_key: None, ..Settings::default() };
-    assert_eq!(file::parse(&file::render(&off)), Ok(off));
-    assert!(file::render(&Settings::default()).contains("\nframe_log_key = F6\n"));
-}
-
-#[test]
-fn the_frame_log_key_is_taken_once_somebody_wants_it_and_never_reaches_the_title() {
-    static PRESSED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    fn pressed() {
-        PRESSED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    }
-    let presses = || PRESSED.load(std::sync::atomic::Ordering::Relaxed);
-    const F6: u32 = 0x75;
-    let _one = HUB_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    hub::reset_for_test(Settings::default());
-    assert!(hub::on_frame_log_key(pressed) && !hub::on_frame_log_key(pressed), "one taker");
-    assert!(hub::key(F6, false, false) && hub::hides_polled_key(F6));
-    assert!(hub::key(F6, false, true), "held: still ours, and one press");
-    assert_eq!(presses(), 1);
-    assert!(!hub::key(0, false, false) && !hub::hides_polled_key(0x74), "F5 is the title's");
-    // Another key, at the next start.
-    hub::reset_for_test(Settings { frame_log_key: Some(12), ..Settings::default() });
-    assert!(!hub::key(F6, false, false) && !hub::hides_polled_key(F6));
-    assert!(hub::key(0x7B, false, false) && hub::hides_polled_key(0x7B));
-    assert_eq!(presses(), 2);
-    hub::reset_for_test(Settings { frame_log_key: None, ..Settings::default() });
-    assert!(![F6, 0x7B, 0].into_iter().any(|code| hub::key(code, false, false) || hub::hides_polled_key(code)), "off: no key is taken");
-    assert_eq!(presses(), 2);
-    hub::reset_for_test(Settings::default());
+fn the_hidden_achievements_are_covered_unless_the_file_says_so() {
+    let read = |line: &str| file::parse(line).map(|s| s.show_hidden_achievements);
+    assert_eq!((read(""), read("show_hidden_achievements = on"), read("show_hidden_achievements = off")), (Ok(false), Ok(true), Ok(false)));
+    assert!(matches!(read("show_hidden_achievements = yes"), Err(FileError::BadValue { line: 1, ref key, .. }) if key == "show_hidden_achievements"));
+    let shown = Settings { show_hidden_achievements: true, ..Settings::default() };
+    assert_eq!(file::parse(&file::render(&shown)), Ok(shown));
 }
 
 #[test]
 fn the_texture_detail_is_the_titles_own_by_default_and_changes_at_once() {
-    use crate::model::TextureDetail;
+    use crate::model::Share;
     assert_eq!(Settings::default().texture_detail.percent(), 100);
     assert_eq!(Field::TextureDetail.applies(), Applies::Now);
     assert_eq!(Tab::of(Field::TextureDetail), Tab::Graphics);
     let mut settings = Settings::default();
-    for detail in TextureDetail::ALL {
+    for detail in Share::ALL {
         settings.texture_detail = detail;
         assert_eq!(file::parse(&file::render(&settings)).expect("round trip"), settings);
         assert_eq!(detail.percent(), detail.key().parse::<u8>().expect("a percentage"));
         assert!((50..=100).contains(&detail.percent()), "the title's own range");
     }
     assert!(file::parse("texture_detail = 40").is_err());
-    settings.texture_detail = TextureDetail::P50;
+    settings.texture_detail = Share::P50;
     settings.set_preset(Some(0));
-    assert_eq!(settings.texture_detail, TextureDetail::P50, "no preset touches it");
+    assert_eq!(settings.texture_detail, Share::P50, "no preset touches it");
     settings.reset_graphics();
     assert_eq!(settings, Settings::default());
 }
@@ -1243,4 +876,84 @@ fn hair_is_drawn_finer_only_with_dlss() {
     let off = file::parse(&file::render(&Settings { fine_hair: false, ..dlss })).unwrap();
     assert!(!off.fine_hair && !off.draws_fine_hair());
     assert!(file::parse("fine_hair = maybe").is_err());
+}
+
+/// On without a key, for players who had a file before it too; only where DLSS makes the picture.
+#[test]
+fn the_suns_shadows_are_steady_with_dlss_unless_not_wanted() {
+    let dlss = Settings { upscaler: Upscaler::Dlss, ..file::parse("").unwrap() };
+    assert!(dlss.has_steady_sun() && file::parse(&file::render(&dlss)).unwrap().has_steady_sun());
+    for other in Upscaler::ALL.into_iter().filter(|u| *u != Upscaler::Dlss) {
+        assert!(!Settings { upscaler: other, ..dlss.clone() }.has_steady_sun(), "{}", other.key());
+    }
+    assert!(!Settings { streamline: false, ..dlss.clone() }.has_steady_sun());
+    let mut off = dlss;
+    off.speed.set(crate::speed::SpeedKnob::SteadySun, 1);
+    assert!(!file::parse(&file::render(&off)).unwrap().has_steady_sun());
+}
+
+/// Without a choice soft shadows are low with DLSS, for a player who took a console's
+/// profile too; what somebody chose stays, and without DLSS the title's own does.
+#[test]
+fn soft_shadows_start_at_low_with_dlss_and_a_choice_stays() {
+    use crate::profiles::Profile;
+    let soft = crate::knobs::by_key(crate::knobs::SOFT_SHADOWS).unwrap();
+    let dlss = Settings { upscaler: Upscaler::Dlss, ..Settings::default() };
+    assert_eq!((dlss.title[soft], dlss.asked(soft)), (None, Some(0)));
+    assert!((0..crate::knobs::KNOB_COUNT).all(|i| i == soft || dlss.asked(i) == dlss.title[i]));
+    assert!(file::summary(&dlss).contains("title.soft_shadows=title(low)"));
+    assert_eq!(Settings { upscaler: Upscaler::Native, ..dlss.clone() }.asked(soft), None);
+    let mut off = dlss.clone();
+    off.speed.set(crate::speed::SpeedKnob::SteadySun, 1);
+    assert_eq!(off.asked(soft), None);
+    for profile in Profile::ALL {
+        let mut with = dlss.clone();
+        with.set_profile(profile);
+        assert_eq!((with.asked(soft), with.profile()), (Some(0), Some(profile)));
+        // The player takes it higher by hand: that holds, also over the file.
+        with.title[soft] = Some(2);
+        assert_eq!(file::parse(&file::render(&with)).unwrap().asked(soft), Some(2), "{}", profile.key());
+    }
+    // A file of the last build: a profile had written high, and one player chose it beside Feroz's.
+    let older = |profile: &str| format!("defaults = 2\nupscaler = dlss\nconsole_profile = {profile}\ntitle.soft_shadows = high\n");
+    assert_eq!(file::parse(&older("series-x")).unwrap().asked(soft), Some(0));
+    assert_eq!(file::parse(&older("ps5-pro-feroz")).unwrap().asked(soft), Some(2));
+}
+
+/// The title is asked for low at the start, for its own again once DLSS goes, and the
+/// other way round.
+#[test]
+fn the_title_hears_of_soft_shadows_as_dlss_comes_and_goes() {
+    let _one = HUB_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let knob = &crate::knobs::KNOBS[crate::knobs::by_key(crate::knobs::SOFT_SHADOWS).unwrap()];
+    crate::hub::reset_for_test(Settings { upscaler: Upscaler::Dlss, ..Settings::default() });
+    crate::hub::note_title_own([2; crate::knobs::KNOB_COUNT]);
+    let soft = crate::knobs::by_key(crate::knobs::SOFT_SHADOWS).unwrap();
+    assert_eq!(crate::hub::title_menu::value(soft), knob.kind.bits(0));
+    crate::hub::without_dlss("not here");
+    assert_eq!(crate::hub::title_menu::value(soft), None, "never asked: the title's own");
+}
+
+/// Every level the player chose is in the title's first apply; what the title
+/// reads once at its init has its own stores, and what the port does itself is not asked.
+#[test]
+fn the_titles_first_apply_gets_every_level_the_player_chose() {
+    let _one = HUB_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    hub::reset_for_test(Settings::default());
+    assert_eq!(hub::asked_stores(), []);
+    let mut wanted = 0;
+    let mut settings = Settings::default();
+    for (choice, knob) in settings.title.iter_mut().zip(KNOBS) {
+        if knob.state.adjustable() && !knob.ours {
+            *choice = Some(0);
+            wanted += usize::from(knob.applies != Applies::NextLaunch);
+        }
+    }
+    assert!(wanted > 0);
+    hub::reset_for_test(settings);
+    let stores = hub::asked_stores();
+    assert_eq!(stores.len(), wanted);
+    let lamps = &KNOBS[knobs::by_key("local_light_maps").expect("the row")];
+    assert!(stores.iter().any(|store| (store.offset, store.value) == (lamps.offset, 0)));
+    hub::reset_for_test(Settings::default());
 }

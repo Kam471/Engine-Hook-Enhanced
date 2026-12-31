@@ -116,14 +116,18 @@ fn a_compute_repair_sees_the_original_y_before_the_axes_change() {
     );
 }
 
-/// Run alone. The translator uses the process-wide tuning selection.
+/// Run alone. The card description and tuning selection are process-wide.
+/// The unified renderer defaults to AMD in tests. Select the NVIDIA compiler
+/// settings here before starting any worker. This opens no graphics device.
 /// Reads the same title directory as the existing precompile tests.
 #[test]
 #[ignore = "requires the local title files and shaders.rpf"]
 fn sideways_local_compute_shaders() {
+    assert!(crate::gpu_build::settle(&crate::gpu_build::NVIDIA));
     let dir = std::path::Path::new(env!("TITLE_TEST_DIR"));
     let asked = crate::pipeline::FINE_HAIR
         .into_iter()
+        .chain([crate::pipeline::STEADY_SUN])
         .map(|name| (name.to_owned(), true))
         .collect();
     crate::pipeline::set_shader_savings(&asked).unwrap();

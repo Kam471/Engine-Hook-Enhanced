@@ -9,7 +9,9 @@
 //!   row it is as right. One without the form is left as it is, and that is said
 //!   by the row's name ([`Tuned::missed`]): the program is right, and slower.
 //!   Each can be turned on or off by its name ([`Asked`]); one with `on: false`
-//!   in its line runs only where it is asked for.
+//!   in its line runs only where it is asked for. Some of these are no tunings
+//!   but options, and store another picture: `moving-light`, `raw-rays`, the hair's
+//!   two and `sun-steady`.
 //!
 //! Each row names the programs it was read and run for, and its file says why no
 //! other may have it. It still finds what it changes by its form, never by a place
@@ -42,6 +44,9 @@ mod hair_shapes;
 #[cfg(test)]
 mod hair_shapes_tests;
 mod late_lines;
+mod moving_light;
+#[cfg(test)]
+mod moving_light_tests;
 mod one_fill;
 #[cfg(test)]
 mod one_fill_tests;
@@ -56,6 +61,9 @@ mod ray_jobs;
 mod ray_jobs_tests;
 mod raw_rays;
 mod rows;
+mod steady_sun;
+#[cfg(test)]
+mod steady_sun_tests;
 mod step_reads;
 mod sun_march;
 #[cfg(test)]
@@ -100,6 +108,17 @@ const TUNINGS: &[Row] = &[
             [0xd3, 0x24, 0xb0, 0x6d, 0x69, 0x59, 0xce, 0x57, 0xdb, 0x99, 0x68, 0xc0, 0xc7, 0x7d, 0xf7, 0xa7],
             [0xac, 0x96, 0xc8, 0x51, 0xa7, 0xa2, 0x18, 0xec, 0x17, 0xee, 0x02, 0xd5, 0xf7, 0xa5, 0x5f, 0xd3],
             [0x73, 0xcf, 0xc6, 0x32, 0x6e, 0x3c, 0x6f, 0x3f, 0x66, 0x63, 0x76, 0x31, 0xf3, 0x68, 0xc9, 0x29],
+        ],
+    },
+    // The two that put the fog together out of the texels marched now and before.
+    row! {
+        name: "moving-light",
+        run: moving_light::follow,
+        held_by_tests: true,
+        on: false,
+        programs: &[
+            [0xe6, 0x49, 0x45, 0x54, 0x8a, 0xf6, 0x84, 0xd9, 0xbb, 0xc8, 0x19, 0x47, 0x22, 0x71, 0xd5, 0xf7],
+            [0x39, 0xf4, 0xc2, 0xa2, 0x1a, 0x30, 0x53, 0xfd, 0x81, 0x14, 0x8d, 0x27, 0xc1, 0xd3, 0xe9, 0x5d],
         ],
     },
     // The one that finds what the picture of before did not show.
@@ -282,5 +301,17 @@ const TUNINGS: &[Row] = &[
         held_by_tests: true,
         on: false,
         programs: &[[0x04, 0xe0, 0xc9, 0x5e, 0x18, 0x14, 0x91, 0x6b, 0xf6, 0x5e, 0xd8, 0x63, 0xb6, 0x45, 0xd2, 0x71]],
+    },
+    // The two that make the mask of the sun's shadows from its maps: of all, and where leaves or glass
+    // are in the way. They change the picture on purpose too: only where the settings ask, with DLSS.
+    row! {
+        name: "sun-steady",
+        run: steady_sun::even,
+        held_by_tests: true,
+        on: false,
+        programs: &[
+            [0xc1, 0x43, 0x86, 0x8f, 0xdb, 0xb1, 0x2d, 0x36, 0x6e, 0xe2, 0xe0, 0x1f, 0x76, 0xe4, 0x59, 0x3d],
+            [0xc5, 0x0e, 0x8d, 0x3d, 0x5e, 0xdd, 0xa2, 0x65, 0x5e, 0x8d, 0x0b, 0x8a, 0x6e, 0xa2, 0x80, 0x49],
+        ],
     },
 ];

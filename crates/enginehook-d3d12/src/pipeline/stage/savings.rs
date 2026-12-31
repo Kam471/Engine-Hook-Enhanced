@@ -26,6 +26,9 @@ pub const LATE: Refusal = Refusal::new("shader-savings-late");
 
 /// The tunings that draw hair finer, for a start with DLSS: both or none.
 pub const FINE_HAIR: [&str; 2] = ["hair-strands", "hair-blur"];
+/// The tuning that takes the noise out of the edges of the sun's shadows, for a
+/// start with DLSS.
+pub const STEADY_SUN: &str = "sun-steady";
 
 static ASKED: OnceLock<BTreeMap<String, bool>> = OnceLock::new();
 
@@ -61,11 +64,22 @@ pub fn ask_raw_rays(on: bool) {
 /// Takes `[shaders.savings]` of the settings file for this process.
 pub fn set_shader_savings(asked: &BTreeMap<String, bool>) -> Result<(), Refusal> {
     with(Driver::Other, asked)?;
-    ASKED.set(asked.clone()).map_err(|_| LATE)?;
-    if !asked.is_empty() {
-        tracing::info!(?asked, "pipeline: shader passes as the settings file says");
-    }
-    Ok(())
+    ASKED.set(asked.clone()).map_err(|_| LATE)
+}
+
+/// Says in the log which tunings the shaders of this process have, and what the
+/// settings file asked for. Once, when the store of shaders opens: the file is read
+/// before there is a log.
+pub(in crate::pipeline) fn say() {
+    let asked = ASKED.get_or_init(BTreeMap::new);
+    let [on, off] = in_force(asked);
+    tracing::info!(on = %on.join(" "), off = %off.join(" "), ?asked, "pipeline: shader tunings in force");
+}
+
+/// The names of the tunings that run, and of those that do not.
+fn in_force(asked: &BTreeMap<String, bool>) -> [Vec<&'static str>; 2] {
+    let (on, off): (Vec<_>, Vec<_>) = tunings::choices().partition(|&(name, own)| asked.get(name).copied().unwrap_or(own));
+    [on, off].map(|rows| rows.into_iter().map(|(name, _)| name).collect())
 }
 
 /// Every name the settings file may use, for the message of [`UNKNOWN`].
@@ -111,9 +125,22 @@ mod tests {
     }
 
     #[test]
-    fn finer_hair_is_two_tunings_that_wait_to_be_asked_for() {
-        for name in FINE_HAIR {
+    fn finer_hair_and_steady_shadows_are_tunings_that_wait_to_be_asked_for() {
+        for name in FINE_HAIR.into_iter().chain([STEADY_SUN]) {
             assert!(tunings::choices().any(|row| row == (name, false)), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_log_names_every_tuning_once_as_the_file_leaves_it() {
+        let asked = BTreeMap::from([("sun-march".to_owned(), true), ("one-fill".to_owned(), false), ("above".to_owned(), true)]);
+        for asked in [BTreeMap::new(), asked] {
+            let [on, off] = in_force(&asked);
+            assert_eq!(on.len() + off.len(), tunings::choices().count(), "a pass of the translator is no tuning");
+            for (name, own) in tunings::choices() {
+                let runs = asked.get(name).copied().unwrap_or(own);
+                assert_eq!((on.contains(&name), off.contains(&name)), (runs, !runs), "{name}");
+            }
         }
     }
 

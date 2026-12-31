@@ -1,0 +1,263 @@
+# Site table of the seam measure/image-faults.
+
+format = 1
+
+[image]
+blake3 = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93"
+sha256 = "e95020b2fa4a721db3df59fdecf75621730ac559d8835252f6c3b658d5a08993"
+size = 120181760
+
+[[site]]
+seam = "measure/image-faults"
+name = "lamps_done"
+rva = 0x1519be6
+bytes = "e8e515bffe"
+blake3 = "4c905eb82542c79d87ca1b2ff36c4cdd80f14a95743c4571acb688908fa5c8ac"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "call"
+operand = 1
+tail = 0
+target_rva = 0x10b1d0
+
+[[site]]
+seam = "measure/image-faults"
+name = "lamp_asks"
+rva = 0x15193fa
+bytes = "e8d175d601"
+blake3 = "db374e0e0199fdce9bc8b5978c457b7a8979770fb5c5c99032e0abba8d6721b8"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "call"
+operand = 1
+tail = 0
+target_rva = 0x32809d0
+
+[[site]]
+seam = "measure/image-faults"
+name = "room_done"
+rva = 0x1116f04
+bytes = "e807000000"
+blake3 = "f3dab2f5cc5a39d97c24714dfe230bec0bbbad8c01edc07be188f5fbd817598e"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "call"
+operand = 1
+tail = 0
+target_rva = 0x1116f10
+
+[[site]]
+seam = "measure/image-faults"
+name = "box_covered_0"
+rva = 0x54875a5
+bytes = "e806cd94ff"
+blake3 = "a16c6287991ef3354ee830f687303ed8249f59a2c8b1b87d97fc6d6b15ecb5bf"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "call"
+operand = 1
+tail = 0
+target_rva = 0x4dd42b0
+
+[[site]]
+seam = "measure/image-faults"
+name = "box_covered_1"
+rva = 0x54878a3
+bytes = "e808ca94ff"
+blake3 = "ca401afdfdc08c8cfb92f817e51852d1065ab5bbed91a2b4b663275bb946d0be"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "call"
+operand = 1
+tail = 0
+target_rva = 0x4dd42b0
+
+[[site]]
+seam = "measure/image-faults"
+name = "box_covered_2"
+rva = 0x545b466
+bytes = "e8458e97ff"
+blake3 = "82b9b38f8264d37d5a90d32c409f09538ab2728f2aebd4a931c1246b8d70edf4"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "call"
+operand = 1
+tail = 0
+target_rva = 0x4dd42b0
+
+[[site]]
+seam = "measure/image-faults"
+name = "box_covered_3"
+rva = 0x545b662
+bytes = "e8498c97ff"
+blake3 = "02c142141f59c612ca5e5bfaade2226ec0fe988c3e37ca17b90e823ddb38e5e0"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "call"
+operand = 1
+tail = 0
+target_rva = 0x4dd42b0
+
+[[site]]
+seam = "measure/image-faults"
+name = "box_covered_4"
+rva = 0x35d2e4c
+bytes = "e85f148001"
+blake3 = "22a7023d06fbf8a556287c6d9f02a0573489b86597d9e0012565c7f9277e304f"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "call"
+operand = 1
+tail = 0
+target_rva = 0x4dd42b0
+
+[[site]]
+seam = "measure/image-faults"
+name = "box_covered_5"
+rva = 0x4dd41bb
+bytes = "e8f0000000"
+blake3 = "888b1947960a93cca104996e1ec88ac294c25564b074685b26dfea8ece1d38d8"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "call"
+operand = 1
+tail = 0
+target_rva = 0x4dd42b0
+
+[[site]]
+seam = "measure/image-faults"
+name = "lamp_records"
+rva = 0x1519c95
+bytes = "4c8d05a445fa06"
+blake3 = "8f4ceee36af3113c105c7280da8115c81c7545ecfe51a0ee9845c036b8af6084"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "fact"
+operand = 3
+tail = 0
+target_rva = 0x84be240
+
+[[site]]
+seam = "measure/image-faults"
+name = "lamp_count"
+rva = 0x1519bf3
+bytes = "8b15b720f806"
+blake3 = "7287d003c7dc548c103cf9e56a1f934a825f28b663f209f03f24b0f0c9b2d473"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "fact"
+operand = 2
+tail = 0
+target_rva = 0x849bcb0
+
+[[site]]
+seam = "measure/image-faults"
+name = "lamp_limit"
+rva = 0x55bbfc0
+bytes = "0fb6052d195201"
+blake3 = "1bfd68546b15e1720914e138c76a626636713645e1c0d5f2dc51ff866a065764"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "fact"
+operand = 3
+tail = 0
+target_rva = 0x6add8f4
+
+[[site]]
+seam = "measure/image-faults"
+name = "camera_matrix"
+rva = 0x13d2f
+bytes = "c5fc102d59515107"
+blake3 = "abd72ebf291a82f04d42db505b29969a5f1eafac0dfe4a5ce1899f5a51272bbc"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "fact"
+operand = 4
+tail = 0
+target_rva = 0x7528e90
+
+[[site]]
+seam = "measure/image-faults"
+name = "camera_place"
+rva = 0x111707c
+bytes = "c5f8293dacb08607"
+blake3 = "00ea21f7f200fea9fe201762356d95488a6f93d25f38a5e3dbe8471c2e0e7a97"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "fact"
+operand = 4
+tail = 0
+target_rva = 0x8982130
+
+[[site]]
+seam = "measure/image-faults"
+name = "outside_seen"
+rva = 0x1117037
+bytes = "c605e2b0860701"
+blake3 = "479e39ee03f8fe9536a39fca78eeeb95492800172185ffce3f416bc68a2531ac"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "fact"
+operand = 2
+tail = 1
+target_rva = 0x8982120

@@ -78,3 +78,14 @@ fn a_matching_stamp_counts_only_beside_its_whole_store() {
     assert_eq!(open_store(root).err(), Some(CACHE_STORE_CORRUPT));
     assert!(!finished(root, &text) && !stamp_matches(root, &text));
 }
+
+#[test]
+fn a_stamp_says_which_originals_the_last_conversion_had() {
+    let of = |relative: &str| StoreId { relative: relative.into(), identity: 7 };
+    let (a, b) = (of("data\\ttdb\\a b.ttpf"), of("data\\b.ttpf"));
+    let stamp = stamp_text("img", &[a.clone(), b.clone()]);
+    let missing = |stamp: Option<&str>, there: &[&str]| missing(stamp, "store ", there.iter().copied());
+    assert!(!missing(Some(&stamp), &["data\\B.ttpf", "data\\ttdb\\a b.ttpf", "new.ttpf"]));
+    assert!(missing(Some(&stamp), &["data\\b.ttpf"]));
+    assert!(missing(None, &["data\\b.ttpf"]) && missing(Some("garbled"), &["data\\b.ttpf"]), "nothing says it");
+}

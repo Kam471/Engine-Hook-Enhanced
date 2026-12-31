@@ -26,7 +26,8 @@
 
 use std::cell::RefCell;
 
-use enginehook_contract::proof::ProofCell;
+use enginehook_contract::proof::{Proof, ProofCell};
+use enginehook_core::resources::Key;
 use enginehook_contract::refusal::Refusal;
 
 use enginehook_telemetry::{count, timed};
@@ -107,6 +108,9 @@ struct Slot {
     held: Option<(Read, Lease)>,
     /// Where a coded read lands: from its issue until it is [`Stage::Landed`].
     source: Option<Source>,
+    // Owned until retirement. The resource key, never a title pointer, selects the GPU destination.
+    chunk: Option<(Key, u64)>,
+    decoded: Vec<u8>,
 }
 
 struct Context {
@@ -121,6 +125,8 @@ struct Context {
     retired: usize,
     /// The first failure in command order; nothing is issued after it.
     failure: Option<Failed>,
+    uploaded: Proof,
+    staging_bytes: usize,
 }
 
 fn event(manual: bool) -> Result<HANDLE, Refusal> {
@@ -142,10 +148,12 @@ impl Context {
             // SAFETY: OVERLAPPED is plain data; zero is its initial state.
             overlapped: Box::new(unsafe { std::mem::zeroed() }),
             outcomes: (0..WAVE).map(|_| Outcome::default()).collect(),
-            slots: (0..WAVE).map(|_| Slot { stage: Stage::Free, held: None, source: None }).collect(),
+            slots: (0..WAVE).map(|_| Slot { stage: Stage::Free, held: None, source: None, chunk: None, decoded: Vec::new() }).collect(),
             issued: 0,
             retired: 0,
             failure: None,
+            uploaded: Proof::NONE,
+            staging_bytes: 0,
         })
     }
 
@@ -157,16 +165,34 @@ impl Context {
 
     /// Issues `read` of `file` into the next ring slot (the caller checked
     /// there is room and no failure).
-    fn issue(&mut self, read: Read, file: *const File) {
+    fn issue(&mut self, mut read: Read, file: *const File, chunk: Option<(Key, u64)>) {
+        let slot = self.issued % WAVE;
+        self.slots[slot].chunk = chunk;
+        if chunk.is_some() {
+            let bytes = read.destination_size as usize;
+            if bytes == 0 || bytes > crate::dstorage::on_demand::MAX_IMAGE ||
+                (read.codec == Codec::Plain && read.source_size != read.destination_size) {
+                return self.fail(READ_SHORT.into());
+            }
+            let buf = &mut self.slots[slot].decoded;
+            if buf.len() < bytes {
+                if buf.try_reserve_exact(bytes - buf.len()).is_err() {
+                    return self.fail(Refusal::new("on-demand-buffer-allocation").into());
+                }
+                buf.resize(bytes, 0);
+            }
+            read.destination = buf.as_mut_ptr();
+        }
         // SAFETY: our file object (checked at enqueue), alive through the
         // command's own reference.
         let file_ref = unsafe { &*file };
-        let handle = match file_ref.begin_read() {
-            Ok(handle) => handle,
+        let placed = file_ref.place(read.offset, u64::from(read.source_size));
+        let (at, handle) = match placed.and_then(|at| Ok((at, file_ref.begin_read()?))) {
+            Ok(both) => both,
             Err(refusal) => return self.fail(Failed { refusal, read: Some((read, file_ref.identity())) }),
         };
         super::reread::trace(file_ref.identity(), &read);
-        let slot = self.issued % WAVE;
+        if chunk.is_some() { self.staging_bytes += read.destination_size as usize; }
         self.issued += 1;
         self.slots[slot].held = Some((read, Lease { file, handle }));
         let target = match read.codec {
@@ -178,8 +204,8 @@ impl Context {
         let overlapped = &mut self.overlapped[slot];
         // SAFETY: plain data reset for this read.
         *overlapped = unsafe { std::mem::zeroed() };
-        overlapped.Anonymous.Anonymous.Offset = read.offset as u32;
-        overlapped.Anonymous.Anonymous.OffsetHigh = (read.offset >> 32) as u32;
+        overlapped.Anonymous.Anonymous.Offset = at as u32;
+        overlapped.Anonymous.Anonymous.OffsetHigh = (at >> 32) as u32;
         overlapped.hEvent = self.events[slot];
         // SAFETY: `target` holds `source_size` bytes (the engine's destination
         // of that size for a plain read, our buffer otherwise, which the slot
@@ -267,6 +293,19 @@ impl Context {
             let Stage::Landed(result) = self.slots[slot].stage else { break };
             self.slots[slot].stage = Stage::Free;
             let (read, lease) = self.slots[slot].held.take().expect("an issued read holds its lease");
+            let result = if let Some((key, offset)) = self.slots[slot].chunk.take() {
+                let size = read.destination_size as usize;
+                self.staging_bytes -= size;
+                let buf = &mut self.slots[slot].decoded;
+                let uploaded = result.and_then(|()| {
+                    let owner = crate::device::owner().ok_or(Refusal::new("on-demand-chunk-device"))?;
+                    let dst = enginehook_contract::plan::Dst::Buffer { offset };
+                    owner.book().upload(key, &buf[..size], dst)
+                });
+                // Large one-off chunks must not pin a large allocation in each slot.
+                if buf.capacity() > 256 << 10 { *buf = Vec::new(); }
+                uploaded.map(|value| self.uploaded = self.uploaded.and(Proof::upload(value)))
+            } else { result };
             match result {
                 Ok(()) => {
                     count!(super::APPLIED);
@@ -326,9 +365,14 @@ impl Context {
     fn pump(&mut self, commands: &[Command], issue_at: &mut usize, marker: usize) {
         while *issue_at < commands.len() && self.issued - self.retired < WAVE && self.failure.is_none() {
             match commands[*issue_at] {
-                Command::Read { read, file } => self.issue(read, file),
+                Command::Read { read, file } => self.issue(read, file, None),
+                Command::Stream { read, file, key, offset } => {
+                    // A single large chunk can progress by itself, even above the normal window.
+                    if !stream_fits(self.staging_bytes, read.destination_size as usize) { return; }
+                    self.issue(read, file, Some((key, offset)));
+                }
                 Command::Status { .. } if *issue_at >= marker => return,
-                Command::Status { .. } | Command::Loaded { .. } => {}
+                Command::Status { .. } | Command::Loaded { .. } | Command::Coming { .. } => {}
             }
             *issue_at += 1;
         }
@@ -388,6 +432,8 @@ pub fn run(commands: &[Command], loaded: &ProofCell) -> Result<(), Failed> {
         context.issued = 0;
         context.retired = 0;
         context.failure = None;
+        context.uploaded = Proof::NONE;
+        debug_assert_eq!(context.staging_bytes, 0);
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_in(context, commands, loaded)));
         // Every read and decode is waited out before a result or an unwind
         // leaves: their buffers belong to this thread and the engine.
@@ -405,7 +451,7 @@ fn run_in(context: &mut Context, commands: &[Command], loaded: &ProofCell) -> Re
     let mut issue_at = 0;
     let mut reads = 0;
     for (at, command) in commands.iter().enumerate() {
-        if let Command::Read { .. } = command {
+        if matches!(command, Command::Read { .. } | Command::Stream { .. }) {
             reads += 1;
             continue;
         }
@@ -415,10 +461,11 @@ fn run_in(context: &mut Context, commands: &[Command], loaded: &ProofCell) -> Re
             return Ok(());
         }
         match *command {
-            Command::Read { .. } => {}
+            Command::Read { .. } | Command::Stream { .. } => {}
             Command::Status { status, index } => {
                 // SAFETY: our status object, alive while its batch is pending.
                 let status = unsafe { &*status };
+                publish_uploads(context, loaded)?;
                 let proof = loaded.read();
                 if proof.is_none() {
                     status.complete(index);
@@ -427,10 +474,39 @@ fn run_in(context: &mut Context, commands: &[Command], loaded: &ProofCell) -> Re
                 }
             }
             Command::Loaded { proof } => loaded.raise(proof),
+            Command::Coming { ref ticket } => {
+                let _waiting = enginehook_contract::progress::waiting("on-demand-cold-texture", 0, std::sync::Arc::as_ptr(ticket) as usize, None);
+                // Submitted with the others at the next status.
+                context.uploaded = context.uploaded.and(ticket.wait());
+            }
         }
     }
     context.until(commands, &mut issue_at, commands.len(), reads);
+    if context.failure.is_none() { publish_uploads(context, loaded)?; }
     Ok(())
+}
+
+fn stream_fits(occupied: usize, next: usize) -> bool {
+    occupied == 0 || occupied.saturating_add(next) <= (64 << 20)
+}
+
+fn publish_uploads(context: &mut Context, loaded: &ProofCell) -> Result<(), Failed> {
+    if !context.uploaded.is_none() {
+        let owner = crate::device::owner().ok_or(Refusal::new("on-demand-submit-device"))?;
+        owner.book().backend().proofs().start(&context.uploaded)?;
+        loaded.raise(context.uploaded);
+        context.uploaded = Proof::NONE;
+    }
+    Ok(())
+}
+
+#[test]
+fn wave_allows_large_chunks_only_in_an_empty_window() {
+    assert!(stream_fits(0, 96 << 20));
+    assert!(!stream_fits(96 << 20, 1));
+    assert!(stream_fits(63 << 20, 1 << 20));
+    assert!(!stream_fits(63 << 20, 2 << 20));
+    assert!(!stream_fits(usize::MAX, 1));
 }
 
 #[cfg(test)]

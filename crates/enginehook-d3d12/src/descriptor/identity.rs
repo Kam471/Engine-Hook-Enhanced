@@ -22,8 +22,8 @@
 //! - **Failure**: `descriptor-increment` (native increment not 32),
 //!   `descriptor-heap-base`, `descriptor-heap-span`, `descriptor-heap-size`,
 //!   `descriptor-heap-create`, `descriptor-identity-second`,
-//!   `view-heap-limit` (a flavour whose GPU takes fewer views than the title
-//!   asks for, [`crate::gpu_build::VIEW_SLOTS`]).
+//!   `view-heap-limit` (a card that takes fewer views than the title
+//!   asks for, [`crate::gpu_build::Card::view_slots`]).
 
 use std::sync::OnceLock;
 
@@ -36,7 +36,7 @@ use windows::Win32::Graphics::Direct3D12::{
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM;
 
 use super::ENGINE_DESCRIPTOR_BYTES;
-use crate::gpu_build::VIEW_SLOTS;
+use crate::gpu_build;
 use super::view_word::{PositionBuffer, VisibleWords, WordTable};
 
 /// The native CBV/SRV/UAV increment is not the engine's 32.
@@ -52,8 +52,8 @@ pub const HEAP_CREATE: &str = "descriptor-heap-create";
 /// A second placed heap: the run has one index space.
 pub const IDENTITY_SECOND: &str = "descriptor-identity-second";
 
-/// A slot the title asked for past the most views the build's GPU takes
-/// ([`VIEW_SLOTS`]): the native heaps do not have it.
+/// A slot the title asked for past the most views the card takes
+/// ([`crate::gpu_build::Card::view_slots`]): the native heaps do not have it.
 pub const VIEW_LIMIT: &str = "view-heap-limit";
 
 /// The decoded placed-heap request: the engine's CPU start and count.
@@ -61,6 +61,8 @@ pub const VIEW_LIMIT: &str = "view-heap-limit";
 pub struct IdentityPlan {
     engine_base: usize,
     count: u32,
+    slots: u32,
+    made: u32,
 }
 
 impl IdentityPlan {
@@ -82,7 +84,12 @@ impl IdentityPlan {
         let end = engine_base.checked_add(bytes).ok_or(HEAP_SPAN)?;
         let engine_base = usize::try_from(engine_base).map_err(|_| HEAP_BASE)?;
         usize::try_from(end).map_err(|_| HEAP_SPAN)?;
-        Ok(IdentityPlan { engine_base, count })
+        // Asked of the card here, once: a view create and every fill read the
+        // plan's own number.
+        let most = gpu_build::card().view_slots;
+        let slots = if most <= count { most - 1 } else { count };
+        let made = if most == u32::MAX { count } else { most };
+        Ok(IdentityPlan { engine_base, count, slots, made })
     }
 
     /// The engine's CPU start (the placed range base).
@@ -96,25 +103,25 @@ impl IdentityPlan {
     }
 
     /// The title's slots in the native heaps: the engine's count, or one less
-    /// than the most the build's GPU takes. Every AMD flavour has the engine's
+    /// than the most the card takes. AMD's cards have the engine's
     /// count.
     #[inline]
     pub const fn slots(&self) -> u32 {
-        if VIEW_SLOTS <= self.count { VIEW_SLOTS - 1 } else { self.count }
+        self.slots
     }
 
     /// The length of the native heaps: the engine's count (planned below the
     /// open device's limit, [`crate::gpu_build::view_slots`]), or the most the
-    /// build's GPU takes. Never shorter there: the shaders hold every index to
-    /// `VIEW_SLOTS - 1` whatever the engine asked (`set_view_heap_limit`).
+    /// card takes. Never shorter there: the shaders hold every index to
+    /// the last of them whatever the engine asked (`set_view_heap_limit`).
     pub const fn made(&self) -> u32 {
-        if VIEW_SLOTS == u32::MAX { self.count } else { VIEW_SLOTS }
+        self.made
     }
 
     /// The last slot of a heap with a limit: the null view a shader reads for
     /// an index at or past it.
-    pub const fn null_slot(&self) -> Option<u32> {
-        if VIEW_SLOTS == u32::MAX { None } else { Some(VIEW_SLOTS - 1) }
+    pub fn null_slot(&self) -> Option<u32> {
+        (gpu_build::card().view_slots != u32::MAX).then(|| gpu_build::card().view_slots - 1)
     }
 
     /// The engine range's span in bytes.

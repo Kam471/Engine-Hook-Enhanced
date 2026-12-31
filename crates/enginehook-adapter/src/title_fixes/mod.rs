@@ -7,6 +7,7 @@
 //! - mixer lock, fast turns, full pool, slow frames, event pool, probe grid,
 //!   underwater glass, shadow effect: a few bytes of one place each;
 //! - probe queues: one step of a loop, written again in place;
+//! - part list: the order of three stores, written again in place;
 //! - hair sun shadow: one test, written again in place;
 //! - rain fog: [`fog`]; vehicle buffers: [`buffers`]; early start:
 //!   [`frame_pool`]; menu idle: [`file_type`]; reflections reset:
@@ -22,7 +23,16 @@
 //! - save wait: [`save_wait`];
 //! - empty request: [`empty_request`];
 //! - no model key: [`model_key`];
+//! - node lock: [`node_lock`], and two tests taken out;
+//! - photo flash: [`photo_flash`];
 //! - full reflections: [`full_reflections`];
+//! - rope step: [`rope_step`];
+//! - shared lamp maps: [`lamp_maps`];
+//! - half placed: [`half_placed`];
+//! - view edges: [`view_edges`];
+//! - water step: [`water_step`]; drop fade: [`drop_fade`];
+//! - light cache: [`light_cache`];
+//! - first move: [`first_move`];
 //! - weather and dry rain share one detour of the weather update, once a
 //!   frame on the title's own update thread: [`weather`] looks before the
 //!   title's update, [`rain`] after it.
@@ -31,24 +41,34 @@ mod broken_halves;
 mod buffers;
 mod detail;
 mod draw_search;
+mod drop_fade;
 mod empty_request;
 mod exposure;
 mod file_type;
+mod first_move;
 mod fog;
 mod frame_pool;
 mod full_reflections;
+mod half_placed;
 mod install;
+mod lamp_maps;
+mod light_cache;
 mod missing_part;
 mod model_key;
+mod node_lock;
+mod photo_flash;
 mod rain;
 mod record_sets;
 mod reflections;
 mod reset_pass;
+mod rope_step;
 mod save_wait;
 mod script_end;
 #[cfg(test)]
 mod tests;
 mod unsubscribe;
+mod view_edges;
+mod water_step;
 mod weather;
 mod weather_tables;
 

@@ -52,6 +52,9 @@ pub(super) struct Inner {
     wait_ns: AtomicU64,
     max_wait_ns: AtomicU64,
     max_hold_ns: AtomicU64,
+    /// Waits begun, the holder read: what a test waits for before it gives a lock back.
+    #[cfg(test)]
+    pub(super) begun: AtomicU32,
 }
 
 impl Inner {
@@ -64,6 +67,8 @@ impl Inner {
             wait_ns: AtomicU64::new(0),
             max_wait_ns: AtomicU64::new(0),
             max_hold_ns: AtomicU64::new(0),
+            #[cfg(test)]
+            begun: AtomicU32::new(0),
         }
     }
 
@@ -142,6 +147,8 @@ fn wait<G>(stats: &'static Inner, taken: Taken, holder: &Holder, take: impl FnOn
     // yet, and this one took it last before that. Then the holder is not known.
     let from = if before as u32 == crate::perf::thread_id() { 0 } else { before as u32 };
     let watch = long::Watch::begin(from);
+    #[cfg(test)]
+    stats.begun.fetch_add(1, Release);
     let held = take();
     let end = crate::stamp();
     let ns = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);

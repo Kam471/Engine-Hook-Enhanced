@@ -10,7 +10,7 @@ use crate::profiles;
 impl Hub {
     fn tab_value(&self, index: usize) -> Option<u32> {
         let knob = &KNOBS[index];
-        if let Some(choice) = self.settings.title[index] {
+        if let Some(choice) = self.settings.asked(index) {
             return knob.kind.bits(choice);
         }
         if knob.applies == Applies::NextLaunch {
@@ -34,7 +34,7 @@ impl Hub {
 
 /// Whether the tab lets the user change setting `index`.
 pub fn open(index: usize) -> bool {
-    KNOBS[index].state.adjustable() && with(|hub| hub.unavailable[index].is_none()).unwrap_or(false)
+    KNOBS[index].state.adjustable() && with(|hub| hub.menu.limits.unavailable[index].is_none()).unwrap_or(false)
 }
 
 /// The raw value the tab shows for setting `index`; `None`: the one the title

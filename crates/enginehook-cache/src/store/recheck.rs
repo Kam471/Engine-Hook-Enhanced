@@ -85,6 +85,15 @@ pub(super) fn unmark(dir: &Path) -> Result<(), Refusal> {
     }
 }
 
+/// `table` for a data file of only `have` bytes: without the payloads that end
+/// behind it, and their count.
+pub(super) fn cut(table: Table, have: u64) -> Result<(Table, usize), Refusal> {
+    let gone: HashSet<Key> = table.iter().filter(|(_, e)| e.offset + u64::from(e.stored_len) > have).map(|(key, _)| key).collect();
+    tracing::warn!(have, named = table.data_len(), entries = table.len(), gone = gone.len(), "cache: the data file is shorter than its manifest says; what lies behind its end is converted again");
+    let image = Table::encode_without(&table, &gone, &[], &mut Vec::new(), have, false, table.generation());
+    Ok((Table::parse(&image)?, gone.len().max(1)))
+}
+
 /// Reads every payload `table` names in `file` and returns the table without
 /// those that differ from their checksum or cannot be read, and their count.
 pub(super) fn settle(file: &File, table: Table, on: &dyn Fn(Recheck)) -> Result<(Table, usize), Refusal> {
@@ -137,7 +146,7 @@ pub(super) fn settle(file: &File, table: Table, on: &dyn Fn(Recheck)) -> Result<
     for (key, e) in entries.iter().filter(|(key, _)| damaged.contains(key)) {
         tracing::warn!(?key, kind = e.kind, offset = e.offset, stored_len = e.stored_len, "cache: a stored payload differs from its checksum; it is converted again");
     }
-    let image = Table::encode_without(&table, &damaged, &mut Vec::new(), table.data_len(), false, table.generation());
+    let image = Table::encode_without(&table, &damaged, &[], &mut Vec::new(), table.data_len(), false, table.generation());
     Ok((Table::parse(&image)?, damaged.len()))
 }
 

@@ -6,7 +6,7 @@ use super::*;
 const EARLIER: &str = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
 
 fn earlier_folder(root: &Path, version: &str) -> PathBuf {
-    let dir = prepare_kind(root, "pipelines", &identity_of(version.into())).unwrap();
+    let dir = prepare_kind(&folders::compiled(root), "pipelines", &identity_of(version.into())).unwrap();
     std::fs::write(dir.join("a.psolib"), b"library").unwrap();
     std::fs::write(dir.join("a.walked"), b"").unwrap();
     dir

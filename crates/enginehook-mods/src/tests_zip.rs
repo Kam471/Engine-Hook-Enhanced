@@ -110,6 +110,26 @@ fn a_zip_is_a_mod_and_is_unpacked_once_into_our_own_folder() {
     assert_eq!(std::fs::metadata(&again.index.data_for("common:/data/handling.meta").unwrap().path).unwrap().modified().unwrap(), stamp);
 }
 
+/// Off means no work and no room taken; a `.disabled` zip that the player
+/// switched on has its files like any other.
+#[test]
+fn only_a_zip_that_is_wanted_is_unpacked() {
+    let dir = tempfile::tempdir().unwrap();
+    let mods = dir.path().join("mods");
+    let all = Mode { unpack: true, no_mods: false, served: &Layer::ALL };
+    make_zip(&mods.join("a.zip"), &[entry("data/common/a.xml", b"a", false)]);
+    make_zip(&mods.join("b.zip.disabled"), &[entry("data/common/b.xml", b"b", false)]);
+    let known = ["a", "b"].map(str::to_owned);
+    crate::set_enabled(&mods, &known, "a", false).unwrap();
+    let s = scan(&mods, &target(), &all);
+    assert_eq!([s.mods[0].status, s.mods[1].status], [Status::Off, Status::Parked]);
+    assert!(s.mods.iter().all(|m| m.unpack_pending) && !mods.join(".enginehook").exists());
+    crate::set_enabled(&mods, &known, "b", true).unwrap();
+    let s = scan(&mods, &target(), &all);
+    assert_eq!((s.mods[1].status, s.mods[1].unpack_pending), (Status::Active, false));
+    assert_eq!(std::fs::read(&s.index.data_for("common:/b.xml").unwrap().path).unwrap(), b"b");
+}
+
 #[test]
 fn a_zip_outside_the_limits_is_refused_in_plain_words() {
     let dir = tempfile::tempdir().unwrap();

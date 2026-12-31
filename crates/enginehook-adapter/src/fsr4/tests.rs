@@ -87,9 +87,20 @@ fn a_device_without_fsr4_is_refused_by_name() {
         check(choice, None, open.device(), (1706, 960), (2560, 1440)).err().map(|r| r.name()).expect("a refusal")
     };
     assert_eq!(ask(&choice(vendored.join("absent"), Model::Int8Lite)), "fsr4-upscaler-dll-missing");
-    assert_eq!(ask(&choice(vendored.clone(), Model::Int8Lite)), "fsr4-model-unsupported");
-    let auto = ask(&choice(vendored, Model::Auto));
-    assert!(["fsr4-no-provider", "fsr4-provider-not-4"].contains(&auto), "{auto}");
+    // Not the model: no setting of it helps, and no context is tried.
+    for model in [Model::Int8Lite, Model::Int8, Model::Auto] {
+        assert_eq!(ask(&choice(vendored.clone(), model)), "fsr4-card-unsupported", "{model:?}");
+    }
+}
+
+/// The question of a run under another upscaler: a no only where the DLLs were
+/// asked and gave it.
+#[test]
+fn a_run_under_another_upscaler_learns_that_the_card_has_none() {
+    let device = enginehook_contract::test_card::warp().device();
+    let vendored = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/fidelityfx-sdk-2.4.0/Kits/FidelityFX/signedbin");
+    assert!(super::hooks::has_none(&vendored, &device));
+    assert!(!super::hooks::has_none(&vendored.join("absent"), &device), "a missing file is not a card without it");
 }
 
 /// A title create chain on the stack: upscale -> backend -> version.
@@ -263,14 +274,25 @@ fn the_dispatch_facts_are_the_descriptions_own_fields() {
     assert_eq!(facts.sharpness, None, "the pass is off whatever the strength says");
     desc[0x188] = 1;
     assert_eq!(dispatch_facts(&desc).sharpness, Some(0.3));
+    let title = desc;
+    super::decode::sharpen(&mut desc, None);
+    assert_eq!(desc, title, "off: the title's own words");
+    desc[0x188] = 0;
+    super::decode::sharpen(&mut desc, Some(0.75));
+    assert_eq!(dispatch_facts(&desc), DispatchFacts { sharpness: Some(0.75), ..facts });
 }
 
 /// The launcher shows the stop's line: it names the setting and what to choose.
 #[test]
 fn a_saved_model_the_card_does_not_run_says_what_to_change() {
-    use enginehook_d3d12::upscale::model::{MODEL_OWN_UPSCALER, MODEL_UNSUPPORTED};
+    use enginehook_d3d12::upscale::model::{CARD_UNSUPPORTED, MODEL_OWN_UPSCALER, MODEL_UNSUPPORTED};
     let text = super::hooks::start_help(MODEL_UNSUPPORTED, "int8");
     assert_eq!(text, "this graphics card does not run the FSR 4 model int8: set FSR 4 model to Auto in the launcher's settings");
+    // Another model would not help there: the upscaler is the setting to change.
+    for model in ["auto", "int8", "int8-lite"] {
+        let text = super::hooks::start_help(CARD_UNSUPPORTED, model);
+        assert_eq!(text, "this graphics card does not run FSR 4: choose another Upscaler in the launcher's settings, under Display");
+    }
     assert_eq!(super::hooks::start_help(MODEL_OWN_UPSCALER, "int8"), "set FSR 4 model to Auto");
 }
 

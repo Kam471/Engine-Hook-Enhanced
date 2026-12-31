@@ -9,9 +9,10 @@
 //! `hud.subtitles` (0 off, the title's own "on" value) into the wrapper, and every
 //! member of `enginehook_settings::knobs` that applies at the next launch
 //! (`start_stores`, fixed at the install) into its collection, then the title's
-//! apply runs unchanged. The boot apply comes before the title's graphics init,
-//! which reads those members once. Every apply goes through it: the boot apply
-//! after the profile load, the title's queued and deferred requests, the
+//! apply runs unchanged. The first apply of a run also gets every other level the
+//! player chose (`asked_stores`). The boot apply comes before the title's graphics
+//! init, which reads those members once. Every apply goes through it: the boot
+//! apply after the profile load, the title's queued and deferred requests, the
 //! resolution refresh. The profile the title saves is its current wrapper, so it
 //! holds these values from then on.
 //!

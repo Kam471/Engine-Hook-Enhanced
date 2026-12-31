@@ -43,10 +43,11 @@ pub enum Op {
     /// when a new texture was made.
     Asked = 1,
     /// One read enqueued for the card: place loaded into, content, bytes on
-    /// disk, bytes unpacked, proof value. Follows no order with `Asked`.
+    /// disk, bytes unpacked, proof value, `extra` 1 when a thread of ours unpacks
+    /// it and not the card. Follows no order with `Asked`.
     Load = 2,
     /// The same read proven on the card: 0, content, bytes on disk, bytes
-    /// unpacked, ticks when it was enqueued.
+    /// unpacked, ticks when it was enqueued, `extra` as above.
     Loaded = 3,
     /// The title's view of the slot names the new state: slot.
     Ready = 4,

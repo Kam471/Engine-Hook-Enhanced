@@ -286,6 +286,7 @@ fn write_ours(page: usize, at: usize, code: &[u8]) -> Result<(), DetourError> {
             return Err(DetourError::Protect(page));
         }
     }
+    crate::placed::note(at, code.len());
     Ok(())
 }
 
@@ -463,6 +464,10 @@ unsafe fn place(
         }
         return Err(error);
     }
+    if !others {
+        // A system library's export is not the title's: overlays change those.
+        crate::placed::note(target, len);
+    }
     enginehook_contract::trace!(
         target = format_args!("{target:#x}"),
         relay = format_args!("{relay:#x}"),
@@ -566,6 +571,7 @@ unsafe fn replace_with(
         VirtualProtect(target as *const _, len, old, &mut old);
         FlushInstructionCache(GetCurrentProcess(), target as *const _, len);
     }
+    crate::placed::note(target, len);
     enginehook_contract::trace!(
         target = format_args!("{target:#x}"),
         hook = format_args!("{hook:#x}"),
@@ -669,6 +675,7 @@ pub fn place_code_at(
         }
         FlushInstructionCache(GetCurrentProcess(), page as *const _, code.len());
     }
+    crate::placed::note(page, code.len());
     Ok(page)
 }
 
@@ -740,6 +747,7 @@ unsafe fn write_title(target: usize, old: &[u8], new: &[u8]) -> Result<(), Detou
         VirtualProtect(target as *const _, len, before, &mut before);
         FlushInstructionCache(GetCurrentProcess(), target as *const _, len);
     }
+    crate::placed::note(target, len);
     Ok(())
 }
 

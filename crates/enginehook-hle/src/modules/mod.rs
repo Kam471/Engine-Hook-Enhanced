@@ -1,3 +1,4 @@
+pub mod achievements;
 #[cfg(windows)]
 pub mod apu;
 pub mod audio;

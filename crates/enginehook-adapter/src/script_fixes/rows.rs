@@ -51,6 +51,7 @@ struct RawEdit {
     from: String,
     to: String,
     slot: Option<u8>,
+    field: Option<Rule>,
 }
 
 /// New bytes at a place of the script's code.
@@ -61,10 +62,28 @@ struct Edit {
     to: Vec<u8>,
     /// The slot the new instruction reads.
     slot: Option<u8>,
+    /// The new instruction reads a number of an object and fits it.
+    field: bool,
 }
 
 /// The length of each instruction of ours and the bytes of its code.
 const LOADS: [(usize, [u8; 2]); 2] = [(3, [0xE8, 0x5E]), (6, [0xEF, 0x4D])];
+/// The title's load of a number of an object, and ours: 3 bytes both.
+const FIELD: ([u8; 2], [u8; 2]) = ([0x4C, 0xFE], [0xBC, 0xC9]);
+
+/// Whether an edit puts our load of a number in the place of the title's. The
+/// operand stays: it names the same number, with one more bit for a step.
+fn fits_field(from: &[u8], to: &[u8], rule: Rule) -> bool {
+    let place = match (from, to) {
+        ([a, b, old], [c, d, new]) if ([*a, *b], [*c, *d]) == FIELD => (old, new),
+        _ => return false,
+    };
+    match rule {
+        Rule::Share => place.0 == place.1,
+        Rule::Step => place.0 != place.1,
+        _ => false,
+    }
+}
 
 impl Edit {
     fn range(&self) -> Range<usize> {
@@ -91,17 +110,18 @@ fn row(raw: RawRow) -> Option<Row> {
     let function = raw.function..raw.function.checked_add(raw.function_len)?;
     let digest = blake3::Hash::from_hex(&raw.blake3).ok()?;
     let mut edits = Vec::with_capacity(raw.edits.len());
-    for RawEdit { at, from, to, slot } in raw.edits {
+    for RawEdit { at, from, to, slot, field } in raw.edits {
         let (from, to) = (enginehook_seam::install::hex_pairs(&from)?, enginehook_seam::install::hex_pairs(&to)?);
         let inside = at >= function.start && at.checked_add(to.len())? <= function.end;
         if !inside || to.is_empty() || from.len() != to.len() || from == to {
             return None;
         }
         let load = LOADS.iter().any(|(len, code)| to.len() == *len && to.starts_with(code));
-        if slot.is_some() != load {
+        let ours = to.len() == 3 && to.starts_with(&FIELD.1);
+        if slot.is_some() != load || field.is_some() != ours || field.is_some_and(|rule| !fits_field(&from, &to, rule)) {
             return None;
         }
-        edits.push(Edit { at, from, to, slot });
+        edits.push(Edit { at, from, to, slot, field: ours });
     }
     let whole = !edits.is_empty() && function.end <= raw.code_len;
     whole.then(|| Row { fix, script: raw.script, code_len: raw.code_len, function, digest, edits, told: AtomicBool::new(false) })
@@ -157,6 +177,11 @@ impl Row {
     /// The slots its new instructions read.
     pub fn slots(&self) -> impl Iterator<Item = u8> {
         self.edits.iter().filter_map(|edit| edit.slot)
+    }
+
+    /// Whether a new instruction reads a number of an object.
+    pub fn reads_fields(&self) -> bool {
+        self.edits.iter().any(|edit| edit.field)
     }
 
     /// Whether `code` is the script this row was written for: its length, and

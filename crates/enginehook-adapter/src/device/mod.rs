@@ -63,7 +63,7 @@ use enginehook_contract::refusal::{Refusal, stop};
 use enginehook_core::resources::ResourceBook;
 use enginehook_d3d12::console::device::{self as console_device, DEVICE_IID};
 use enginehook_d3d12::console::queue::{FrameOrder, QueueOrder, RetireClocks};
-use enginehook_d3d12::device::{AdapterRequest, DeviceOpen, DeviceRequirements, open};
+use enginehook_d3d12::device::{self as host_device, AdapterRequest, DeviceOpen, DeviceRequirements, open};
 use enginehook_d3d12::frame::FrameHost;
 use enginehook_d3d12::present::lane::{self, PresentLane, PresentSync};
 use enginehook_d3d12::queue::DirectQueue;
@@ -303,6 +303,26 @@ const REQUIREMENTS: DeviceRequirements = DeviceRequirements {
     typed_format_casting: true,
 };
 
+/// Finds out which card the title's device will be made on and settles its
+/// facts for this process, without making a device; the first call decides
+/// (`enginehook_d3d12::device::recognise`). For the launcher, which says why the
+/// program does not run on the card.
+pub fn recognise() -> enginehook_d3d12::Result<()> {
+    host_device::recognise(ADAPTER)
+}
+
+/// The memory of its own that card has, in bytes, as Windows tells it; no device
+/// is made. `None`: no answer.
+pub fn card_memory() -> Option<u64> {
+    host_device::own_memory(ADAPTER).ok().filter(|bytes| *bytes != 0)
+}
+
+/// [`recognise`] at the start of a process that plays or prepares, before
+/// anything asks a fact of the card. Stops by name like [`build`].
+pub fn recognise_or_stop() {
+    recognise().unwrap_or_else(|e| e.stop_at(SEAM));
+}
+
 /// Sets the pipeline facts the stage store and the pre-create walk depend
 /// on, from the opened device: the translator's host facts (its vendor,
 /// whether it is made through AGS, which extension bits it reported,
@@ -329,12 +349,13 @@ fn set_pipeline_facts(open: &DeviceOpen) {
 /// by name like [`build`]. A card that cannot run the title stops here, before
 /// the preparation's long work and not after it.
 ///
-/// `cache`: the cache folder, whose driver cache generation is settled first (the
+/// `game_data`: the game data folder, whose driver cache generation is settled first (the
 /// driver cache's name goes with it); `fresh_driver_cache` starts an empty
 /// one at the user's request (`enginehook_d3d12::pipeline::prepare_driver_cache`).
-pub fn open_pipeline_device(cache: Option<&std::path::Path>, fresh_driver_cache: bool) -> DeviceOpen {
-    if let Some(cache) = cache {
-        enginehook_d3d12::pipeline::prepare_driver_cache(cache, fresh_driver_cache).unwrap_or_else(|e| e.stop_at(SEAM));
+pub fn open_pipeline_device(game_data: Option<&std::path::Path>, fresh_driver_cache: bool) -> DeviceOpen {
+    recognise_or_stop();
+    if let Some(root) = game_data {
+        enginehook_d3d12::pipeline::prepare_driver_cache(root, fresh_driver_cache).unwrap_or_else(|e| e.stop_at(SEAM));
     }
     let open = open(ADAPTER, REQUIREMENTS).unwrap_or_else(|e| e.stop_at(SEAM));
     read_capabilities(&open).and_then(|found| check_capabilities(&found)).unwrap_or_else(|refusal| stop(SEAM, refusal));
@@ -344,8 +365,9 @@ pub fn open_pipeline_device(cache: Option<&std::path::Path>, fresh_driver_cache:
 
 /// The pipelines' preparation for the adapter [`open_pipeline_device`] will
 /// choose, asked before it: no device is made. Stops by name like [`build`].
-pub fn preparation(cache: &std::path::Path) -> enginehook_d3d12::pipeline::Preparation {
-    enginehook_d3d12::pipeline::Preparation::of(cache, ADAPTER).unwrap_or_else(|e| e.stop_at(SEAM))
+pub fn preparation(game_data: &std::path::Path) -> enginehook_d3d12::pipeline::Preparation {
+    recognise_or_stop();
+    enginehook_d3d12::pipeline::Preparation::of(game_data, ADAPTER).unwrap_or_else(|e| e.stop_at(SEAM))
 }
 
 /// The device the boot opened, until the title's create takes it.
@@ -376,9 +398,9 @@ pub fn build(hwnd: usize) -> Result<DeviceOwner, Refusal> {
     }
     // The pipeline disk tier is already installed on it, before the first
     // PSO create (the boot, after its shader stage). `boot::install` records
-    // the cache folder before it installs the device hook, so on the title's
+    // the game data folder before it installs the device hook, so on the title's
     // path it is always set.
-    let open = take_opened(crate::boot::cache_root().is_some())?;
+    let open = take_opened(crate::boot::assets().is_some())?;
     // Checked when it was opened ([`open_pipeline_device`]).
     let capabilities = read_capabilities(&open)?;
     crate::antilag::start(&open);
@@ -477,13 +499,14 @@ pub unsafe fn create(
     let owner = build(hwnd)?;
     let console = owner.console;
     let present = Arc::clone(&owner.present);
+    enginehook_d3d12::idle::order_is(Arc::clone(&owner.order) as _);
     OWNER.set(owner).map_err(|_| SECOND_CREATE)?;
     memory_report::register();
     written_shapes::register();
     // The streamed-texture status completes on the copy clock.
     crate::dstorage::textures::engine::register_probe();
     // Stored mips load with DirectStorage on this device; on the title's path the boot recorded the
-    // cache root before the device hook was installed.
+    // game data folder before the device hook was installed.
     crate::dstorage::texture_store::stored::install(OWNER.get().ok_or(SECOND_CREATE)?)?;
     frame::install_boundary(OWNER.get().ok_or(SECOND_CREATE)?)?;
     lane::install(present).map_err(|_| LANE_SECOND)?;
@@ -547,9 +570,8 @@ pub fn staging_block(
 ) -> Result<*mut c_void, Refusal> {
     validate_staging(addr, size, type_, flags, protect)?;
     // SAFETY: a fresh allocation in this process, no address requested.
-    let base = unsafe {
-        VirtualAlloc(std::ptr::null(), STAGING_SIZE, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)
-    };
+    let fresh = || unsafe { VirtualAlloc(std::ptr::null(), STAGING_SIZE, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) };
+    let base = enginehook_contract::commit_wait::pages("the title's staging block", STAGING_SIZE, fresh);
     if base.is_null() {
         return Err(STAGING_HOST);
     }

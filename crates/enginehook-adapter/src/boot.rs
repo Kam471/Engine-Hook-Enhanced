@@ -31,14 +31,12 @@ pub fn teardown() {
     }
 }
 
-/// The host's cache folder for this title: the device open puts the
-/// pipeline disk tier (translated stages, the pre-create list)
-/// under it.
-static CACHE_ROOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+/// The host's game data folder.
+static GAME_DATA: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
-/// The folder [`install`] was given.
-pub fn cache_root() -> Option<&'static std::path::Path> {
-    CACHE_ROOT.get().map(|root| root.as_path())
+/// The folder of the converted files, in the one [`install`] was given.
+pub fn assets() -> Option<std::path::PathBuf> {
+    GAME_DATA.get().map(|root| root.join(enginehook_host::layout::ASSETS))
 }
 
 /// The title image's BLAKE3 (hex) [`install`] was given: the converted-asset
@@ -79,15 +77,19 @@ pub fn install_memory(image_base: usize, observed: &ImageIdentity) -> Result<(),
             ("descriptor regions", crate::descriptors::regions::committed_bytes()),
         ]
     });
+    enginehook_d3d12::machine::memory::memory_watch::name_room(|| {
+        let lines: Vec<String> = [crate::cpu_heaps::room::line(), crate::title_capacity::pools::line(), crate::title_capacity::given_back::line()].into_iter().flatten().collect();
+        (!lines.is_empty()).then(|| lines.join("; "))
+    });
     enginehook_d3d12::machine::memory::ray_tracing_memory::name_waiting(crate::bvh_memory::waiting);
     enginehook_d3d12::machine::memory::ray_tracing_memory::name_sizes(crate::bvh_memory::sizes_line);
     crate::no_pool::install(image_base, observed)
 }
 
 /// Installs every other seam, after [`install_memory`]. `image_base` is the mapped title image; `observed`
-/// its measured identity; `cache` the host's cache folder for this title.
-pub fn install(image_base: usize, observed: &ImageIdentity, cache: &std::path::Path) -> Result<(), Refusal> {
-    CACHE_ROOT.set(cache.to_owned()).map_err(|_| Refusal::new("boot-installed-twice"))?;
+/// its measured identity; `game_data` the host's game data folder.
+pub fn install(image_base: usize, observed: &ImageIdentity, game_data: &std::path::Path) -> Result<(), Refusal> {
+    GAME_DATA.set(game_data.to_owned()).map_err(|_| Refusal::new("boot-installed-twice"))?;
     IMAGE_BLAKE3.set(observed.blake3.clone()).map_err(|_| Refusal::new("boot-installed-twice"))?;
     // The settings file was read by the host before this point (defaults
     // when it was not started); the cap and the output size are boot facts.
@@ -115,6 +117,8 @@ pub fn install(image_base: usize, observed: &ImageIdentity, cache: &std::path::P
         fsr4_dll_dir = ?choice.fsr4.as_ref().map(|c| c.dll_dir.display().to_string()),
         "display: engine output and present upscale"
     );
+    // The title's samplers are made with the user's anisotropy, when there is one.
+    enginehook_d3d12::descriptor::sampler::choose_anisotropy(settings.anisotropy()).map_err(Refusal::new)?;
     // The automatic cap goes by the main monitor, where the window is made.
     enginehook_d3d12::present::monitor::read_main();
     let period_ns = enginehook_settings::hub::frame_period_ns();
@@ -175,6 +179,8 @@ pub fn install(image_base: usize, observed: &ImageIdentity, cache: &std::path::P
     crate::depth_copy::install(image_base, observed)?;
     crate::descriptors::install(image_base, observed)?;
     crate::title_capacity::install(image_base, observed)?;
+    crate::title_pools::install(image_base, observed)?;
+    enginehook_d3d12::machine::memory::memory_watch::name_counted(crate::title_pools::marks::sample, crate::title_pools::marks::line);
     crate::root_srv::install(image_base, observed)?;
     crate::dstorage::install(image_base, observed)?;
     crate::pipeline_order::install(image_base, observed)?;
@@ -199,12 +205,19 @@ pub fn install(image_base: usize, observed: &ImageIdentity, cache: &std::path::P
     #[cfg(feature = "telemetry")]
     crate::shadow_lights::install(image_base, observed)?;
     #[cfg(feature = "telemetry")]
+    crate::image_faults::install(image_base, observed)?;
+    #[cfg(feature = "telemetry")]
     crate::record_phases::install(image_base, observed)?;
     #[cfg(feature = "telemetry")]
     crate::title_counts::install(image_base, observed)?;
     #[cfg(feature = "telemetry")]
     crate::thread_roles::install(image_base, observed)?;
     crate::title_settings::install(image_base, observed)?;
+    // The distances of grass, ground and surroundings; `title_settings` calls it.
+    crate::title_distances::install(image_base, observed)?;
+    // How many people and vehicles there are; `title_settings` calls it for a change.
+    // The strength of the title's own sharpening; `title_settings` calls it.
+    crate::title_sharpening::install(image_base, observed)?;
     // The detail of every streamed texture; its setting is read live.
     crate::texture_detail::install(image_base, observed)?;
     // How many people and cars there are; the rows are read live. A place that is
@@ -233,21 +246,43 @@ pub fn install(image_base: usize, observed: &ImageIdentity, cache: &std::path::P
         let tree_level = enginehook_settings::knobs::by_key("trees")
             .and_then(|i| settings.title.get(i).copied().flatten())
             .map(f64::from);
+        // Only where the player asks for them, by the row or by a variable of their own:
+        // they are not for trees alone, and change how everything streamed appears.
+        let smoother = settings.speed.value(enginehook_settings::speed::SpeedKnob::SmootherLod) != 0.0;
+        let wanted = |names: &[&str]| smoother || names.iter().any(|name| crate::tequila_compat::env_var(name).is_some());
+        if !smoother {
+            tracing::info!("trees and objects: the title's own changes of detail (F10 > Graphics > Smoother LOD changes)");
+        }
         // An error is a change that could not be taken back whole: in the log by name.
-        if let Err(why) = crate::tree_change::install(crate::tequila_compat::BUILD, image_base) {
+        if wanted(&["TREE_CHANGE"])
+            && let Err(why) = crate::tree_change::install(crate::tequila_compat::BUILD, image_base)
+        {
             tracing::error!("{why}");
         }
-        if let Err(why) = crate::tree_quality::install(crate::tequila_compat::BUILD, image_base, tree_level) {
+        if wanted(&["TREE_REACH", "TREE_DISTANCE"])
+            && let Err(why) = crate::tree_quality::install(crate::tequila_compat::BUILD, image_base, tree_level)
+        {
             tracing::error!("{why}");
         }
-        crate::tree_fade::install(image_base);
-        crate::fade_in::install(image_base);
+        if wanted(&["TREE_FADE", "TREE_FAR_FADE"]) {
+            crate::tree_fade::install(image_base);
+        }
+        if wanted(&["FADE_IN"]) {
+            crate::fade_in::install(image_base);
+        }
         crate::at_speed::install(image_base);
     }
-    // The PS5's speed limiter with its notch in R2; its setting is read live.
-    crate::speed_limiter::install(image_base, observed);
+    // The right trigger's notch in vehicles and the speed limiter that goes
+    // with it; the option and the pad in use are asked live.
+    crate::speed_limiter::install(image_base, observed)?;
     // Who asks for a phone photo to leave the gallery, for the picture files.
     crate::photo_delete::install(image_base, observed)?;
+    // The title's own Exit Game row, in Story too.
+    crate::exit_game::install(image_base, observed)?;
+    // Whether the title is making a save, asked when the player leaves.
+    crate::title_saves::install(image_base, observed)?;
+    // Which achievements were done in the loaded save, for their notice.
+    crate::achievement_origin::install(image_base, observed)?;
     // The aim vignette, when the settings leave it out (the other screen
     // effects are left out of the shaders, before this point).
     crate::screen_effects::install(image_base, observed, settings.effects)?;

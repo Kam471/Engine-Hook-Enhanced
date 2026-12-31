@@ -33,13 +33,30 @@ fn off_build_keeps_nothing() {
 }
 
 #[cfg(feature = "enabled")]
+impl LockStats {
+    /// Returns once `waits` waits for a lock of this kind have begun since the
+    /// start, and those begun by now are longer than [`LONG_WAIT_NS`]. The
+    /// caller holds the lock: a sleep instead would be too short on a busy PC,
+    /// where the other thread may not have run yet.
+    pub(crate) fn until_waited_for(&self, waits: u32) {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        while self.inner.begun.load(std::sync::atomic::Ordering::Acquire) < waits {
+            assert!(start.elapsed() < Duration::from_secs(120), "nobody waits for the lock");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[cfg(feature = "enabled")]
 #[test]
 fn counts_acquires_and_contention() {
     static CONTENDED: LockStats = LockStats::new("test/contended");
     static M: TimedMutex<u32> = TimedMutex::new(&CONTENDED, 0);
     let guard = M.lock().unwrap();
     let other = std::thread::spawn(|| *M.lock().unwrap() += 1);
-    std::thread::sleep(std::time::Duration::from_millis(20));
+    CONTENDED.until_waited_for(1);
     drop(guard);
     other.join().unwrap();
     let row = snapshot().into_iter().find(|r| r.name == "test/contended").unwrap();
@@ -73,7 +90,7 @@ fn a_read_waits_only_behind_a_writer() {
     // A second reader is not contention.
     std::thread::spawn(|| *L.read().unwrap()).join().unwrap();
     let writer = std::thread::spawn(|| *L.write().unwrap() += 1);
-    std::thread::sleep(std::time::Duration::from_millis(20));
+    RW.until_waited_for(1);
     drop(reader);
     writer.join().unwrap();
     let row = snapshot().into_iter().find(|r| r.name == "test/rw").unwrap();
@@ -114,48 +131,131 @@ fn waits_of(name: &str) -> Vec<LongWait> {
     long_waits().0.into_iter().filter(|w| w.lock == name).collect()
 }
 
+/// A thread that takes the lock, waits in Windows for an object with the lock
+/// in its hands, and gives it back once somebody waits for it.
+#[cfg(all(feature = "enabled", windows))]
+mod asleep {
+    use super::*;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForSingleObject};
+
+    /// An event, closed when it drops.
+    pub struct Event(usize);
+
+    impl Event {
+        pub fn new() -> Self {
+            // SAFETY: an event of our own without a name.
+            let event = unsafe { CreateEventW(std::ptr::null(), 0, 0, std::ptr::null()) };
+            assert!(!event.is_null());
+            Self(event as usize)
+        }
+
+        pub fn set(&self) {
+            // SAFETY: our live event.
+            assert_ne!(unsafe { SetEvent(self.0 as HANDLE) }, 0);
+        }
+
+        pub fn wait(&self) {
+            // SAFETY: our live event.
+            assert_eq!(unsafe { WaitForSingleObject(self.0 as HANDLE, INFINITE) }, 0);
+        }
+    }
+
+    impl Drop for Event {
+        fn drop(&mut self) {
+            // SAFETY: our event; its waiters borrowed it.
+            unsafe { CloseHandle(self.0 as HANDLE) };
+        }
+    }
+
+    /// Returns once thread `tid` waits for an object, as the lock's own look sees it.
+    pub fn until_asleep(tid: u32) {
+        let start = std::time::Instant::now();
+        while long::Watch::begin(tid).was.is_none_or(|was| was.text() != "waiting:object") {
+            assert!(start.elapsed().as_secs() < 120, "the holder does not sleep");
+            std::thread::yield_now();
+        }
+    }
+}
+
+/// Works until the calling thread got `cycles` more cycles of a processor,
+/// however long that takes on a busy PC.
+#[cfg(all(feature = "enabled", windows))]
+fn work(cycles: u64) {
+    let got = || {
+        let mut got = 0u64;
+        // SAFETY: the calling thread's pseudo handle and a live out pointer.
+        let read = unsafe {
+            windows_sys::Win32::System::WindowsProgramming::QueryThreadCycleTime(windows_sys::Win32::System::Threading::GetCurrentThread(), &mut got)
+        };
+        assert_ne!(read, 0);
+        got
+    };
+    let until = got() + cycles;
+    while got() < until {
+        (0..1000).for_each(|_| std::hint::spin_loop());
+    }
+}
+
 // The one test that takes the kept waits: another would take them from it.
+// Each lock is given back when its waiter has begun to wait, never after a time.
 #[cfg(all(feature = "enabled", windows))]
 #[test]
 fn a_long_wait_names_the_holder_and_tells_whether_it_ran() {
+    use std::sync::atomic::{AtomicBool, Ordering::{Acquire, Release}};
     use std::sync::mpsc::channel;
-    use std::time::{Duration, Instant};
+    static AT_WORK: AtomicBool = AtomicBool::new(false);
     static SLOW: LockStats = LockStats::new("test/long-wait");
     static M: TimedMutex<u32> = TimedMutex::new(&SLOW, 0);
     static L: TimedRwLock<u32> = TimedRwLock::new(&SLOW, 0);
+    /// Processor cycles of the holder's work: some milliseconds.
+    const WORK: u64 = 20_000_000;
     let own = crate::perf::thread_id();
-
-    // A wait under the limit is not kept.
-    let guard = M.lock().unwrap();
-    let other = std::thread::spawn(|| drop(M.lock().unwrap()));
-    drop(guard);
-    other.join().unwrap();
+    let next = || SLOW.inner.begun.load(Acquire) + 1;
 
     // The holder works for the whole wait, then sleeps for the whole wait.
     let mut ran = Vec::new();
     for busy in [true, false] {
         let (tell, told) = channel();
         let (end, ended) = channel::<()>();
-        let holder = std::thread::spawn(move || {
-            let guard = M.lock().unwrap();
-            tell.send(crate::perf::thread_id()).unwrap();
-            let until = Instant::now() + Duration::from_millis(60);
-            if busy {
-                while Instant::now() < until {
-                    std::hint::spin_loop();
+        let wake = std::sync::Arc::new(asleep::Event::new());
+        let waits = next();
+        let holder = std::thread::spawn({
+            let wake = wake.clone();
+            move || {
+                let guard = M.lock().unwrap();
+                tell.send(crate::perf::thread_id()).unwrap();
+                if busy {
+                    // No system call from here until the wait began: the holder is seen at work.
+                    AT_WORK.store(true, Release);
+                    while SLOW.inner.begun.load(Acquire) < waits {
+                        std::hint::spin_loop();
+                    }
+                    work(WORK);
+                } else {
+                    wake.wait();
                 }
-            } else {
-                std::thread::sleep(Duration::from_millis(60));
+                drop(guard);
+                // Alive until the waiter has its lock and its record.
+                let _ = ended.recv();
             }
-            drop(guard);
-            // Alive until the waiter has its lock and its record.
-            let _ = ended.recv();
         });
         let tid = told.recv().unwrap();
+        while busy && !AT_WORK.load(Acquire) {
+            std::thread::yield_now();
+        }
+        let waker = (!busy).then(|| {
+            asleep::until_asleep(tid);
+            std::thread::spawn(move || {
+                SLOW.until_waited_for(waits);
+                wake.set();
+            })
+        });
         drop(M.lock().unwrap());
         drop(end);
         holder.join().unwrap();
-        let waits: Vec<_> = waits_of("test/long-wait").into_iter().filter(|w| w.wait_ns >= 20_000_000).collect();
+        waker.into_iter().for_each(|waker| waker.join().unwrap());
+        let waits = waits_of("test/long-wait");
         assert_eq!(waits.len(), 1, "{waits:?}");
         let wait = waits[0];
         assert_eq!((wait.waiter, wait.holder, wait.passed, wait.shared), (own, tid, 0, false));
@@ -166,27 +266,27 @@ fn a_long_wait_names_the_holder_and_tells_whether_it_ran() {
         if busy {
             assert!(matches!(was.state, 1 | 2 | 3 | 7), "a holder that works runs or is ready: {was:?}");
         } else {
-            // A sleep is a wait for a timer object.
             assert_eq!((was.state, was.text().as_str()), (5, "waiting:object"), "{was:?}");
             assert!(wait.holder_switches.expect("read twice") >= 1, "it came back to give the lock");
         }
     }
     // Against each other, not against the wait's own ticks: a virtual
     // machine's time stamp counter is not one clock for all its processors.
-    assert!(ran[0] > 4 * ran[1] && ran[0] > 1_000_000, "worked, then slept: {ran:?}");
+    assert!(ran[0] > 4 * ran[1] && ran[0] >= WORK, "worked, then slept: {ran:?}");
 
     // A lock taken by a try names its holder too.
     let (tell, told) = channel();
     let (end, ended) = channel::<()>();
+    let waits = next();
     let holder = std::thread::spawn(move || {
         let guard = M.try_lock().unwrap();
         tell.send(crate::perf::thread_id()).unwrap();
-        std::thread::sleep(Duration::from_millis(30));
+        SLOW.until_waited_for(waits);
         drop(guard);
         let _ = ended.recv();
         let guard = L.try_write().unwrap();
         tell.send(0).unwrap();
-        std::thread::sleep(Duration::from_millis(30));
+        SLOW.until_waited_for(waits + 1);
         drop(guard);
         let _ = ended.recv();
     });
@@ -202,14 +302,15 @@ fn a_long_wait_names_the_holder_and_tells_whether_it_ran() {
 
     // A reader behind a writer names the writer; a writer behind readers
     // knows no holder.
+    let waits = next();
     let guard = L.write().unwrap();
     let reader = std::thread::spawn(|| (*L.read().unwrap(), crate::perf::thread_id()).1);
-    std::thread::sleep(Duration::from_millis(20));
+    SLOW.until_waited_for(waits);
     drop(guard);
     let reader = reader.join().unwrap();
     let guard = L.read().unwrap();
     let writer = std::thread::spawn(|| (*L.write().unwrap() += 1, crate::perf::thread_id()).1);
-    std::thread::sleep(Duration::from_millis(20));
+    SLOW.until_waited_for(waits + 1);
     drop(guard);
     let writer = writer.join().unwrap();
     let waits = waits_of("test/long-wait");

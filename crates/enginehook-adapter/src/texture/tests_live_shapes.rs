@@ -5,6 +5,8 @@
 
 use enginehook_contract::plan::{Purpose, UavCompanion};
 
+use enginehook_d3d12::gpu_build::{INTEL, NVIDIA, with_each_card};
+
 use super::decode::{decode, decode_stated};
 use super::record::{Record, Request, WindowRole};
 
@@ -66,37 +68,40 @@ fn the_light_grid_decodes_cpu_written() {
 
 /// `alloc-invalid-resource-desc` x1: the 2560x1440 `B5G5R5A1` target with
 /// unordered access (bind 0xA8, on an NVIDIA card), and the other
-/// two targets of the family. The AMD flavours keep the title's format; the
-/// NVIDIA one makes the stand-in and says so in the plan; the Intel one does
-/// it for the shared exponent format alone, the only one its cards refuse.
+/// two targets of the family. AMD's cards keep the title's format; NVIDIA's
+/// get the stand-in and the plan says so; Intel's get it
+/// for the shared exponent format alone, the only one its cards refuse.
 #[test]
 fn a_target_an_nvidia_card_refuses_is_made_in_its_stand_in() {
-    let nvidia = enginehook_d3d12::gpu_build::NVIDIA;
-    let intel = enginehook_d3d12::gpu_build::INTEL;
-    for (format, w, h, bind, host) in
-        [(86, 2560, 1440, 0xa8, 28), (86, 1024, 4096, 0x28, 28), (115, 2560, 1440, 0x28, 28), (67, 2560, 1440, 0x88, 10)]
-    {
-        let plan = decode(&record(format, w, h, 1, bind, 0x981, 0xff), None).unwrap().plan;
-        let stands_in = nvidia || (intel && format == 67);
-        let want = if stands_in { host } else { u32::from(format) };
-        assert_eq!((plan.format, plan.flags.stand_in), (want, stands_in), "{format} {bind:#x}");
-        assert_eq!(plan.flags.unordered_access, bind & 0x80 != 0);
-        // A texture the title only samples keeps its format everywhere.
-        let sampled = decode(&record(format, 64, 64, 1, 0x8, 0x981, 0xff), None).unwrap().plan;
-        assert_eq!((sampled.format, sampled.flags.stand_in), (u32::from(format), false));
-    }
-    // Content is the title's texels: none goes into a stand-in.
-    let source = Request { src: 0x1000, ..Request::default() };
-    let filled = decode(&record(86, 1, 1, 1, 0x128, 0x991, 0), Some(&source));
-    assert_eq!(filled.err(), nvidia.then_some(super::STAND_IN_SHAPE));
+    with_each_card(|card| {
+        let nvidia = card.vendor == NVIDIA.vendor;
+        for (format, w, h, bind, host) in
+            [(86, 2560, 1440, 0xa8, 28), (86, 1024, 4096, 0x28, 28), (115, 2560, 1440, 0x28, 28), (67, 2560, 1440, 0x88, 10)]
+        {
+            let plan = decode(&record(format, w, h, 1, bind, 0x981, 0xff), None).unwrap().plan;
+            let stands_in = nvidia || (card.vendor == INTEL.vendor && format == 67);
+            let want = if stands_in { host } else { u32::from(format) };
+            assert_eq!((plan.format, plan.flags.stand_in), (want, stands_in), "{format} {bind:#x}");
+            assert_eq!(plan.flags.unordered_access, bind & 0x80 != 0);
+            // A texture the title only samples keeps its format everywhere.
+            let sampled = decode(&record(format, 64, 64, 1, 0x8, 0x981, 0xff), None).unwrap().plan;
+            assert_eq!((sampled.format, sampled.flags.stand_in), (u32::from(format), false));
+        }
+        // Content is the title's texels: none goes into a stand-in.
+        let source = Request { src: 0x1000, ..Request::default() };
+        let filled = decode(&record(86, 1, 1, 1, 0x128, 0x991, 0), Some(&source));
+        assert_eq!(filled.err(), nvidia.then_some(super::STAND_IN_SHAPE));
+    });
 }
 
 /// An sRGB texture with unordered access: typeless on NVIDIA, the same texels
 /// (no stand-in); without unordered access it is typed everywhere.
 #[test]
 fn an_srgb_target_with_unordered_access_is_typeless_on_nvidia() {
-    let written = decode(&record(29, 2560, 1440, 1, 0xa8, 0x981, 0xff), None).unwrap().plan;
-    assert_eq!(written.format, if enginehook_d3d12::gpu_build::NVIDIA { 27 } else { 29 });
-    assert!(!written.flags.stand_in);
-    assert_eq!(decode(&record(29, 2560, 1440, 1, 0x28, 0x981, 0xff), None).unwrap().plan.format, 29);
+    with_each_card(|card| {
+        let written = decode(&record(29, 2560, 1440, 1, 0xa8, 0x981, 0xff), None).unwrap().plan;
+        assert_eq!(written.format, if card.vendor == NVIDIA.vendor { 27 } else { 29 });
+        assert!(!written.flags.stand_in);
+        assert_eq!(decode(&record(29, 2560, 1440, 1, 0x28, 0x981, 0xff), None).unwrap().plan.format, 29);
+    });
 }

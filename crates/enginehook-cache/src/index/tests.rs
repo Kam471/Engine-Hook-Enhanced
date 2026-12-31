@@ -6,7 +6,7 @@ fn k(n: u32) -> Key {
 }
 
 fn e(n: u32) -> Entry {
-    Entry { pack: (n % 3) as u16, offset: u64::from(n) * 7, stored_len: n, raw_len: n * 2, kind: 4, checksum: u64::from(n) << 9 }
+    Entry { pack: (n % 3) as u16, offset: u64::from(n) * 7, stored_len: n, raw_len: n * 2, kind: 4, checksum: u64::from(n) << 9, owner: Owner::NONE }
 }
 
 #[test]

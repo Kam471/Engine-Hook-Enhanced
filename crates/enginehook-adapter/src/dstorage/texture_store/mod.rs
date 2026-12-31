@@ -6,6 +6,7 @@ pub mod catalog_scan;
 pub mod convert_list;
 pub mod mods;
 pub mod prewarm;
+pub mod settle;
 pub mod stamp;
 pub mod stored;
 pub mod ttpf;

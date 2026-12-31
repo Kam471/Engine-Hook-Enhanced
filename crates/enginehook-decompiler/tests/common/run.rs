@@ -372,10 +372,7 @@ impl<'a> Run<'a> {
     }
 
     fn access(&mut self, a: &Access, ty: Ty, lane: usize) -> [u32; 4] {
-        let number = a.on.map(|on| {
-            assert_eq!(on.index, None, "a chosen descriptor");
-            on.resource.0 as usize
-        });
+        let number = a.on.map(|on| self.named(on, lane));
         if let What::Size { .. } = a.what {
             return [4 * self.memory.buffers[number.unwrap()].len() as u32, 0, 0, 0];
         }

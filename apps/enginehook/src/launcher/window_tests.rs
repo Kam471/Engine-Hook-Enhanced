@@ -5,6 +5,7 @@ use super::super::pad::Pads;
 use super::super::scene::{Input, Page};
 use super::super::session::{Outcome, Session};
 use super::*;
+use crate::progress::load::{Disk, Limit, Load};
 use crate::progress::{PIPELINES, Snapshot, TEXTURES};
 use enginehook_d3d12::pipeline::ShaderSets;
 use enginehook_settings::profiles::Profile;
@@ -64,6 +65,8 @@ fn another_place_fades_in_and_what_changes_in_a_place_is_drawn_at_once() {
     }
 }
 
+use enginehook_pads::settings::Mode;
+
 /// A pad the test holds.
 #[derive(Default)]
 struct Script {
@@ -71,13 +74,13 @@ struct Script {
     seen: Vec<Vec<super::super::pad::Seen>>,
     reads: usize,
     rests: usize,
-    choices: Option<(bool, bool)>,
+    choices: Option<(Mode, bool)>,
 }
 
 struct Scripted(std::rc::Rc<RefCell<Script>>);
 
 impl Pads for Scripted {
-    fn read(&mut self, sony: bool, others: bool) -> Vec<super::super::pad::Seen> {
+    fn read(&mut self, sony: Mode, others: bool) -> Vec<super::super::pad::Seen> {
         let mut script = self.0.borrow_mut();
         (script.reads, script.choices) = (script.reads + 1, Some((sony, others)));
         if script.seen.len() > 1 { script.seen.remove(0) } else { script.seen.first().cloned().unwrap_or_default() }
@@ -95,7 +98,7 @@ fn a_pad_is_read_only_while_the_window_is_in_front_and_rests_otherwise() {
     let script = std::rc::Rc::new(RefCell::new(Script { seen: vec![pad(0), pad(DOWN), pad(0), pad(A), pad(0)], ..Script::default() }));
     let mut app = App::for_test();
     app.game = State::Found("1.0");
-    app.room = Some(Room { converted: true, stored: 0, free: None });
+    app.room = Some(Room { streams: false, converted: true, stored: 0, free: None });
     let cell = Window::around(app);
     (cell.borrow_mut().looking, cell.borrow_mut().clock) = (true, now);
     cell.borrow_mut().ui.guide = None;
@@ -111,11 +114,17 @@ fn a_pad_is_read_only_while_the_window_is_in_front_and_rests_otherwise() {
         // In front: the first reading counts for nothing, then the presses do.
         assert!(w.pads_step(true).is_empty());
         assert_eq!(w.pad_pace, Some(SLOW_MS), "a pad that only lies there");
-        assert_eq!(script.borrow().choices, Some((true, true)), "the player's settings of the game, at their defaults");
+        assert_eq!(script.borrow().choices, Some((Mode::Auto, true)), "the player's settings of the game, at their defaults");
         assert_eq!(w.pads_step(true), [Do::Draw]);
         assert_eq!((w.ui.focus, w.ui.input, w.pad_pace), (Some(Id::Play), Input::Pad(Family::Shapes), Some(QUICK_MS)));
         w.pads_step(true);
         assert_eq!(w.pads_step(true), [Do::Start(super::super::session::Kind::Play)]);
+        // The player chose Xbox pictures: letters, whatever pad is pressed.
+        w.ui.app.pads.set("ENGINEHOOK_PROMPTS", Some("xbox-keys"));
+        script.borrow_mut().seen = vec![pad(0), pad(DOWN), pad(0)];
+        w.pads_step(true);
+        w.pads_step(true);
+        assert_eq!(w.ui.input, Input::Pad(Family::Letters));
         // The window goes behind: the reader rests and the timer ends.
         let rests = script.borrow().rests;
         assert!(w.pads_step(false).is_empty());
@@ -201,12 +210,16 @@ fn a_typed_path_is_taken_when_the_field_loses_the_focus() {
     assert!(std::fs::read_to_string(dir.path().join("enginehook.toml")).unwrap().contains("no such game"));
 }
 
+fn figures(limit: Limit) -> Load {
+    Load { used: 74, usable: 8, disk: Some(Disk { letter: Some('D'), busy: 41, read: 312_000_000, written: 268_000_000 }), limit }
+}
+
 fn textures() -> Snapshot {
-    Snapshot { stage: TEXTURES, step: 1, name: "x64/levels/gta6/city_01/streamed_textures.rpf".into(), index: 2, count: 7, done: 41_250, total: 155_714, seconds: 754 }
+    Snapshot { stage: TEXTURES, step: 1, name: "x64/levels/gta6/city_01/streamed_textures.rpf".into(), index: 2, count: 7, done: 41_250, total: 155_714, seconds: 754, note: None }
 }
 
 fn pipelines() -> Snapshot {
-    Snapshot { stage: PIPELINES, step: 3, name: "precreate.list".into(), index: 0, count: 1, done: 9_310, total: 14_022, seconds: 5_025 }
+    Snapshot { stage: PIPELINES, step: 3, name: "precreate.list".into(), index: 0, count: 1, done: 9_310, total: 14_022, seconds: 5_025, note: None }
 }
 
 /// Closing the window while the child prepares asks it to stop and waits.
@@ -350,10 +363,10 @@ pub(in crate::launcher) unsafe fn capture(hwnd: HWND, file: &Path) {
 fn picture_the_pages() {
     let folder = std::env::current_exe().unwrap().with_file_name("launcher-pictures");
     std::fs::create_dir_all(&folder).unwrap();
-    let room = |free: u64| Room { converted: false, stored: 0, free: Some(free << 30) };
+    let room = |free: u64| Room { streams: false, converted: false, stored: 0, free: Some(free << 30) };
     let game = |app: &mut App, state: State, room: Room| {
         app.config.as_mut().unwrap().game_dir = (state != State::NotChosen).then(|| PathBuf::from(r"D:\Games\My copy of the game"));
-        let pc = super::super::pc::Pc { card: Some("AMD Radeon RX 7900 XTX".into()), memory: Some(32 << 30), avx2: true };
+        let pc = super::super::pc::Pc { card: Some("AMD Radeon RX 7900 XTX".into()), refused: None, card_memory: Some(24 << 30), memory: Some(32 << 30), commit: Some(64 << 30), avx2: true };
         app.looked(Look { game: state, room, hashed: None, shaders: Ok(ShaderSets { current: 1_300 << 20, old: 3, old_list: false, old_bytes: 3_700 << 20 }), pc: Some(pc) });
     };
     type Set = Box<dyn Fn(&mut Ui)>;
@@ -379,13 +392,18 @@ fn picture_the_pages() {
         ),
         (
             "play-bad-toml",
-            Box::new(|ui| ui.app.config = Err("parsing D:\\EngineHook\\enginehook.toml: TOML parse error at line 2, column 1: unknown field `game_folder`, expected one of `game_dir`, `cache_dir`, `data_dir`".into())),
+            Box::new(|ui| ui.app.config = Err("parsing D:\\EngineHook\\enginehook.toml: TOML parse error at line 2, column 1: unknown field `game_folder`, expected one of `game_dir`, `game_data_dir`, `data_dir`".into())),
         ),
         ("preparing-checking", Box::new(|ui| ui.app.preparing = Some(Session::pretend(None, None)))),
         ("play-checking", Box::new(|_| {})),
         ("preparing-ready", Box::new(|ui| ui.app.preparing = Some(Session::pretend(Some(Snapshot { done: 0, total: 0, ..textures() }), None)))),
-        ("preparing", Box::new(|ui| ui.app.preparing = Some(Session::pretend(Some(textures()), None)))),
-        ("preparing-pipelines", Box::new(|ui| ui.app.preparing = Some(Session::pretend(Some(pipelines()), None)))),
+        ("preparing", Box::new(|ui| ui.app.preparing = Some(Session::pretend(Some(textures()), None).using(figures(Limit::Processor))))),
+        ("preparing-why", Box::new(|ui| {
+            ui.app.preparing = Some(Session::pretend(Some(textures()), None).using(figures(Limit::Processor)));
+            ui.focus = Some(Id::Why);
+            ui.key(VK_RETURN, false);
+        })),
+        ("preparing-pipelines", Box::new(|ui| ui.app.preparing = Some(Session::pretend(Some(pipelines()), None).using(figures(Limit::Memory(5)))))),
         (
             "preparing-stopping",
             Box::new(|ui| {
@@ -475,7 +493,7 @@ fn picture_the_pages() {
             for (name, set) in &shots {
                 let cell = Window::around(App::for_test());
                 if let (Ok(config), "settings-folders") = (&mut cell.borrow_mut().ui.app.config, *name) {
-                    (config.data_dir, config.cache_dir) = (r"D:\EngineHook\data".into(), r"D:\EngineHook\data\cache".into());
+                    (config.data_dir, config.game_data_dir) = (r"D:\EngineHook\data".into(), r"D:\EngineHook\data".into());
                 }
                 cell.borrow_mut().ui.guide = None;
                 set(&mut cell.borrow_mut().ui);

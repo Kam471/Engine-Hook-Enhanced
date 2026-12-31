@@ -1,5 +1,5 @@
 //! What stays in RAM of a finished manifest while playing: where each payload
-//! lies and nothing else. 19 bytes a record against the 41 of
+//! lies and nothing else. 19 bytes a record against the 48 of
 //! [`super::Table`]: 40 bits of the key's mix in place of the key, no payload
 //! checksum (it is read from the manifest file by the one call that asks for
 //! it, never on the play path).

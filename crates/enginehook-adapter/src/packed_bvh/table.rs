@@ -1,5 +1,5 @@
 //! The records of every prebuilt structure the archives ship, by the place of
-//! their resource in its archive: one entry per archive in the `pieces` store,
+//! their resource in its archive: one entry per archive in the `world` store,
 //! read whole at boot.
 
 use enginehook_contract::refusal::Refusal;

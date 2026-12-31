@@ -65,6 +65,8 @@ pub enum Status {
     /// Only changes to the game's files on disk in it.
     DiskChangesOnly,
     Empty,
+    /// None of its files can be used ([`Scan::set_aside`]).
+    NoFileLeft,
 }
 
 impl Status {
@@ -87,12 +89,15 @@ impl Status {
             Status::CodeOnly => "code_only",
             Status::DiskChangesOnly => "static_only",
             Status::Empty => "empty",
+            Status::NoFileLeft => "no_file_left",
         }
     }
 
-    /// Whether the player's switch can turn it on.
+    /// Whether the player's switch decides over it. Not where its id is not
+    /// its own (another folder has it) or not known (its manifest is broken),
+    /// nor where there is nothing to use.
     pub const fn can_switch(self) -> bool {
-        matches!(self, Status::Active | Status::NotYet | Status::Off | Status::Parked | Status::MissingDependency | Status::DeclaredConflict)
+        !matches!(self, Status::Candidate | Status::Unreadable | Status::DuplicateId | Status::CodeOnly | Status::DiskChangesOnly | Status::Empty)
     }
 }
 
@@ -107,6 +112,9 @@ pub struct Mod {
     /// A zip that is not unpacked yet.
     pub unpack_pending: bool,
     pub parked: bool,
+    /// What the player's switch says ([`LoadOrder::wants`]); whether it can be
+    /// used is its `status`.
+    pub wanted: bool,
     pub manifest: Manifest,
     pub status: Status,
     /// What the player is told about it.
@@ -230,6 +238,87 @@ impl Scan {
         self.order.iter().map(|&i| &self.mods[i])
     }
 
+    /// Sets aside the files of the mods in use for which `refused` has a
+    /// sentence: they are neither used nor stand in the way of another mod's.
+    /// A mod without a file of a kind in `served` after that is not in use.
+    pub fn set_aside(&mut self, served: &[Layer], mut refused: impl FnMut(usize, &Mod, &FileEntry) -> Option<Said>) {
+        for &i in &self.order {
+            let (mut kept, mut said) = (Vec::new(), Vec::new());
+            for file in &self.mods[i].files {
+                match refused(i, &self.mods[i], file) {
+                    Some(why) => said.push(why),
+                    None => kept.push(file.clone()),
+                }
+            }
+            if said.is_empty() {
+                continue;
+            }
+            let m = &mut self.mods[i];
+            m.files = kept;
+            m.said.append(&mut said);
+            if m.files.is_empty() {
+                let said = Said::new(texts::NO_FILE_LEFT).with("mod", m.shown());
+                m.leave_out(Status::NoFileLeft, said);
+            } else if !m.files.iter().any(|f| served.contains(&f.layer)) {
+                m.status = Status::NotYet;
+            }
+        }
+        self.order.retain(|&i| self.mods[i].status == Status::Active);
+        self.fill_table(served);
+    }
+
+    /// The table of the mods in use: a later mod takes a shared file, and the
+    /// clash is kept.
+    fn fill_table(&mut self, served: &[Layer]) {
+        (self.index, self.conflicts) = (Index::default(), Vec::new());
+        for &i in &self.order {
+            let m = &self.mods[i];
+            for file in m.files.iter().filter(|f| served.contains(&f.layer)) {
+                let source = Source { owner: i, path: file.rel.split('/').fold(m.root.clone(), |p, part| p.join(part)), size: file.size };
+                if let Some(before) = self.index.layer_mut(file.layer).insert(file.key.clone(), source) {
+                    match self.conflicts.iter_mut().find(|c| c.layer == file.layer && c.key == file.key) {
+                        Some(c) => {
+                            c.losers.push(c.winner);
+                            c.winner = i;
+                        }
+                        None => self.conflicts.push(Conflict { layer: file.layer, key: file.key.clone(), winner: i, losers: vec![before.owner] }),
+                    }
+                }
+                if file.layer == Layer::Stream {
+                    self.index.stream_names.insert(layout::stream_name(&file.key).to_owned(), file.key.clone());
+                }
+            }
+        }
+    }
+
+    /// What becomes of mod `at` at the next start, in a few words.
+    pub fn state_of(&self, at: usize) -> Said {
+        let text = match self.mods[at].status {
+            Status::Active if self.order.len() > 1 => {
+                let place = self.order.iter().position(|&i| i == at).map_or(0, |rank| rank + 1);
+                return Said::new(texts::STATE_IN_ORDER).with("place", place.to_string()).with("count", self.order.len().to_string());
+            }
+            Status::Active => texts::STATE_USED,
+            Status::NotYet => texts::STATE_NOT_YET,
+            Status::Off | Status::Parked => texts::STATE_OFF,
+            Status::Held => texts::STATE_HELD,
+            Status::NotThisStart => texts::STATE_NOT_THIS_START,
+            _ => texts::STATE_LEFT_OUT,
+        };
+        Said::new(text)
+    }
+
+    /// Why mod `at` is not used, what of it is not, and which mods take files
+    /// from it (one sentence a mod; [`Scan::sentences`] names each file).
+    pub fn reasons(&self, at: usize) -> Vec<Said> {
+        let mut taken: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
+        for c in self.conflicts.iter().filter(|c| c.losers.contains(&at)) {
+            *taken.entry(c.winner).or_default() += 1;
+        }
+        let taken = taken.into_iter().map(|(winner, count)| Said::new(texts::FILES_TAKEN).with("count", count.to_string()).with("other", self.mods[winner].shown()));
+        self.mods[at].said.iter().cloned().chain(taken).collect()
+    }
+
     /// Every sentence for the player: the folder's, each mod's, each conflict's.
     pub fn sentences(&self) -> Vec<String> {
         let mut out: Vec<String> = self.notes.iter().map(Said::sentence).collect();
@@ -246,7 +335,9 @@ impl Scan {
     }
 }
 
-pub(crate) fn read_mod(mods_dir: &Path, folder: &str, path: &Path, is_zip: bool, unpack: bool) -> Mod {
+/// Reads one mod. `unpack`: whether a zip that is not unpacked yet is
+/// unpacked now, asked once its manifest is known.
+pub(crate) fn read_mod(mods_dir: &Path, folder: &str, path: &Path, is_zip: bool, unpack: impl Fn(&Mod) -> bool) -> Mod {
     let parked = folder.to_ascii_lowercase().ends_with(PARKED);
     let mut m = Mod {
         folder: folder.to_owned(),
@@ -254,6 +345,7 @@ pub(crate) fn read_mod(mods_dir: &Path, folder: &str, path: &Path, is_zip: bool,
         from_zip: is_zip,
         unpack_pending: false,
         parked,
+        wanted: !parked,
         manifest: Manifest::of_folder(folder),
         status: Status::Candidate,
         said: Vec::new(),
@@ -264,6 +356,7 @@ pub(crate) fn read_mod(mods_dir: &Path, folder: &str, path: &Path, is_zip: bool,
         has_scripts: false,
     };
     let shown = m.shown();
+    let mut packed = None;
     let (tree, skipped, manifest_text) = if is_zip {
         let archive = match zip::Archive::open(path) {
             Ok(a) => a,
@@ -279,16 +372,7 @@ pub(crate) fn read_mod(mods_dir: &Path, folder: &str, path: &Path, is_zip: bool,
                 return m;
             }
         };
-        if !zip::unpacked(&dest) {
-            if unpack && !parked {
-                if let Err(zip::Refused(what)) = archive.unpack(&dest) {
-                    m.leave_out(Status::Unreadable, Said::new(texts::ZIP_NOT_READ).with("mod", shown).with("what", what));
-                    return m;
-                }
-            } else {
-                m.unpack_pending = true;
-            }
-        }
+        m.unpack_pending = !zip::unpacked(&dest);
         m.root = dest;
         let tree = archive.tree();
         // `mod.json` at the top, or inside the one folder that wraps everything.
@@ -297,6 +381,7 @@ pub(crate) fn read_mod(mods_dir: &Path, folder: &str, path: &Path, is_zip: bool,
             let mut file = std::fs::File::open(path).ok()?;
             archive.read(&mut file, e).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
         });
+        packed = Some(archive);
         (tree, layout::Skipped::default(), text)
     } else {
         let (tree, skipped) = match layout::walk(path) {
@@ -336,6 +421,15 @@ pub(crate) fn read_mod(mods_dir: &Path, folder: &str, path: &Path, is_zip: bool,
             m.leave_out(Status::Empty, Said::new(texts::NOTHING_INSIDE).with("mod", shown));
         }
     }
+    if let Some(archive) = packed.filter(|_| m.unpack_pending && m.status == Status::Candidate && unpack(&m)) {
+        match archive.unpack(&m.root) {
+            Ok(()) => m.unpack_pending = false,
+            Err(zip::Refused(what)) => {
+                let said = Said::new(texts::ZIP_NOT_READ).with("mod", m.shown()).with("what", what);
+                m.leave_out(Status::Unreadable, said);
+            }
+        }
+    }
     m
 }
 
@@ -343,7 +437,19 @@ pub(crate) fn read_mod(mods_dir: &Path, folder: &str, path: &Path, is_zip: bool,
 /// inside the folder's own `.enginehook`). A folder that does not exist is an
 /// empty one.
 pub fn scan(mods_dir: &Path, target: &Target, mode: &Mode) -> Scan {
-    let mut out = Scan { mods: Vec::new(), order: Vec::new(), index: Index::default(), conflicts: Vec::new(), notes: Vec::new(), held: held::is_held(mods_dir), used_load_order_file: false };
+    read_folder(mods_dir, target, mode, held::is_held(mods_dir))
+}
+
+/// The folder as the next start will find it, by the same rules; writes
+/// nothing. `running`: a game uses the folder now, so the mark of its start is
+/// not yet that of a game that stopped on the way.
+pub fn preview(mods_dir: &Path, target: &Target, served: &[Layer], running: bool) -> Scan {
+    let held = held::is_held(mods_dir) || !running && held::is_marked(mods_dir);
+    read_folder(mods_dir, target, &Mode { unpack: false, no_mods: false, served }, held)
+}
+
+fn read_folder(mods_dir: &Path, target: &Target, mode: &Mode, held: bool) -> Scan {
+    let mut out = Scan { mods: Vec::new(), order: Vec::new(), index: Index::default(), conflicts: Vec::new(), notes: Vec::new(), held, used_load_order_file: false };
 
     // 1. Every folder and zip, by name; hidden names are skipped.
     let mut names: Vec<(String, PathBuf, bool)> = Vec::new();
@@ -362,13 +468,13 @@ pub fn scan(mods_dir: &Path, target: &Target, mode: &Mode) -> Scan {
                 names.push((name, path, false));
             } else if lower.ends_with(".zip") || lower.ends_with(".zip.disabled") {
                 names.push((name, path, true));
-            } else if [".dll", ".asi", ".exe"].iter().any(|e| lower.ends_with(e)) {
+            } else if lower.ends_with(".exe") {
+                // A .dll or .asi that lies here is the program's to list.
                 out.notes.push(Said::new(texts::LOOSE_CODE).with("file", name));
             }
         }
     }
     names.sort_by_key(|(name, _, _)| (name.to_ascii_lowercase(), name.clone()));
-    out.mods = names.iter().map(|(name, path, is_zip)| read_mod(mods_dir, name, path, *is_zip, mode.unpack && !mode.no_mods && !out.held)).collect();
 
     let order = match LoadOrder::read(mods_dir) {
         Ok(Some(order)) => {
@@ -381,6 +487,9 @@ pub fn scan(mods_dir: &Path, target: &Target, mode: &Mode) -> Scan {
             LoadOrder::default()
         }
     };
+    // A mod that is off is not unpacked: that is work and room for nothing.
+    let unpack = |m: &Mod| mode.unpack && !mode.no_mods && !held && order.wants(m);
+    out.mods = names.iter().map(|(name, path, is_zip)| read_mod(mods_dir, name, path, *is_zip, unpack)).collect();
     let chosen = order::resolve(&mut out.mods, &order, target, &mut out.notes);
 
     if out.held || mode.no_mods {
@@ -393,7 +502,7 @@ pub fn scan(mods_dir: &Path, target: &Target, mode: &Mode) -> Scan {
         return out;
     }
 
-    // 8. The table: a later mod takes a shared file, and the clash is kept.
+    // 8. The mods in use, and the table of their files.
     let mut used = Vec::with_capacity(chosen.len());
     for &i in &chosen {
         let served = out.mods[i].files.iter().any(|f| mode.served.contains(&f.layer));
@@ -408,33 +517,33 @@ pub fn scan(mods_dir: &Path, target: &Target, mode: &Mode) -> Scan {
                 out.mods[i].said.push(said);
             }
         }
-        let root = out.mods[i].root.clone();
-        for file in out.mods[i].files.clone() {
-            if !mode.served.contains(&file.layer) {
-                continue;
-            }
-            let source = Source { owner: i, path: file.rel.split('/').fold(root.clone(), |p, part| p.join(part)), size: file.size };
-            if let Some(before) = out.index.layer_mut(file.layer).insert(file.key.clone(), source) {
-                match out.conflicts.iter_mut().find(|c| c.layer == file.layer && c.key == file.key) {
-                    Some(c) => {
-                        c.losers.push(c.winner);
-                        c.winner = i;
-                    }
-                    None => out.conflicts.push(Conflict { layer: file.layer, key: file.key.clone(), winner: i, losers: vec![before.owner] }),
-                }
-            }
-            if file.layer == Layer::Stream {
-                out.index.stream_names.insert(layout::stream_name(&file.key).to_owned(), file.key.clone());
-            }
-        }
     }
     out.order = used;
+    out.fill_table(mode.served);
     out
 }
 
+/// The list to change. A copy of one that makes no sense is kept beside the
+/// new one (`load_order.json.old1`): it is the player's own work. One that
+/// cannot be opened is an error, and nothing changes.
+fn order_to_change(mods_dir: &Path) -> std::io::Result<LoadOrder> {
+    match LoadOrder::read(mods_dir) {
+        Ok(order) => Ok(order.unwrap_or_default()),
+        Err(_) => {
+            let old = std::fs::read(mods_dir.join(order::FILE))?;
+            let kept = (1..).map(|i| mods_dir.join(format!("{}.old{i}", order::FILE))).find(|p| !p.exists());
+            enginehook_contract::durable::save(&kept.ok_or(std::io::ErrorKind::AlreadyExists)?, old)?;
+            Ok(LoadOrder::default())
+        }
+    }
+}
+
 /// The player switches the mod `id` on or off: written to `load_order.json`.
-pub fn set_enabled(mods_dir: &Path, id: &str, on: bool) -> std::io::Result<()> {
-    let mut order = LoadOrder::read(mods_dir).ok().flatten().unwrap_or_default();
+/// `known`: the ids of the folder's mods by folder name ([`Scan::mods`]). Each
+/// gets its line, because a mod with a line comes before those without: the
+/// switch alone would move the mod.
+pub fn set_enabled(mods_dir: &Path, known: &[String], id: &str, on: bool) -> std::io::Result<()> {
+    let mut order = order_to_change(mods_dir)?.with_all(known);
     order.set_enabled(id, on);
     order.write(mods_dir)
 }
@@ -442,7 +551,7 @@ pub fn set_enabled(mods_dir: &Path, id: &str, on: bool) -> std::io::Result<()> {
 /// The player moves the mod `id` one place: `by` -1 earlier, 1 later (a later
 /// mod wins). `in_use` is the order shown, so that every mod has a line.
 pub fn shift(mods_dir: &Path, in_use: &[String], id: &str, by: i32) -> std::io::Result<bool> {
-    let mut order = LoadOrder::read(mods_dir).ok().flatten().unwrap_or_default().with_all(in_use);
+    let mut order = order_to_change(mods_dir)?.with_all(in_use);
     let moved = order.shift(id, by);
     if moved {
         order.write(mods_dir)?;

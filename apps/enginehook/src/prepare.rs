@@ -32,15 +32,20 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::Instant;
 
 use enginehook_adapter::device;
-use enginehook_adapter::dstorage::texture_store::stamp;
+use enginehook_adapter::dstorage::piece_store::convert::DAMAGED;
+use enginehook_adapter::dstorage::piece_store::pieces;
+use enginehook_adapter::dstorage::rest::gone::NEEDED_LINE;
+use enginehook_adapter::dstorage::settle::MISSING;
+use enginehook_adapter::dstorage::texture_store::{stamp, stored};
 use enginehook_adapter::title_settings::overlay;
 use enginehook_contract::boot_step;
-use enginehook_contract::refusal::{Value, stop, stop_with};
+use enginehook_contract::refusal::{Refusal, Value, stop, stop_with};
 use enginehook_d3d12::pipeline;
 
 use self::child::{Asked, End};
 use crate::launcher::session::{Kind, Session};
 use crate::precompile::{Title, left_out_now};
+use crate::progress::load;
 use crate::progress::{PIPELINES, Progress, STEPS, Snapshot, Stage};
 
 /// The seam of the preparation's child.
@@ -49,46 +54,58 @@ const CHILD_SEAM: &str = "prepare/child";
 /// Every stage, then what play needs of them: the pieces store open, the
 /// texture stamp recorded, the device handed over. Stops by name. `logs`: the
 /// folder of the runs' logs.
-pub(crate) fn boot(logs: PathBuf, cache: &Path, title_dir: &Path, exe: &Path, image_hash: &str) {
+pub(crate) fn boot(logs: PathBuf, game_data: &Path, title_dir: &Path, exe: &Path, image_hash: &str) {
     crate::progress::stop_if_asked();
+    crate::convert::say_way(&game_data.join(enginehook_host::layout::ASSETS));
     // Shown from the start: the driver may take most of a minute to open.
     let progress = Progress::open();
-    in_child(&progress, &logs, cache, exe);
+    load::folders(&[game_data, title_dir]);
+    in_child(&progress, &logs, game_data, exe);
     let window = OnceCell::from(progress);
     overlay::streamline_start();
-    let open = device::open_pipeline_device(Some(cache), false);
+    let open = device::open_pipeline_device(Some(game_data), false);
     overlay::streamline_attach(&open);
+    let assets = &game_data.join(enginehook_host::layout::ASSETS);
     crate::progress::stop_if_asked();
     // Without a settings file the display settings wait for the card's answer.
     overlay::first_start(&open).unwrap_or_else(|r| stop("settings/first-start", r));
     overlay::saved_model(&open).unwrap_or_else(|r| stop("settings/fsr4-model", r));
     overlay::card_limits(&open);
-    let (pieces, _) = crate::pieces::ensure(cache, title_dir, exe, image_hash, &window).unwrap_or_else(|r| stop(crate::pieces::SEAM, r));
-    let (textures, _) = crate::convert::ensure_textures(cache, title_dir, image_hash, &window, &open, None)
-        .unwrap_or_else(|r| stop(crate::convert::TEXTURE_SEAM, r));
-    crate::vise::textures(&open, cache, title_dir);
+    let ensure = || crate::pieces::ensure(assets, title_dir, exe, image_hash, &window).map(|(stamp, _)| stamp);
+    ready("pieces", ensure, |stamp| pieces::install(assets, &stamp)).unwrap_or_else(|r| stop(crate::pieces::SEAM, r));
+    let ensure = || crate::convert::ensure_textures(assets, title_dir, image_hash, &window, &open, None).map(|(stamp, _)| stamp);
+    ready("textures", ensure, |stamp| stored::open_ahead(assets, stamp)).unwrap_or_else(|r| stop(crate::convert::TEXTURE_SEAM, r));
+    crate::rest::hold(assets, title_dir);
+    crate::vise::textures(&open, assets, title_dir);
     let title = Title::with_hash(title_dir, exe, image_hash.to_owned());
-    crate::precompile::ensure(&title, cache, None, &window).unwrap_or_else(|e| e.stop_at(crate::precompile::SEAM));
+    crate::precompile::ensure(&title, game_data, None, &window).unwrap_or_else(|e| e.stop_at(crate::precompile::SEAM));
     stores_told();
-    pipeline::install_disk_cache(open.device(), cache).unwrap_or_else(|e| e.stop_at(device::SEAM));
+    pipeline::install_disk_cache(open.device(), game_data).unwrap_or_else(|e| e.stop_at(device::SEAM));
     drop(window);
     crate::progress::stop_if_asked();
-    if let Err(r) = enginehook_adapter::dstorage::piece_store::pieces::install(cache, &pieces) {
-        stop(crate::pieces::SEAM, r);
-    }
-    if let Err(r) = stamp::set_expected(textures) {
-        stop(crate::convert::TEXTURE_SEAM, r);
-    }
     device::hand_over(open);
     crate::progress::link::finish(false);
+}
+
+/// Converts what is missing of a store and opens it for play. The open reads what the
+/// check before the conversion does not: a store it finds damaged is converted once
+/// more, which makes the damaged part again; a second time is a stop.
+fn ready(label: &str, ensure: impl Fn() -> Result<String, Refusal>, open: impl Fn(String) -> Result<(), Refusal>) -> Result<(), Refusal> {
+    match open(ensure()?) {
+        Err(refusal) if stamp::damaged(refusal) => {
+            told!("{label:<15}the converted files are damaged ({}): what is damaged is made again. Nothing has to be done", refusal.name());
+            open(ensure()?)
+        }
+        opened => opened,
+    }
 }
 
 /// Prepares in a child when the pipelines are not prepared for this build,
 /// driver and card ([`pipeline::Preparation`]: asked before any device is
 /// made). The device is opened only after it has ended, so one process at a
 /// time writes the driver's cache.
-fn in_child(progress: &Progress, logs: &Path, cache: &Path, exe: &Path) {
-    let preparation = device::preparation(cache);
+fn in_child(progress: &Progress, logs: &Path, game_data: &Path, exe: &Path) {
+    let preparation = device::preparation(game_data);
     let missing = || preparation.unprepared(left_out_now()).unwrap_or_else(|e| e.stop_at(device::SEAM));
     let Some(why) = missing() else {
         told!("pipelines      prepared");
@@ -108,6 +125,8 @@ fn in_child(progress: &Progress, logs: &Path, cache: &Path, exe: &Path) {
         if let Some(at) = session.at() {
             relay.show(progress, &at);
         }
+        load::theirs(session.load());
+        relay.processors(session);
         if progress.cancel_flag().load(Relaxed) {
             Asked::Stop
         } else if progress.skip_flag().load(Relaxed) {
@@ -116,7 +135,8 @@ fn in_child(progress: &Progress, logs: &Path, cache: &Path, exe: &Path) {
             Asked::Nothing
         }
     });
-    pipeline::reread_driver_cache(cache).unwrap_or_else(|e| e.stop_at(device::SEAM));
+    load::ours();
+    pipeline::reread_driver_cache(game_data).unwrap_or_else(|e| e.stop_at(device::SEAM));
     if matches!(ended, Ok(End::Prepared)) {
         preparation.settled();
     }
@@ -133,7 +153,7 @@ fn in_child(progress: &Progress, logs: &Path, cache: &Path, exe: &Path) {
             tracing::warn!(refusal = broken.refusal.name(), cause = %broken.cause, "preparation: the child failed after everything was prepared");
         }
         Err(broken) => {
-            if broken.cause.starts_with(crate::convert::NO_ROOM) {
+            if [crate::convert::NO_ROOM, DAMAGED, MISSING, NEEDED_LINE].iter().any(|plain| broken.cause.starts_with(plain)) {
                 // The launcher shows this line as it is.
                 told!("{}", broken.cause);
                 stop(CHILD_SEAM, broken.refusal);
@@ -149,9 +169,22 @@ fn in_child(progress: &Progress, logs: &Path, cache: &Path, exe: &Path) {
 struct Relay {
     stage: Option<&'static str>,
     shown: Option<(Instant, u64)>,
+    /// The number of processors the child of this process was told.
+    told: Option<(u32, Option<u16>)>,
 }
 
 impl Relay {
+    /// The player's number goes on to the child, which read an older one from
+    /// the settings.
+    fn processors(&mut self, session: &Session) {
+        let chosen = enginehook_host::conversion_threads::chosen().map(|n| u16::try_from(n).unwrap_or(u16::MAX));
+        let now = Some((session.pid(), chosen));
+        if self.told != now {
+            session.processors(chosen);
+            self.told = now;
+        }
+    }
+
     fn show(&mut self, progress: &Progress, at: &Snapshot) {
         // The child itself has nothing to skip to; the game has.
         let skip = at.stage.id == PIPELINES.id;
@@ -159,6 +192,7 @@ impl Relay {
             progress.stage(Stage { skip, ..at.stage }, at.step.min(STEPS.len() - 1));
             (self.stage, self.shown) = (Some(at.stage.id), None);
         }
+        progress.note(at.note);
         progress.progress(&at.name, at.index, at.count, at.done, at.total);
         if self.shown.is_none_or(|(when, done)| done != at.done && when.elapsed().as_secs() >= 1) {
             println!("{:<16} {}: {} / {}", at.stage.name, at.name, at.done, at.total);
@@ -170,7 +204,6 @@ impl Relay {
 /// The versions of what is converted before play, for the log and for every
 /// stop report.
 fn stores_told() {
-    use enginehook_adapter::dstorage::piece_store::pieces;
     let stores = format!("textures:{} pieces:{} in {} shaders:{}", stamp::version(), pieces::CONVERTER_VERSION, pieces::STORE_VERSION, pipeline::shaders_version());
     tracing::info!(%stores, "conversion: every store is complete");
     enginehook_contract::sink::add_start_fact("stores", format!("({stores})"));

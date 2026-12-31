@@ -24,6 +24,25 @@ pub fn elapsed(from: u64, to: u64) -> u64 {
     to.saturating_sub(from)
 }
 
+/// The system's performance counter in nanoseconds: the clock a queue's
+/// calibration puts GPU timestamps on. `None` where there is none.
+pub fn counter_ns() -> Option<u64> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+        let (mut now, mut rate) = (0i64, 0i64);
+        // SAFETY: live out pointers; neither call can fail.
+        unsafe {
+            QueryPerformanceCounter(&mut now);
+            QueryPerformanceFrequency(&mut rate);
+        }
+        let ns = (rate > 0).then(|| i128::from(now) * 1_000_000_000 / i128::from(rate))?;
+        u64::try_from(ns).ok()
+    }
+    #[cfg(not(windows))]
+    None
+}
+
 /// Ticks per nanosecond between two (instant, ticks) readings.
 pub fn rate(from: (std::time::Instant, u64), to: (std::time::Instant, u64)) -> f64 {
     let ns = to.0.duration_since(from.0).as_nanos() as f64;

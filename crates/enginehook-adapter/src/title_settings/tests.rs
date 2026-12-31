@@ -20,7 +20,7 @@ fn the_rows_decode_into_the_plan() {
     assert!(table.verify_sites().is_empty());
     assert!(table.image.is_known());
     let rows: Vec<&SiteEntry> = table.by_seam(SEAM).collect();
-    assert_eq!(rows.len(), 8);
+    assert_eq!(rows.len(), 12);
     let plan = plan(&rows).expect("the plan");
     assert_eq!(plan.update_rva, 0xcab420);
     assert_eq!(plan.update_bytes, UPDATE_ENTRY);
@@ -30,9 +30,13 @@ fn the_rows_decode_into_the_plan() {
     assert_eq!(plan.graph_end_bytes, UPDATE_ENTRY);
     // The encoded displacement is the runtime global +0x9844898.
     assert_eq!(plan.boot_graph_rva, 0x9844898);
+    assert_eq!((plan.play.call_rva, plan.play.meeting_rva), (0x8126a2, 0x23cf6a0));
+    assert_eq!((plan.play.apply_call.0, plan.play.apply_rva), (0xcab468, 0x2246720));
     assert_eq!(plan.world.call_rva, 0x5bfd96a);
     assert_eq!(plan.world.start_rva, 0x1df5040);
     assert_eq!(plan.world.scale_rva, 0xa15e200);
+    assert_eq!(plan.loading.words_rva, [0xa21_0d70, 0xa21_0d60]);
+    assert_eq!(plan.loading.unwaited_rva, 0xa21_0d85);
     assert_eq!(plan.layout.current, 0x848);
     assert_eq!(plan.layout.collection, 0x450);
     assert_eq!(plan.layout.wrapper_len, 0x6f8);
@@ -50,6 +54,10 @@ fn a_missing_or_doubled_row_is_refused() {
     assert_eq!(plan(&rows[..3]), Err(BAD_ROW), "no reset diff row");
     assert_eq!(plan(&rows[..4]), Err(BAD_ROW), "no boot-graph end row");
     assert_eq!(plan(&rows[..7]), Err(BAD_ROW), "no apply store row");
+    assert_eq!(plan(&rows[..8]), Err(BAD_ROW), "no loading words row");
+    assert_eq!(plan(&rows[..9]), Err(BAD_ROW), "no unwaited store row");
+    assert_eq!(plan(&rows[..10]), Err(BAD_ROW), "no play frame row");
+    assert_eq!(plan(&rows[..11]), Err(BAD_ROW), "no apply call row");
     let mut doubled = rows.clone();
     doubled.push(rows[0]);
     assert_eq!(plan(&doubled), Err(BAD_ROW));
@@ -76,6 +84,54 @@ fn the_start_and_the_apply_must_write_one_global() {
 }
 
 #[test]
+fn another_read_of_the_loading_words_is_refused() {
+    let table = table();
+    // Another register, a misaligned word, a store of 0.
+    for (name, at, byte) in [("loading_words", 2, 0x0D), ("loading_words", 10, 0x4D), ("unwaited_store", 1, 0)] {
+        let mut entry = table.entry(name).expect("the row").clone();
+        entry.bytes[at] = byte;
+        entry.blake3 = enginehook_seam::sitetable::blake3_hex(&entry.bytes);
+        let rows: Vec<&SiteEntry> =
+            table.sites.iter().map(|row| if row.name == entry.name { &entry } else { row }).collect();
+        assert_eq!(plan(&rows), Err(BAD_ROW), "{name} byte {at}");
+    }
+}
+
+/// The apply a played frame calls is the one the title's update calls.
+#[test]
+fn an_apply_call_outside_the_update_is_refused() {
+    let table = table();
+    for rva in [0xcab41f, 0xcab420 + 103] {
+        let mut entry = table.entry("update_apply_call").expect("the row").clone();
+        entry.rva = Some(rva);
+        let rows: Vec<&SiteEntry> =
+            table.sites.iter().map(|row| if row.name == entry.name { &entry } else { row }).collect();
+        assert_eq!(plan(&rows), Err(BAD_ROW), "{rva:#x}");
+    }
+}
+
+/// What the first apply holds already, a later request asks again without a
+/// change: the title compares the two wrappers and does nothing.
+#[test]
+fn a_request_for_what_the_title_started_with_changes_nothing() {
+    use crate::profile_override::decode::{in_wrapper, write_start};
+    let mut choices = [None; KNOB_COUNT];
+    for key in ["local_light_maps", "planar_reflections", "texture_streaming"] {
+        choices[knobs::by_key(key).expect("the row")] = Some(0);
+    }
+    let stores = knobs::TitleRequest::with_restore(&choices, &[None; KNOB_COUNT]).stores;
+    assert_eq!(stores.len(), 3);
+    let mut wrapper = vec![0xAAu8; 0x6f8];
+    assert!(write_start(&mut wrapper, &in_wrapper(stores.clone(), 0x450, 0x6f8).expect("inside")));
+    assert_eq!((&wrapper[0x4b8..0x4bc], &wrapper[0x4bc..0x4c0]), (&[0; 4][..], &[0; 4][..]), "+0x450 +0x68 and +0x6C");
+    assert_eq!(wrapper.iter().filter(|byte| **byte != 0xAA).count(), 12);
+    let copy = request_copy(&wrapper, 0x450, &stores).expect("inside");
+    // SAFETY: the words hold the copy's bytes.
+    let bytes = unsafe { std::slice::from_raw_parts(copy.as_ptr().cast::<u8>(), wrapper.len()) };
+    assert_eq!(bytes, wrapper);
+}
+
+#[test]
 fn only_a_chosen_draw_distance_is_put_back() {
     let index = knobs::by_key(knobs::DRAW_DISTANCE).expect("the row");
     let mut choices = [None; KNOB_COUNT];
@@ -94,12 +150,13 @@ fn the_clear_target_is_rip_relative() {
 
 #[test]
 fn a_request_waits_for_the_boot_and_the_titles_own_requests() {
-    assert_eq!(gate(0, 0, true, 0), Ok(()));
-    assert_eq!(gate(1, 0, true, 0), Err(Held::Queued), "the title's request waits");
-    assert_eq!(gate(0, 1, true, 0), Err(Held::FrameReset), "a request parked for the frame reset");
-    assert_eq!(gate(1, 1, true, 0), Err(Held::FrameReset), "the reset is named first");
-    assert_eq!(gate(0, 0, false, 0), Err(Held::Booting), "the boot graph's end has not returned");
-    assert_eq!(gate(0, 1, true, 0x1000), Err(Held::Booting), "the boot graph still runs");
+    assert_eq!(gate(0, 0, true, 0, false), Ok(()));
+    assert_eq!(gate(1, 0, true, 0, false), Err(Held::Queued), "the title's request waits");
+    assert_eq!(gate(0, 1, true, 0, false), Err(Held::FrameReset), "a request parked for the frame reset");
+    assert_eq!(gate(1, 1, true, 0, false), Err(Held::FrameReset), "the reset is named first");
+    assert_eq!(gate(0, 0, false, 0, false), Err(Held::Booting), "the boot graph's end has not returned");
+    assert_eq!(gate(0, 1, true, 0x1000, false), Err(Held::Booting), "the boot graph still runs");
+    assert_eq!(gate(0, 0, true, 0, true), Err(Held::Booting), "a loading picture that waits for nobody");
     for held in [Held::Booting, Held::Queued, Held::FrameReset] {
         assert!(held.text().starts_with("Waiting for the game"), "{held:?}");
     }
@@ -144,7 +201,7 @@ fn the_audit_refuses_what_the_install_plan_refuses() {
     }
     let report = super::install::audit_table(&table, &image, &identity(&table));
     assert!(report.accepted(), "{:?}", report.whole);
-    assert_eq!(report.rows.iter().filter(|row| row.patches).count(), 3, "the update, the boot-graph end and the world start's call");
+    assert_eq!(report.rows.iter().filter(|row| row.patches).count(), 4, "the update, the boot-graph end, the calls of the world start and of the played frame");
     // A request flag inside the current wrapper: the rows verify, the plan
     // does not.
     let wrong = SiteTable::parse(&ROWS.replace("apply_flag = 0x2488", "apply_flag = 0x900")).expect("parses");

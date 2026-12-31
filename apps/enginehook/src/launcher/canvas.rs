@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::f32::consts::TAU;
 
+use enginehook_settings::achievements::pictures::{Picture, Pictures};
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Gdi as gdi;
 use windows_sys::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DrawIconEx, HICON};
@@ -96,6 +97,8 @@ pub(super) struct Canvas {
     dpi: u32,
     fonts: HashMap<Font, gdi::HFONT>,
     clip: RECT,
+    /// The achievements' pictures on it.
+    pictures: Pictures,
     /// Nothing outside it is drawn: the rest of the picture stays.
     limit: Option<RECT>,
 }
@@ -121,7 +124,7 @@ impl Canvas {
             let first = gdi::SelectObject(dc, bitmap);
             gdi::SetBkMode(dc, gdi::TRANSPARENT as _);
             let clip = RECT { left: 0, top: 0, right: size.0, bottom: size.1 };
-            Some(Canvas { dc, bitmap, first, bits: bits.cast(), size, dpi, fonts: HashMap::new(), clip, limit: None })
+            Some(Canvas { dc, bitmap, first, bits: bits.cast(), size, dpi, fonts: HashMap::new(), clip, pictures: Pictures::default(), limit: None })
         }
     }
 
@@ -362,6 +365,38 @@ impl Canvas {
         let r = self.pixels(area);
         // SAFETY: the canvas's own context and the caller's icon.
         unsafe { DrawIconEx(self.dc, r.left, r.top, icon, r.right - r.left, r.bottom - r.top, 0, std::ptr::null_mut(), DI_NORMAL) };
+    }
+
+    /// An achievement's picture at part `alpha` of it.
+    pub fn picture(&mut self, area: Rect, picture: Picture, alpha: f32) {
+        let r = self.pixels(area);
+        let side = (r.right - r.left).min(r.bottom - r.top);
+        let (left, right) = (r.left.max(self.clip.left).max(0), (r.left + side).min(self.clip.right).min(self.size.0));
+        let (top, bottom) = (r.top.max(self.clip.top).max(0), (r.top + side).min(self.clip.bottom).min(self.size.1));
+        if left >= right || top >= bottom {
+            return;
+        }
+        let Some(pixels) = self.pictures.at(picture, side as usize) else { return };
+        // SAFETY: GDI has finished with the bitmap; the loops stay inside it.
+        unsafe { gdi::GdiFlush() };
+        for y in top..bottom {
+            for x in left..right {
+                let colour = pixels[((y - r.top) * side + x - r.left) as usize];
+                // SAFETY: 0 <= x < width and 0 <= y < height, by the bounds above.
+                unsafe {
+                    let at = self.bits.add((y * self.size.0 + x) as usize);
+                    *at = mix(*at, colour & 0xFF_FFFF, (colour >> 24) as f32 / 255.0 * alpha);
+                }
+            }
+        }
+    }
+
+    /// The whole scene is drawn: the pictures it did not show are let go. A
+    /// part of it says nothing of the rest.
+    pub fn drawn(&mut self) {
+        if self.limit.is_none() {
+            self.pictures.sweep();
+        }
     }
 
     /// Copies the picture to a window's context.

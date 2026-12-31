@@ -1,7 +1,7 @@
 use super::*;
 use crate::layout;
 
-const FILE: &str = "# My own notes\r\n[paths]\r\n# the big disk\r\ngame_dir = 'D:\\Old' # moved in May\r\n\r\n# cache_dir = 'F:\\later'\r\n";
+const FILE: &str = "# My own notes\r\n[paths]\r\n# the big disk\r\ngame_dir = 'D:\\Old' # moved in May\r\n\r\n# game_data_dir = 'F:\\later'\r\n";
 
 fn none(_: &str) -> Option<OsString> {
     None
@@ -19,8 +19,8 @@ fn a_value_changes_and_the_rest_of_the_file_stays() {
 
 #[test]
 fn a_new_key_goes_into_its_section_and_a_commented_one_stays_a_comment() {
-    let new = edit(FILE, "cache_dir", Some(r"F:\cache"));
-    assert!(new.contains("moved in May\r\ncache_dir = 'F:\\cache'\r\n\r\n# cache_dir = 'F:\\later'\r\n"), "{new}");
+    let new = edit(FILE, "game_data_dir", Some(r"F:\fast"));
+    assert!(new.contains("moved in May\r\ngame_data_dir = 'F:\\fast'\r\n\r\n# game_data_dir = 'F:\\later'\r\n"), "{new}");
     assert_eq!(edit("", "game_dir", Some("g")), "[paths]\ngame_dir = 'g'\n");
     assert_eq!(edit("# only a note", "game_dir", Some("g")), "# only a note\n\n[paths]\ngame_dir = 'g'\n");
     assert_eq!(edit("[paths] # mine\n", "game_dir", Some("g")), "[paths] # mine\ngame_dir = 'g'\n");
@@ -96,15 +96,37 @@ fn folders_that_would_harm_are_refused_and_nothing_is_written() {
     let game = tempfile::tempdir().unwrap();
     let config = set(&config(dir.path()), Folder::Game, Some(game.path()), none).unwrap();
     let before = std::fs::read_to_string(dir.path().join(layout::CONFIG)).unwrap();
-    let in_game = set(&config, Folder::Cache, Some(&game.path().join("cache")), none).unwrap_err().to_string();
+    let in_game = set(&config, Folder::GameData, Some(&game.path().join("cache")), none).unwrap_err().to_string();
     assert!(in_game.contains("game folder"), "{in_game}");
-    // The data folder inside the cache: the cache may be deleted at any time.
-    let cache = tempfile::tempdir().unwrap();
-    let config = set(&config, Folder::Cache, Some(cache.path()), none).unwrap();
-    let with_cache = std::fs::read_to_string(dir.path().join(layout::CONFIG)).unwrap();
-    assert_ne!(before, with_cache);
-    assert!(set(&config, Folder::Data, Some(&cache.path().join("data")), none).is_err());
-    assert_eq!(std::fs::read_to_string(dir.path().join(layout::CONFIG)).unwrap(), with_cache);
+    assert_eq!(std::fs::read_to_string(dir.path().join(layout::CONFIG)).unwrap(), before);
+}
+
+#[test]
+fn the_earlier_key_is_renamed_and_nothing_else() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(layout::CONFIG);
+    let old = "# cache_dir is mine\r\n[paths]\r\ndata_dir = 'x'\r\n  cache_dir = 'F:\\cache_dir' # cache_dir\r\n[diagnostics]\r\ngpu_events = true\r\n";
+    std::fs::write(&file, old).unwrap();
+    assert!(config(dir.path()).name_game_data().unwrap());
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(text, old.replace("  cache_dir =", "  game_data_dir ="));
+    let read = config(dir.path());
+    assert_eq!((&read.game_data_dir, &read.game_data_from), (&PathBuf::from(r"F:\cache_dir"), &Chosen::File("game_data_dir")));
+    assert!(!read.name_game_data().unwrap());
+    // The old default folder needs no line.
+    std::fs::write(&file, "[paths]\ncache_dir = 'data/cache'\n").unwrap();
+    assert!(config(dir.path()).name_game_data().unwrap());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "[paths]\n");
+}
+
+#[test]
+fn a_new_choice_replaces_the_line_of_the_earlier_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(layout::CONFIG);
+    std::fs::write(&file, "[paths]\ncache_dir = 'old' # fast\n").unwrap();
+    let next = set(&config(dir.path()), Folder::GameData, Some(&dir.path().join("new")), none).unwrap();
+    assert_eq!(next.game_data_dir, dir.path().join("new"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "[paths]\ngame_data_dir = 'new' # fast\n");
 }
 
 /// A folder with the game in it.

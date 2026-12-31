@@ -55,6 +55,19 @@ pub(crate) fn lookup(dll: &str, name: &str) -> Option<usize> {
         .iter()
         .filter(|m| m.serves(dll))
         .find_map(|m| m.exports.iter().find(|e| e.name == name).map(|e| named(area_of(m.name), e.name, e.address)))
+        .or_else(|| of_a_title_dll(dll, name))
+}
+
+/// A single function answered here of a DLL the title brings: that DLL is
+/// loaded and its other exports are its own ([`HleModule::serves`] is false).
+#[cfg(windows)]
+fn of_a_title_dll(dll: &str, name: &str) -> Option<usize> {
+    modules::achievements::client::export(dll, name)
+}
+
+#[cfg(not(windows))]
+fn of_a_title_dll(_dll: &str, _name: &str) -> Option<usize> {
+    None
 }
 
 /// Where a measuring build books the calls of module `name`.

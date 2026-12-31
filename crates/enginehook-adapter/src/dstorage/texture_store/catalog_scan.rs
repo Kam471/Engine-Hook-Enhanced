@@ -1,5 +1,5 @@
 //! The texture catalog's scan: walks every `.ttpf` store as the prewarm does
-//! ([`super::walk`]), looks every unit's key up in the `assets` store
+//! ([`super::walk`]), looks every unit's key up in the `textures` store
 //! (`store.manifest` and `store.data`, opened by
 //! [`AssetStore::open_inspect`]: read-only, no lock, no writer, nothing
 //! created) and fills the rows of [`super::catalog`]. A
@@ -12,11 +12,13 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
+use enginehook_cache::blocks::decode_blocks;
 use enginehook_cache::{AssetStore, Codec as _, Entry, GDeflate, Key, Level, Place};
 use enginehook_contract::refusal::Refusal;
 
 use super::walk::{self, Walked};
 use super::catalog::{Probe, Row, dimension_name};
+use super::stored::KIND_TEXTURE_MIPS_BLOCKS;
 
 /// The store could not be opened or a sampled payload could not be read.
 pub const INDEX: Refusal = Refusal::new("catalog-index");
@@ -137,13 +139,13 @@ fn parallel(n: usize, threads: usize, job: &(dyn Fn(usize) + Sync)) {
     });
 }
 
-/// Walks `title_dir`'s stores against the `assets` cache folder `assets`
+/// Walks `title_dir`'s stores against the texture store `assets`
 /// (holding `store.manifest` and `store.data`). `progress(done, total)` counts pages.
 pub fn scan(title_dir: &Path, assets: &Path, opts: &Options, progress: &(dyn Fn(usize, usize) + Sync)) -> Result<Output, Refusal> {
     let index = AssetStore::open_inspect(assets).map_err(|_| INDEX)?;
     let mut walked = Vec::new();
     let mut names = Vec::new();
-    for path in walk::stores(title_dir) {
+    for path in walk::stores(title_dir)? {
         if let Ok(w) = Walked::open(title_dir, &path) {
             names.push(path.strip_prefix(title_dir).map_or_else(|_| path.display().to_string(), |p| p.display().to_string()));
             walked.push(w);
@@ -199,7 +201,7 @@ pub fn scan(title_dir: &Path, assets: &Path, opts: &Options, progress: &(dyn Fn(
     Ok(Output { rows, stores: names, probe })
 }
 
-/// Decompresses each picked unit, recompresses it at the best-ratio level and
+/// Unpacks each picked unit, compresses it as GDeflate at the best-ratio level and
 /// compresses its stored bytes a second time.
 fn sample(picked: &[Held], store: &AssetStore, opts: &Options, probe: &mut Probe) -> Result<(), Refusal> {
     let acc: Mutex<(Probe, Option<Refusal>)> = Mutex::new((Probe::default(), None));
@@ -219,7 +221,11 @@ fn sample(picked: &[Held], store: &AssetStore, opts: &Options, probe: &mut Probe
                         let e = &h.entry;
                         store.read_stored(h.key, &mut stored).map_err(|_| INDEX)?;
                         raw.clear();
-                        plain.decompress_cpu(&stored, e.raw_len as usize, &mut raw).map_err(|_| CODEC)?;
+                        let unpacked = match e.kind {
+                            KIND_TEXTURE_MIPS_BLOCKS => decode_blocks(&stored, e.raw_len as usize, &mut raw),
+                            _ => plain.decompress_cpu(&stored, e.raw_len as usize, &mut raw),
+                        };
+                        unpacked.map_err(|_| CODEC)?;
                         a.clear();
                         best.compress(&raw, &mut a).map_err(|_| CODEC)?;
                         b.clear();

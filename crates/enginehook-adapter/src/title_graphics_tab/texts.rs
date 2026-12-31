@@ -40,13 +40,15 @@ fn about(knob: &Knob, choice: Option<u8>) -> String {
     };
     if let Some(why) = knob.state.why() {
         say(why);
-        return text;
+        if !knob.state.adjustable() {
+            return text;
+        }
     }
     if let Some(label) = choice.and_then(|choice| knob.kind.label(choice)) {
         say(&format!("Now: {label}"));
     }
-    if let Some(risk) = knob.advanced {
-        say(&format!("Advanced: {risk}"));
+    if let Some(risk) = knob.risk {
+        say(&format!("Risk: {risk}"));
     }
     if knob.applies == Applies::NextLaunch {
         say("Takes effect at the next start of the game");

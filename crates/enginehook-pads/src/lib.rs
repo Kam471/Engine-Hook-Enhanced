@@ -8,6 +8,8 @@
 extern crate enginehook_contract;
 
 pub mod battery;
+#[cfg(windows)]
+mod beside;
 mod can;
 #[cfg(windows)]
 mod desk;
@@ -35,7 +37,7 @@ pub use can::Can;
 #[cfg(windows)]
 pub use desk::{DeskFamily, DeskPad, DeskPads, buttons as desk_buttons};
 #[cfg(windows)]
-pub use playstation::{dualsense_present, present as playstation_present};
+pub use playstation::{attached as playstation_attached, dualsense_present, present as playstation_present};
 #[cfg(any(windows, test))]
 pub use playstation::touch;
 #[cfg(windows)]

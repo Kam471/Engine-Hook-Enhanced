@@ -16,23 +16,34 @@
 //! read. One stopped in the middle has no mark: the next open does it again and
 //! writes nothing twice. Until then whoever reads the list reads the old file
 //! with it ([`read`]).
+//!
+//! **Drawn on another PC.** A list says nothing of what a draw asked for, and a variant no
+//! draw asked for is not made. Beside an extra list `<name>.pso-list` may lie
+//! `<name>.drawn`: the ids of the variants drawn there, as they are in that file
+//! ([`Record::id`]), one of 32 hexadecimal digits on each line. They are taken as
+//! those of a shipped list are ([`shipped::take::drawn_elsewhere`]), once for each content.
 
 use std::collections::HashSet;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use enginehook_cache::pipeline_logs::{Opened, Recipes, Writer};
 use enginehook_contract::refusal::Refusal;
+use enginehook_core::pipelines::Form;
 
 use super::list::{self, Id, List, Place, Record};
 use super::merge::{self, Merged};
 use super::shipped::{self, ShippedList};
-use super::{LIST_IDENTITY, LIST_KIND, flavour, limit_roots};
-use crate::pipeline::stage::stage_store;
+use super::{LIST_IDENTITY, flavour, limit_roots};
+use crate::pipeline::prepare::folders;
 
 /// The mark of a finished import.
 pub(in crate::pipeline) const IMPORTED: &str = "imported";
+/// The extension of what was drawn on the PC of an extra list, beside it.
+const DRAWN_EXT: &str = "drawn";
+/// A line of such a file is no id: none of it is taken.
+const DRAWN_FORMAT: Refusal = Refusal::new("precreate-drawn-format");
 /// An import waits this long for the disk.
 const LONG: Duration = Duration::from_secs(60);
 
@@ -73,8 +84,9 @@ pub(in crate::pipeline) fn keep(writer: &Writer, id: Id, bytes: Vec<u8>) {
 
 /// The list file at `path`, an earlier version's or the `recipes.log` of another
 /// machine, on this build's root signatures and each pipeline once; `None` without
-/// one or with one of another format.
-fn file(path: &Path) -> io::Result<Option<List>> {
+/// one or with one of another format. With it its variants that `drawn` names, by the
+/// ids they have in the file.
+fn file(path: &Path, drawn: &HashSet<u128>) -> io::Result<Option<(List, Vec<Record>)>> {
     let mut old = list::read(path, LIST_IDENTITY)?;
     if let Some(recipes) = if old.header_ok { None } else { Recipes::file(path)? } {
         old = of(&recipes);
@@ -89,21 +101,39 @@ fn file(path: &Path) -> io::Result<Option<List>> {
     if old.damaged > 0 {
         tracing::warn!(refusal = "precreate-list-damaged", file = %path.display(), bytes = old.damaged, "pipeline: a pre-create list had damaged records; the rest is read");
     }
+    let named: Vec<bool> = old.records.iter().map(|record| record.form() != Form::Base && drawn.contains(&record.id().key())).collect();
     let records = limit_roots::moved(std::mem::take(&mut old.records));
+    let drawn = records.iter().zip(named).filter(|(_, named)| *named).map(|(record, _)| record.clone()).collect();
     let stay = flavour::once(&records);
     old.records = records.into_iter().zip(stay).filter_map(|(record, stays)| stays.then_some(record)).collect();
     old.places = vec![Place::default(); old.records.len()];
     old.keys.clear();
-    Ok(Some(old))
+    Ok(Some((old, drawn)))
 }
 
-fn old_folder(root: &Path) -> PathBuf {
-    root.join(LIST_KIND)
+/// What was drawn on the PC of the extra list at `path`: the ids, and the mark of
+/// having taken them. `None` without the file, or with one that is not read.
+fn drawn_beside(path: &Path) -> Option<(HashSet<u128>, String)> {
+    let path = path.with_extension(DRAWN_EXT);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
+        Err(error) => {
+            tracing::warn!(refusal = "precreate-list-unreadable", file = %path.display(), %error, "pipeline: what was drawn with an extra list is not read");
+            return None;
+        }
+    };
+    let id = |line: &str| (line.len() == 32).then(|| u128::from_str_radix(line, 16).ok()).flatten();
+    let Some(ids) = text.lines().map(id).collect() else {
+        tracing::warn!(refusal = DRAWN_FORMAT.name(), file = %path.display(), "pipeline: what was drawn with an extra list is not taken");
+        return None;
+    };
+    Some((ids, format!("drawn {:032x}", xxhash_rust::xxh3::xxh3_128(text.as_bytes()))))
 }
 
 /// What the old file under `root` holds that `held` lacks.
 fn missing(root: &Path, held: &List) -> io::Result<List> {
-    let Some(mut old) = file(&old_folder(root).join(list::FILE))? else { return Ok(List::default()) };
+    let Some((mut old, _)) = file(&folders::lists(root).join(list::FILE), &HashSet::new())? else { return Ok(List::default()) };
     let ids: HashSet<Id> = held.records.iter().map(Record::id).collect();
     old.records.retain(|record| !ids.contains(&record.id()));
     old.places.truncate(old.records.len());
@@ -156,10 +186,10 @@ fn import(root: &Path, folder: &Path, writer: &Writer, opened: &mut Opened) -> i
     Ok(list)
 }
 
-/// The list under the cache `root` for a process that only looks, on this
+/// The list under the game data folder `root` for a process that only looks, on this
 /// host's stage keys. Before the import with the old file's records.
 pub(super) fn read(root: &Path) -> io::Result<List> {
-    let recipes = Recipes::read(&stage_store::folder(root))?;
+    let recipes = Recipes::read(&folders::store(root))?;
     let mut list = of(&recipes);
     if !recipes.marked(IMPORTED) {
         let old = missing(root, &list)?;
@@ -173,13 +203,13 @@ pub(super) fn read(root: &Path) -> io::Result<List> {
 /// `*.pso-list` files in the old folder under `root` hold and the list lacks
 /// ([`merge`]), before anyone opens the logs.
 pub(super) fn merge_extras(root: &Path, shipped: Option<&ShippedList>) -> io::Result<Merged> {
-    let extras = merge::extra_files(&old_folder(root));
+    let extras = merge::extra_files(&folders::lists(root));
     let mut out = Merged { extras: extras.len(), ..Merged::default() };
     let shipped = shipped.and_then(shipped::take::looked_at);
     if extras.is_empty() && shipped.is_none() {
         return Ok(out);
     }
-    let (writer, opened) = Writer::open(&stage_store::folder(root), None).map_err(named)?;
+    let (writer, opened) = Writer::open(&folders::store(root), None).map_err(named)?;
     let mut held = of(&opened.recipes);
     if let Some(shipped) = shipped
         && let Some(added) = shipped.join(&writer, &opened, &mut held)
@@ -189,8 +219,12 @@ pub(super) fn merge_extras(root: &Path, shipped: Option<&ShippedList>) -> io::Re
         // Behind what it stands for, which is on the disk.
         writer.mark(shipped.mark());
     }
+    let mut marks = Vec::new();
     for path in &extras {
-        let extra = match file(path) {
+        let beside = drawn_beside(path).filter(|(_, mark)| !opened.recipes.marked(mark));
+        let (names, mark) = beside.unzip();
+        let names = names.unwrap_or_default();
+        let (extra, drawn) = match file(path, &names) {
             Ok(Some(extra)) => extra,
             Ok(None) => {
                 out.refused += 1;
@@ -207,9 +241,16 @@ pub(super) fn merge_extras(root: &Path, shipped: Option<&ShippedList>) -> io::Re
         let unread: Vec<Vec<u8>> = extra.unread.into_iter().filter(|bytes| !held.unread.contains(bytes)).collect();
         out.added += add(&writer, &held.records[before..], &unread);
         held.unread.extend(unread);
+        if let Some(mark) = mark {
+            shipped::take::drawn_elsewhere(&writer, &held.records, &drawn);
+            tracing::info!(file = %path.display(), named = names.len(), found = drawn.len(), "pipeline: the variants drawn on the PC of an extra list count as drawn");
+            marks.push(mark);
+        }
     }
     out.total = held.records.len();
     writer.flush_until(Instant::now() + LONG).map_err(named)?;
+    // Behind what they stand for, which is on the disk.
+    marks.into_iter().for_each(|mark| writer.mark(mark));
     Ok(out)
 }
 

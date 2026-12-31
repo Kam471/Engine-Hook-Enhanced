@@ -13,7 +13,7 @@ if exist "%~dp0engine-rr-merge.zip" "%SystemRoot%\System32\tar.exe" -xmf "%~dp0e
 if errorlevel 1 goto bad
 start "Tests" /min cmd /c ""%~dp0Run-Tests.cmd" > "%~dp0test-log.txt" 2>&1"
 pushd "%~dp0enginehook source"
-%CARGO% build --release -p enginehook --features nvidia >> "%LOG%" 2>&1 || goto bad
+%CARGO% build --release -p enginehook >> "%LOG%" 2>&1 || goto bad
 copy /y "target\release\enginehook.exe" "%~dp0EngineHook\enginehook-rr-avx2.exe" >nul || goto bad
 call :pack AVX2 enginehook-rr-avx2.exe || goto bad
 for %%Z in (3 4 5) do (
@@ -25,7 +25,7 @@ exit /b 0
 
 :one
 set "RUSTFLAGS=-C target-cpu=znver%1"
-%CARGO% build --release -p enginehook --features nvidia --target x86_64-pc-windows-msvc >> "%LOG%" 2>&1 || exit /b 1
+%CARGO% build --release -p enginehook --target x86_64-pc-windows-msvc >> "%LOG%" 2>&1 || exit /b 1
 copy /y "target\x86_64-pc-windows-msvc\release\enginehook.exe" "%~dp0EngineHook\enginehook-rr-zen%1.exe" >nul || exit /b 1
 call :pack Zen%1 enginehook-rr-zen%1.exe || exit /b 1
 exit /b 0

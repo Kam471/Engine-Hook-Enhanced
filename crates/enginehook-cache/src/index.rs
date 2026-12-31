@@ -14,6 +14,7 @@ use hashbrown::HashMap;
 use parking_lot::RwLock;
 
 use crate::key::Key;
+use crate::owner::Owner;
 use crate::refusals::{CACHE_INDEX_CORRUPT, CACHE_IO};
 
 type Hasher = foldhash::fast::FixedState;
@@ -32,6 +33,8 @@ pub struct Entry {
     pub raw_len: u32,
     pub kind: u8,
     pub checksum: u64,
+    /// Only an entry of the asset store has one.
+    pub owner: Owner,
 }
 
 /// Where a payload lies in a store's one data file.
@@ -272,6 +275,7 @@ pub(crate) fn decode_record(r: &[u8]) -> (Key, Entry) {
         raw_len: u32_at(r, 36),
         pack: u16::from_le_bytes([r[40], r[41]]),
         kind: r[42],
+        owner: Owner::NONE,
     };
     (key, entry)
 }

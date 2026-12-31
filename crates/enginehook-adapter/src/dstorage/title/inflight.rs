@@ -112,7 +112,7 @@ fn queue_name(queue: &Queue) -> String {
 
 fn render_command(lead: &str, command: &Command, out: &mut String) {
     match *command {
-        Command::Read { read, file } => {
+        Command::Read { read, file } | Command::Stream { read, file, .. } => {
             let (codec, bc) = codec_name(read.codec);
             // SAFETY: the command's own reference keeps the file alive.
             let identity = unsafe { &*file }.identity();
@@ -124,6 +124,9 @@ fn render_command(lead: &str, command: &Command, out: &mut String) {
         }
         Command::Status { status, index } => {
             let _ = writeln!(out, "{lead}status array={:#x} index={index}", status as usize);
+        }
+        Command::Coming { .. } => {
+            let _ = writeln!(out, "{lead}texture levels still read from the original file");
         }
         Command::Loaded { proof } => {
             let _ = writeln!(out, "{lead}stored loads: {proof}");

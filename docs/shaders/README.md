@@ -46,7 +46,7 @@ The same shader has several names, depending on where you meet it.
   bytes. The GPU telemetry names a program `Vertex:<id>+Pixel:<id>`,
   `Mesh:<id>+Pixel:<id>` or `Compute:<id>`
   (`enginehook-d3d12/src/console/device/pipeline_probe.rs` `stage_id`).
-- **Source key** (replacements): BLAKE3 of the container and the pixel form asked for.
+- **Source key** (rows of single programs, lists on disk): BLAKE3 of the container and the pixel form asked for.
 - **Stage key** (stage store): the source key and what the translator is told of the
   card and of the screen effects left out. Both are in
   `enginehook-d3d12/src/pipeline/stage/stage_key.rs`.
@@ -61,8 +61,8 @@ console container ──► read ──► improve ──► tune ──► writ
    (title stream)     enginehook-decompiler   enginehook-shader-tuning
         │
         ▼
- stage store (memory → disk pack) ──► replacement table ──► root signature ──► PSO create
- enginehook-d3d12/src/pipeline/       pipeline/stage/replace.rs     derived_root.rs     create.rs
+ stage store (memory → disk pack) ──► root signature ──► PSO create
+ enginehook-d3d12/src/pipeline/       derived_root.rs     create.rs
  stages.rs, stage_store.rs, precompile.rs
 ```
 
@@ -79,12 +79,7 @@ console container ──► read ──► improve ──► tune ──► writ
    the translator's fingerprint, so a translator change retranslates every
    stage once. `pipeline/prepare/precompile.rs` translates every shipped stage in
    the first window, before the title starts.
-6. **Replacements.** `enginehook-d3d12/replacements/<source key>.<stage>.hlsl`
-   are hand-written PC HLSL for single stages. `build.rs` compiles them with
-   a pinned DXC and embeds the table; `pipeline/stage/replace.rs` resolves a stage
-   against it at the create. There is none now: what a title program needs or
-   gains is a row of `enginehook-shader-tuning`.
-7. **Root signature and PSO.** `pipeline/make/derived_root.rs` derives the host
+6. **Root signature and PSO.** `pipeline/make/derived_root.rs` derives the host
    root signature from the title's once at its create (title parameters in
    order, host-read parameters appended; `table_cbv_param.rs`,
    `root_layout.rs`). `pipeline/make/create.rs` creates the PSO. The compiled code is kept

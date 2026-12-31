@@ -1,14 +1,14 @@
 use std::path::PathBuf;
 
-use enginehook_cache::{AssetStore, Place};
+use enginehook_cache::{AssetStore, Place, lz4};
 use enginehook_formats::rpf9::toc::Piece;
 use enginehook_formats::rpf9::walk::{Census, Class as PieceClass, Located};
 
-use crate::dstorage::piece_store::lz4;
 use crate::streamed_chunks::gpu::FileTypes;
 use crate::dstorage::piece_store::convert::{self, Archive, Target, fits, stamp_matches, stamp_text, target};
 use crate::dstorage::title::request::{Codec, Read};
 use crate::dstorage::piece_store::rpf9_keys;
+use crate::streamed_chunks::{Class, Kind};
 use super::*;
 
 fn read(codec: Codec, destination_size: u32) -> Read {
@@ -52,10 +52,11 @@ fn the_producer_is_decided_at_the_hook() {
     assert_eq!(producer(None, NotOurs, true), Ok(Title));
     assert_eq!(producer(Some(Site::Device), NotOurs, true), Ok(Device));
     assert_eq!(producer(Some(Site::Pages), Ram(Class::Objects, Kind::Chunk), true), Ok(Chunk));
-    // A class-B chunk in RAM is a CPU store's: its pieces are stored too.
+    // A class-B chunk in RAM is a CPU store's, or a small one of any store:
+    // its pieces are stored for the CPU too.
     assert_eq!(producer(Some(Site::Pages), Ram(Class::Staging, Kind::Chunk), true), Ok(Chunk));
-    assert_eq!(producer(Some(Site::Pages), Ram(Class::Objects, Kind::SlabBlock), true), Ok(Slab));
-    assert_eq!(producer(Some(Site::Pages), Ram(Class::Staging, Kind::SlabBlock), true), Ok(Slab));
+    assert_eq!(producer(Some(Site::Pages), Ram(Class::Objects, Kind::SlabBlock), true), Ok(Chunk));
+    assert_eq!(producer(Some(Site::Pages), Ram(Class::Staging, Kind::SlabBlock), true), Ok(Chunk));
     assert_eq!(producer(Some(Site::Pages), NotOurs, true), Err(DESTINATION_UNBOOKED));
     // A token of the page list is the GPU's whatever the read's coding; no
     // other site knows tokens.
@@ -108,18 +109,18 @@ fn an_entry_becomes_a_read_of_the_store() {
 }
 
 #[test]
-fn a_gpu_entry_keeps_the_titles_read_only_in_a_device_buffer_or_the_slab() {
+fn a_gpu_entry_keeps_the_titles_read_only_in_a_device_buffer() {
     let z = read(Codec::Zlib, 0x8000);
     let marker = entry(KIND_TITLE, 0, 0x8000);
     assert_eq!(on_entry(Producer::Device, z, marker), Ok(None));
     assert_eq!(on_entry(Producer::Chunk, z, marker), Err(CLASS_MISMATCH));
-    // A class-B GDeflate entry is a marker at the CPU sites too.
-    let gpu = entry(KIND_GDEFLATE, 0x3000, 0x8000);
-    assert_eq!(on_entry(Producer::Device, z, gpu), Ok(None));
-    assert_eq!(on_entry(Producer::Chunk, z, gpu), Err(CLASS_MISMATCH));
-    // A small chunk: the slab block does not say its class, the entry does.
-    assert_eq!(on_entry(Producer::Slab, z, gpu), Ok(None));
-    assert_eq!(on_entry(Producer::Slab, z, entry(KIND_LZ4, 0x3000, 0x8000)).unwrap().unwrap().codec, Codec::Lz4);
+    // A class-B entry for the GPU is a marker at the CPU sites too.
+    for kind in [KIND_GDEFLATE, KIND_GPU_BLOCKS] {
+        let gpu = entry(kind, 0x3000, 0x8000);
+        assert_eq!(on_entry(Producer::Device, z, gpu), Ok(None));
+        assert_eq!(on_entry(Producer::Chunk, z, gpu), Err(CLASS_MISMATCH));
+    }
+    assert_eq!(on_entry(Producer::Chunk, z, entry(KIND_LZ4, 0x3000, 0x8000)).unwrap().unwrap().codec, Codec::Lz4);
     assert_eq!(stored_read(z, marker), Err(ENTRY_SHAPE));
     assert_eq!(on_entry(Producer::Chunk, z, entry(KIND_RAW, 0x8000, 0x8000)).unwrap().unwrap().codec, Codec::Plain);
 }
@@ -185,6 +186,22 @@ fn each_piece_has_one_target_by_class_codec_and_file_type() {
     let mut odd = l(0, PieceClass::Gpu, Some(0x10));
     odd.piece.source = 2;
     assert_eq!(target(&odd, &cpu), Target::GpuUnported);
+    // A chunk the engine's slab holds lies in RAM whatever the store; one step
+    // larger is the store's again.
+    let of = |codec, gpu| {
+        let mut l = l(codec, PieceClass::Gpu, Some(0x10));
+        l.resource.as_mut().unwrap().gpu = gpu;
+        l
+    };
+    assert_eq!((target(&of(3, 0x800), &cpu), target(&of(0, 0x800), &cpu)), (Target::Cpu, Target::None));
+    assert_eq!((target(&of(3, 0x810), &cpu), target(&of(0, 0x810), &cpu)), (Target::Gpu, Target::Gpu));
+    // Past its whole 64 KiB units a larger resource has a second chunk: the
+    // slab's when it is small, and only that one.
+    let part = |gpu, logical| Located { logical: u64::from(of(3, gpu).resource.unwrap().objects) + logical, ..of(3, gpu) };
+    assert_eq!(target(&part(0x2_0800, 0x1_0000), &cpu), Target::Gpu);
+    assert_eq!(target(&part(0x2_0800, 0x2_0000), &cpu), Target::Cpu);
+    assert_eq!(target(&part(0x2_0810, 0x2_0000), &cpu), Target::Gpu);
+    assert_eq!(target(&part(0x2_0000, 0x1_0000), &cpu), Target::Gpu);
     // Prebuilt acceleration structures: no entry, unless the engine's slab
     // holds the chunk; their objects are as any other.
     let facts = FileTypes { facts: vec![0x0F], ..types(&[0x49]) };
@@ -196,8 +213,8 @@ fn each_piece_has_one_target_by_class_codec_and_file_type() {
     assert_eq!(target(&small, &facts), Target::Cpu);
     assert!(!fits(Target::Facts, KIND_LZ4) && !fits(Target::Facts, KIND_RAW));
     // An entry of the other side does not fit and is converted again.
-    assert!(fits(Target::Cpu, KIND_LZ4) && fits(Target::Cpu, KIND_RAW) && fits(Target::Gpu, KIND_GDEFLATE));
-    assert!(!fits(Target::Cpu, KIND_GDEFLATE) && !fits(Target::Cpu, KIND_TITLE));
+    assert!(fits(Target::Cpu, KIND_LZ4) && fits(Target::Cpu, KIND_RAW) && fits(Target::Gpu, KIND_GDEFLATE) && fits(Target::Gpu, KIND_GPU_BLOCKS));
+    assert!(!fits(Target::Cpu, KIND_GPU_BLOCKS) && !fits(Target::Cpu, KIND_GDEFLATE) && !fits(Target::Cpu, KIND_TITLE));
     assert!(!fits(Target::Gpu, KIND_LZ4) && !fits(Target::Gpu, KIND_RAW));
 }
 
@@ -234,7 +251,7 @@ fn a_cpu_store_class_b_piece_supersedes_its_gdeflate_entry_and_is_served() {
     let store = AssetStore::open_write(dir.path(), STORE_KIND, &identity()).unwrap();
     let cancel = AtomicBool::new(false);
     let mut report = convert::Report::default();
-    convert::convert_pieces(&store, &file, &archive, dir.path(), &types(&[0x49]), (0, 1), &todo, 1, &cancel, &mut report, &|_, _, _, _, _| {}).unwrap();
+    convert::convert_pieces(&store, &file, &archive, &types(&[0x49]), (0, 1), &todo, 1, &cancel, &mut report, &|_, _, _, _, _| {}).unwrap();
     store.finish().unwrap();
     drop(store);
     let store = AssetStore::open_read(dir.path(), STORE_KIND, &identity()).unwrap();
@@ -252,7 +269,6 @@ fn a_cpu_store_class_b_piece_supersedes_its_gdeflate_entry_and_is_served() {
     let l = &todo[0];
     let r = Read { codec: Codec::Zlib, offset: l.offset + 1, source_size: l.piece.source, destination: 0x5000 as *mut u8, destination_size: l.piece.destination };
     assert_eq!(from_store(&store, 5, Producer::Chunk, r), Err(PIECE_MISSING));
-    assert_eq!(from_store(&store, 5, Producer::Slab, r), Err(PIECE_MISSING));
 }
 
 #[test]
@@ -388,13 +404,15 @@ fn the_shipped_textures_archive_walks_as_the_census_counted() {
 }
 
 #[test]
-fn a_gpu_piece_is_one_gdeflate_load_into_its_chunk() {
+fn a_gpu_piece_is_one_load_into_its_chunk_of_the_kind_it_is_stored_as() {
     use crate::dstorage::piece_store::gpu::{GPU_ENTRY, gpu_load};
     use enginehook_contract::plan::{Dst, StoredCodec};
     let z = read(Codec::Zlib, 0x8000);
     let load = gpu_load(&z, entry(KIND_GDEFLATE, 0x3000, 0x8000), 7, 0x2_0000).unwrap();
     assert_eq!((load.file, load.offset, load.stored_len, load.raw_len), (7, 0x9000, 0x3000, 0x8000));
     assert_eq!((load.codec, load.dst), (StoredCodec::GDeflate, Dst::Buffer { offset: 0x2_0000 }));
+    let blocks = gpu_load(&z, entry(KIND_GPU_BLOCKS, 0x3000, 0x8000), 7, 0x2_0000).unwrap();
+    assert_eq!(blocks, enginehook_contract::plan::Load { codec: StoredCodec::Blocks, ..load });
     // A CPU kind, a marker, a wrong size or an empty payload stops by name.
     for kind in [KIND_RAW, KIND_LZ4, KIND_TITLE] {
         assert_eq!(gpu_load(&z, entry(kind, 0x3000, 0x8000), 7, 0), Err(GPU_ENTRY));
@@ -453,7 +471,7 @@ fn a_cancelled_conversion_keeps_its_pieces_and_the_next_one_completes() {
                 cancel.store(true, Ordering::Relaxed);
             }
         };
-        let r = convert::convert_pieces(&store, &file, &archive, dir.path(), &types(&[]), (0, 1), &todo, 1, &cancel, &mut report, &progress);
+        let r = convert::convert_pieces(&store, &file, &archive, &types(&[]), (0, 1), &todo, 1, &cancel, &mut report, &progress);
         assert_eq!(r.err(), Some(convert::CANCELLED));
         // Dropped without `finish`: no stamp, a checkpoint only.
     }
@@ -465,7 +483,7 @@ fn a_cancelled_conversion_keeps_its_pieces_and_the_next_one_completes() {
     assert!((64..200).contains(&have), "kept {have}");
     let rest: Vec<Located> = todo.iter().filter(|l| !stored(l)).cloned().collect();
     let mut report = convert::Report::default();
-    convert::convert_pieces(&store, &file, &archive, dir.path(), &types(&[]), (0, 1), &rest, 2, &cancel, &mut report, &|_, _, _, _, _| {}).unwrap();
+    convert::convert_pieces(&store, &file, &archive, &types(&[]), (0, 1), &rest, 2, &cancel, &mut report, &|_, _, _, _, _| {}).unwrap();
     store.finish().unwrap();
     assert!(todo.iter().all(stored));
     assert_eq!(report.raw + report.lz4, rest.len() as u64);
@@ -579,7 +597,7 @@ fn a_stamp_does_not_count_after_an_older_program_wrote_to_the_store() {
     // 2.1 converts by its own rule and is stopped: a piece has its kind now,
     // and our stamp is still there.
     let store = open();
-    store.put_replace_wait(key(1, 0, 100, 100), KIND_LZ4, 100, vec![9; 50]).unwrap();
+    store.put_replace_wait(enginehook_cache::Owner::NONE, key(1, 0, 100, 100), KIND_LZ4, 100, vec![9; 50]).unwrap();
     drop(store);
     by_an_older_program(dir.path());
     assert!(stamp_matches(dir.path(), &stamp) && !convert::finished(dir.path(), &stamp));

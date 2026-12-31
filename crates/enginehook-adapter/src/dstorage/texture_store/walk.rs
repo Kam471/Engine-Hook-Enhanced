@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 use enginehook_contract::refusal::Refusal;
 
 use super::convert_list::{Facts, Listed, ListedRead, Unit};
+use crate::dstorage::originals;
+use crate::dstorage::rest::{Original, Rest, Source};
 use crate::dstorage::title::request::{ConsoleRequest, decode};
 use super::stored::ReadId;
 use super::units::{RequestAt, SubmitAt, coarsest_mip, spans, unit_id, unit_key};
@@ -26,23 +28,9 @@ use super::ttpf::{self, Page, Store};
 pub const UNKEYED: Refusal = Refusal::new("prewarm-unit-unkeyed");
 
 /// Every `.ttpf` file under `root` (any depth: `data/ttdb/**` and
-/// `pack/*/data/ttdb/**`), sorted by path.
-pub fn stores(root: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let mut dirs = vec![root.to_path_buf()];
-    while let Some(dir) = dirs.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            match entry.file_type() {
-                Ok(t) if t.is_dir() => dirs.push(path),
-                Ok(t) if t.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ttpf")) => out.push(path),
-                _ => {}
-            }
-        }
-    }
-    out.sort();
-    out
+/// `pack/*/data/ttdb/**`), sorted by path, links followed ([`originals`]).
+pub fn stores(root: &Path) -> Result<Vec<PathBuf>, Refusal> {
+    originals::files(root, "ttpf")
 }
 
 /// The path of `path` under `root`, wide, with `\` separators.
@@ -176,6 +164,13 @@ impl Walked {
         Ok(Walked { store, path: wide, archive: super::stored::archive_identity(&rel, len, written) })
     }
 
+    /// The store of `original`, which is not there any more, from its rest.
+    pub fn gone(root: &Path, original: &Original, rest: Rest) -> Result<Walked, Refusal> {
+        use std::os::windows::ffi::OsStrExt;
+        let path = root.join(&original.relative).as_os_str().encode_wide().collect();
+        Ok(Walked { store: Store::of(Source::Rest(Box::new(rest)))?, path, archive: original.identity })
+    }
+
     /// The records of page `index`.
     pub fn records(&self, index: usize) -> Result<(Vec<Listed>, usize), Refusal> {
         page_records(|l, s| self.store.split(l, s), &self.store.pages[index], &self.path, self.archive)
@@ -184,4 +179,4 @@ impl Walked {
 
 #[cfg(test)]
 #[path = "tests_walk.rs"]
-mod tests;
+pub(in crate::dstorage) mod tests;

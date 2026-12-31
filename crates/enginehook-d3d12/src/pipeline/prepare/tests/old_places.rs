@@ -1,4 +1,4 @@
-//! A cache folder as an earlier version left it, without a device.
+//! A game data folder as an earlier version left it, without a device.
 
 use enginehook_cache::pipeline_logs::Writer;
 
@@ -17,9 +17,9 @@ fn the_old_lists_are_offered_after_their_import_alone() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     assert_eq!(lists(root), Ok(Vec::new()), "a new player's folder");
-    LISTED.iter().chain(&["cache.toml", "another-pc.pso-list"]).for_each(|name| write(root, &format!("pso-list/{name}")));
+    LISTED.iter().chain(&["cache.toml", "another-pc.pso-list"]).for_each(|name| write(root, &format!("compiled/pipeline-lists/{name}")));
     assert_eq!(lists(root), Ok(Vec::new()));
-    let (writer, _) = Writer::open(&stage_store::folder(root), None).unwrap();
+    let (writer, _) = Writer::open(&folders::store(root), None).unwrap();
     writer.mark(IMPORTED);
     writer.mark(TAKEN);
     drop(writer);
@@ -32,7 +32,7 @@ fn the_old_lists_are_offered_after_their_import_alone() {
 fn a_prepared_log_goes_with_its_driver_cache() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let folder = stage_store::folder(root);
+    let folder = folders::store(root);
     for name in ["prepared.a.0000000000000001.0a1b2c3d.log", "prepared.a.0000000000000001.ffffffff.log", "prepared.a.0000000000000001.none.log", "recipes.log", "used.log"] {
         write(&folder, name);
     }

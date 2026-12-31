@@ -14,12 +14,11 @@
 //!   builds from one pair.
 //! - **Stream offset**: `(base + start[s] * planes) << 12`.
 
-use std::io::Read as _;
-use std::os::windows::fs::FileExt;
 use std::path::Path;
 
 use enginehook_contract::refusal::Refusal;
 
+use crate::dstorage::rest::Source;
 use crate::dstorage::textures::stream::{RECORD_BYTES, backing_bytes, desc_shape};
 
 /// Not an RDS5 store (every shipped `.ttpf` is one).
@@ -146,7 +145,7 @@ pub fn nodes(head: &[u8]) -> Result<Vec<u64>, Refusal> {
 /// Bytes `logical..logical + out.len()` of a store, where every node they
 /// touch is plain (the ETPF table): node by node, each at its physical
 /// offset.
-pub fn read_plain(file: &std::fs::File, nodes: &[u64], mut logical: u64, mut out: &mut [u8]) -> Result<(), Refusal> {
+pub fn read_plain(file: &Source, nodes: &[u64], mut logical: u64, mut out: &mut [u8]) -> Result<(), Refusal> {
     while !out.is_empty() {
         let i = nodes.partition_point(|&e| vpage(e) << 12 <= logical);
         if i == 0 || i >= nodes.len() {
@@ -160,28 +159,16 @@ pub fn read_plain(file: &std::fs::File, nodes: &[u64], mut logical: u64, mut out
         let take = ((vpage(next) << 12) - logical).min(out.len() as u64) as usize;
         let physical = (e & 0xFF_FFFF) << 8;
         let (now, rest) = std::mem::take(&mut out).split_at_mut(take);
-        read_exact_at(file, physical + (logical - vstart), now)?;
+        file.read(physical + (logical - vstart), now).map_err(|_| STORE_IO)?;
         out = rest;
         logical += take as u64;
     }
     Ok(())
 }
 
-fn read_exact_at(file: &std::fs::File, mut offset: u64, mut out: &mut [u8]) -> Result<(), Refusal> {
-    while !out.is_empty() {
-        let n = file.seek_read(out, offset).map_err(|_| STORE_IO)?;
-        if n == 0 {
-            return Err(STORE_IO);
-        }
-        offset += n as u64;
-        out = &mut out[n..];
-    }
-    Ok(())
-}
-
 /// An open store: its node table and pages.
 pub struct Store {
-    pub file: std::fs::File,
+    pub file: Source,
     pub nodes: Vec<u64>,
     pub pages: Vec<Page>,
 }
@@ -189,15 +176,19 @@ pub struct Store {
 impl Store {
     /// Opens `path` and reads its node table and ETPF pairs.
     pub fn open(path: &Path) -> Result<Store, Refusal> {
-        let mut file = std::fs::File::open(path).map_err(|_| STORE_IO)?;
+        Store::of(Source::Original(std::fs::File::open(path).map_err(|_| STORE_IO)?))
+    }
+
+    /// [`Store::open`] of the store `file`.
+    pub fn of(file: Source) -> Result<Store, Refusal> {
         let mut head = vec![0u8; 0x10];
-        file.read_exact(&mut head).map_err(|_| NOT_RDS5)?;
+        file.read(0, &mut head).map_err(|_| NOT_RDS5)?;
         let count = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize;
         if u32::from_le_bytes([head[0], head[1], head[2], head[3]]) != RDS5 {
             return Err(NOT_RDS5);
         }
         head.resize(0x10 + 8 * count, 0);
-        read_exact_at(&file, 0, &mut head)?;
+        file.read(0, &mut head).map_err(|_| STORE_IO)?;
         let nodes = nodes(&head)?;
         let mut etpf = [0u8; 16];
         read_plain(&file, &nodes, 0, &mut etpf)?;
@@ -219,7 +210,7 @@ impl Store {
 
     /// The physical bytes of one request.
     pub fn read(&self, chunk: &Chunk, out: &mut [u8]) -> Result<(), Refusal> {
-        read_exact_at(&self.file, chunk.physical, out)
+        self.file.read(chunk.physical, out).map_err(|_| STORE_IO)
     }
 }
 

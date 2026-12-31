@@ -18,3 +18,16 @@ fn a_refused_pipeline_is_asked_again_only_by_another_driver_or_build() {
     assert!(!Refused::open(&marker, 2).knows(Id::Pso(5)), "another driver");
     assert!(!Refused::open(&other, 1).knows(Id::Pso(5)), "another build's shaders");
 }
+
+/// A list written before the table of written shaders left the program is read
+/// as it is. The tag is the literal value such a build gave for driver 1.
+#[test]
+fn a_list_of_an_earlier_build_still_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("adapter-a.walked");
+    let earlier = 0xfc73_c6f3_ab28_13ea;
+    write_sealed(&marker.with_extension(marks::REFUSED), earlier, &5u128.to_le_bytes()).unwrap();
+    let now = Refused::open(&marker, 1);
+    assert_eq!(now.tag, earlier);
+    assert!(now.knows(Id::Pso(5)), "the driver is not asked again");
+}

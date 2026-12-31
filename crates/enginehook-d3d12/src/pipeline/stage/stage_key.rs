@@ -4,8 +4,8 @@
 //!   the card and the settings are: the BLAKE3 of the container and of what the
 //!   create asks of it ([`PixelForm`]). What is kept on disk across cards,
 //!   builds and settings holds source keys: the pre-create list, the
-//!   interface's programs, the file names of the native replacements, the rows
-//!   of single programs. Its format therefore stays.
+//!   interface's programs, the rows of single
+//!   programs. Its format therefore stays.
 //! - The *stage key* names what the translator makes of it here: the source
 //!   key, what the translator is told of the card, and the screen effects left
 //!   out. The stage store is kept under it. The translator itself, the build

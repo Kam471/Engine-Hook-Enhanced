@@ -113,7 +113,7 @@ pub(super) fn build(browse: &Browse, s: &mut Scene, area: Rect) {
     let title = match browse.folder {
         Folder::Game => words::browse_title_game(),
         Folder::Data => words::browse_title_data(),
-        Folder::Cache => words::browse_title_cache(),
+        Folder::GameData => words::browse_title_game_data(),
     };
     s.text(Rect::new(area.x, area.y, area.w, 36), title, HEAD, Fit::Left, p::TEXT);
     let here = browse.at.as_ref().map_or_else(|| words::browse_drives().to_owned(), |at| at.display().to_string());

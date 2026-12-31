@@ -9,7 +9,8 @@ use super::*;
 
 const STRIDE: usize = 0x200;
 
-/// Two objects in a pool, with one list data, buffer record and list each.
+/// Two objects in a pool, with one list data, buffer record and list each;
+/// behind the pool's end, where the next one would be, memory of no object.
 struct Title {
     objects: Vec<u64>,
     lists: Vec<Vec<u64>>,
@@ -18,7 +19,7 @@ struct Title {
 
 impl Title {
     fn new(count: u16, held: u16) -> Self {
-        let mut t = Self { objects: vec![0; 2 * STRIDE / 8], lists: Vec::new(), _held: Vec::new() };
+        let mut t = Self { objects: vec![0; 3 * STRIDE / 8], lists: Vec::new(), _held: Vec::new() };
         for i in 0..2u64 {
             let instances = vec![i + 1; usize::from(count) * INSTANCE / 8];
             let mut record = vec![0u64; 8];
@@ -65,7 +66,7 @@ impl Title {
     }
 
     fn pool(&self) -> Pool {
-        Pool { first: self.object(0), stride: STRIDE }
+        Pool { first: self.object(0), stride: STRIDE, count: 2 }
     }
 
     /// One fire draw of object `i`: the resources sent.
@@ -147,10 +148,10 @@ fn a_shift_changes_the_parent_s_list_only_under_the_title_s_conditions() {
 fn a_parent_of_another_kind_is_not_marked_and_would_be_refused_by_its_kind() {
     let mut t = Title::new(2, 2);
     t.hang(&[0]);
-    // An entity of kind 4 in memory of its own: no list, the flag is clear.
-    let mut other = vec![0u64; STRIDE / 8];
-    other[OBJECT_KIND / 8] = 4;
-    let other = other.as_ptr() as usize;
+    // An entity of kind 4 outside the pool: no list, the flag is clear. It lies
+    // a whole number of elements behind the first, as other memory may.
+    t.byte(2, OBJECT_KIND, 4);
+    let other = t.object(2);
     t.objects[OBJECT_PARENT / 8] = other as u64;
     assert_eq!(t.shifted(0), None);
     let marks = Marks::new();
@@ -171,9 +172,9 @@ fn the_shift_hook_marks_a_real_change_after_the_title_s_write() {
     }
     let mut t = Title::new(2, 2);
     t.hang(&[0, -1]);
-    // The pool as the title holds it: the address of its first element and
-    // the element's size, behind a pointer.
-    let pool = [t.object(0) as u64, STRIDE as u64];
+    // The pool as the title holds it: the address of its first element, the
+    // element's size and their number, behind a pointer.
+    let pool = [t.object(0) as u64, STRIDE as u64 | 2 << 32];
     let pointer = pool.as_ptr() as usize;
     POOL.store(&raw const pointer as usize, Ordering::Release);
     SHIFT.store(title as *const () as usize, Ordering::Release);
@@ -187,13 +188,16 @@ fn the_shift_hook_marks_a_real_change_after_the_title_s_write() {
 
 #[test]
 fn only_whole_elements_of_the_pool_have_a_number() {
-    let pool = Pool { first: 0x1_0000, stride: STRIDE };
-    assert_eq!(pool.number(0x1_0000 + 7 * STRIDE), Some(7));
-    assert_eq!(pool.number(0x1_0000 + (OBJECTS - 1) * STRIDE), Some(OBJECTS - 1));
-    for outside in [0x1_0000 - STRIDE, 0x1_0008, 0x1_0000 + OBJECTS * STRIDE] {
-        assert_eq!(pool.number(outside), None);
+    // No count goes past the numbers a handle has, and the marks.
+    for (count, end) in [(8, 8), (OBJECTS, OBJECTS), (OBJECTS + 9, OBJECTS)] {
+        let pool = Pool { first: 0x1_0000, stride: STRIDE, count };
+        assert_eq!(pool.number(0x1_0000 + 7 * STRIDE), Some(7));
+        assert_eq!(pool.number(0x1_0000 + (end - 1) * STRIDE), Some(end - 1));
+        for outside in [0x1_0000 - STRIDE, 0x1_0008, 0x1_0000 + end * STRIDE] {
+            assert_eq!(pool.number(outside), None, "{count} elements, {outside:#x}");
+        }
     }
-    assert_eq!(Pool { first: 0, stride: 0 }.number(0x1000), None);
+    assert_eq!(Pool { first: 0, stride: 0, count: 8 }.number(0x1000), None);
 }
 
 #[test]

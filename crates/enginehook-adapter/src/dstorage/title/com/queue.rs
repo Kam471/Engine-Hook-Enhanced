@@ -41,13 +41,18 @@ pub(super) const QUERY_UNPORTED: Refusal = Refusal::new("dstorage-query-unported
 /// One enqueued command, in enqueue order. A `Read` and a `Status` hold one
 /// reference on their object from enqueue until their batch ran
 /// ([`release`]), so an engine `Release` in between frees nothing.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum Command {
     Read { read: Read, file: *const File },
+    /// Original archive request. Its token address must never be a CPU destination.
+    Stream { read: Read, file: *const File, key: enginehook_core::resources::Key, offset: u64 },
     Status { status: *const Status, index: u32 },
     /// Stored loads (DirectStorage, GPU decompression) already enqueued:
     /// their proof gates every later status of the queue.
     Loaded { proof: Proof },
+    /// Texture levels a thread of ours still reads from the game's own file: a
+    /// later status waits for that thread, then for the card.
+    Coming { ticket: Arc<enginehook_d3d12::texture::Ticket> },
 }
 
 // SAFETY: the file and status pointers are objects of ours kept alive by the
@@ -59,13 +64,13 @@ unsafe impl Send for Command {}
 pub(in crate::dstorage::title) fn release(commands: &[Command]) {
     for command in commands {
         match *command {
-            Command::Read { file, .. } => {
+            Command::Read { file, .. } | Command::Stream { file, .. } => {
                 file_release(file.cast_mut());
             }
             Command::Status { status, .. } => {
                 status_release(status.cast_mut());
             }
-            Command::Loaded { .. } => {}
+            Command::Loaded { .. } | Command::Coming { .. } => {}
         }
     }
 }
@@ -120,7 +125,7 @@ impl Drop for Queue {
             worker.shut();
         }
         let pending = self.pending.get_mut().unwrap_or_else(|e| e.into_inner());
-        count!(crate::dstorage::title::DROPPED_UNSUBMITTED, pending.commands.iter().filter(|c| matches!(c, Command::Read { .. })).count() as u64);
+        count!(crate::dstorage::title::DROPPED_UNSUBMITTED, pending.commands.iter().filter(|c| matches!(c, Command::Read { .. } | Command::Stream { .. })).count() as u64);
         release(&pending.commands);
         pending.commands.clear();
     }
@@ -309,11 +314,15 @@ pub(in crate::dstorage::title) extern "system" fn queue_enqueue_request(this: *m
     crate::dstorage::textures::capture::note_queue(this);
     let Some(file) = our_file(request.file) else { crate::dstorage::title::request::refuse_request(request, FOREIGN_FILE) };
     let read = decode(request).unwrap_or_else(|refusal| crate::dstorage::title::request::refuse_request(request, refusal));
-    // A class-A or fiDevice zlib piece is read from the `pieces` store; a
+    // A class-A or fiDevice zlib piece is read from the `world` store; a
     // piece at a GPU chunk's token address is loaded into its VRAM buffer,
     // and the batch's status waits for that load.
     let (read, file) = match crate::dstorage::piece_store::pieces::serve(read, file).unwrap_or_else(|refusal| crate::dstorage::title::request::refuse_request(request, refusal)) {
         crate::dstorage::piece_store::pieces::Served::Read(read, file) => (read, file),
+        crate::dstorage::piece_store::pieces::Served::Stream(key, offset) => {
+            file.add_ref();
+            return q.push_entry(Command::Stream { read, file, key, offset });
+        }
         crate::dstorage::piece_store::pieces::Served::Loaded(proof) => {
             count!(crate::dstorage::title::SERVED_UNREAD);
             return q.push_own(Command::Loaded { proof });
@@ -331,13 +340,27 @@ pub(in crate::dstorage::title) extern "system" fn queue_enqueue_request(this: *m
     if crate::dstorage::textures::capture::capture_read(read, file) {
         return;
     }
+    use enginehook_telemetry::original_reads::{self, Way};
+    if file.rest().is_none() {
+        original_reads::storage_read(file.path(), || original_reads::Read {
+            way: Way::Storage,
+            offset: read.offset,
+            bytes: read.source_size,
+            unpacked: read.destination_size,
+            codec: read.codec.code(),
+            site: crate::dstorage::piece_store::pieces::site_name(),
+            callers: enginehook_seam::stack::title_offsets(),
+        });
+    }
     q.push_entry(Command::Read { read, file });
 }
 
 /// Drops the file references of captured reads the cache served (never read:
 /// counted as served, so requests = applied + served + unsubmitted-dropped).
 pub(in crate::dstorage) fn drop_reads(reads: &[(Read, *const File)]) {
-    count!(crate::dstorage::title::SERVED_UNREAD, reads.len() as u64);
+    if !crate::dstorage::on_demand::enabled() {
+        count!(crate::dstorage::title::SERVED_UNREAD, reads.len() as u64);
+    }
     for &(_, file) in reads {
         file_release(file.cast_mut());
     }
@@ -349,6 +372,13 @@ pub(in crate::dstorage) fn push_loaded(this: *mut Queue, proof: Proof) {
     let q = queue(this);
     q.live();
     q.push_own(Command::Loaded { proof });
+}
+
+/// Enqueues levels a thread of ours still works on ([`Command::Coming`]).
+pub(in crate::dstorage) fn push_coming(this: *mut Queue, ticket: Arc<enginehook_d3d12::texture::Ticket>) {
+    let q = queue(this);
+    q.live();
+    q.push_own(Command::Coming { ticket });
 }
 
 /// [`DESTINATION_UNPROVEN`] with the request as the engine built it and the

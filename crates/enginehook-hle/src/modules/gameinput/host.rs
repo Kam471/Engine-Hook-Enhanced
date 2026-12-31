@@ -276,8 +276,17 @@ impl Source for Host {
         for key in held {
             hands.down[usize::from(key.virtual_key >> 6)] |= 1 << (key.virtual_key & 63);
         }
-        let changed = super::note_used(self.devices.step(super::last_used(), &hands, pads, super::now()));
-        let pad_last = super::last_used() == super::LastUsed::Pad;
+        let used = self.devices.step(super::last_used(), &hands, pads, super::now());
+        let slot = self.devices.pad_in_use(used, pads);
+        let limits = |_: &usize| enginehook_settings::hub::speed_limiter();
+        enginehook_pads::orders::in_use(slot.filter(limits).map(|slot| self.pads.can(slot)));
+        // Before the device is told: a prompt asks for both from another
+        // thread, and must not show the pictures of the pad before this one.
+        if let Some(slot) = slot {
+            super::note_shapes(self.pads.shapes(slot));
+        }
+        let changed = super::note_used(used);
+        let pad_last = used == super::LastUsed::Pad;
         // A finger's way over a touchpad moves the map's cursor as the mouse
         // does; off the map it is taken and dropped.
         let finger = enginehook_pads::touch::take();
@@ -532,7 +541,7 @@ impl Source for Host {
             self.keyboard.muted.those(&self.keyboard.held, back);
         }
         for &(vk, scan) in &self.keyboard.held {
-            if !scripted.contains(&vk) && !self.keyboard.muted.has(vk) && !enginehook_settings::hub::hides_polled_key(u32::from(vk)) {
+            if !scripted.contains(&vk) && !self.keyboard.muted.has(vk) && !enginehook_settings::hub::hides_polled_key(super::pad_key(&key(vk, Some(scan)))) {
                 out.push(key(vk, Some(scan)));
             }
         }

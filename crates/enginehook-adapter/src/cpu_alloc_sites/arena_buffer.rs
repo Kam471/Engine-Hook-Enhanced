@@ -64,9 +64,8 @@ fn class_of(raw: u32) -> Result<u8, Refusal> {
 pub fn alloc(size: usize, class: u32) -> Result<*mut c_void, Refusal> {
     let class = class_of(class)?;
     // SAFETY: a fresh allocation in this process.
-    let base = unsafe {
-        VirtualAlloc(std::ptr::null(), size.max(1), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)
-    };
+    let fresh = || unsafe { VirtualAlloc(std::ptr::null(), size.max(1), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) };
+    let base = enginehook_contract::commit_wait::pages("a title buffer", size, fresh);
     if base.is_null() {
         return Err(OS_REFUSED);
     }

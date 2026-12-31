@@ -7,13 +7,20 @@
 //! drift that is a line or a curve over a quartet pair falls out of the
 //! difference. The first `skip` frames of each block are not counted: lists
 //! recorded before the turn, and whatever the picture keeps of the frames
-//! before (history, exposure). A trial of the same thing against itself
+//! before (history, exposure).
+//!
+//! **Three or four sides** (`--ab name=256,1024,all`): a switch that is a size,
+//! not a yes or no ([`SIZES`]): off, then each limit, in one run. A group is
+//! each side once in some order and once more backwards (`A B C C B A`), the
+//! orders in turn ([`orders`]): a line falls out of every group, a curve out of
+//! as many groups as there are sides. A trial of the same thing against itself
 //! (`same`) never turns the switch; it tells what the tool sees with no
 //! change, which is the smallest gain it can show.
 //!
 //! A place in the code asks with [`ab_on!`]: outside the plan, and in every
 //! build without telemetry, the answer is the place's own default (there the
 //! macro is that expression and nothing else). Per call: two relaxed loads.
+//! A switch that is a size is asked with [`ab_size!`](crate::ab_size).
 //! Two switches are not places in the code: `recorders-priority` and
 //! `render-priority` are set on the title's threads when the side changes
 //! (`ab_priority`).
@@ -39,17 +46,34 @@ pub const TAIL: u64 = 300;
 /// Figures of the card at a block's start.
 pub const FIGURES: usize = 6;
 
+/// The switches that are a size in KiB, not a yes or no: 0 is off, [`ALL`]
+/// has no limit.
+pub const SIZES: [&str; 1] = ["storage-blocks"];
+/// The switches read once, at the start: held for a run, never turned in one.
+pub const AT_START: [&str; 1] = ["storage-metacommand"];
+/// The size without a limit.
+pub const ALL: u32 = u32::MAX;
+
+/// A size as the options and the plan's file write it.
+pub fn size_text(size: u32) -> String {
+    if size == ALL { "all".to_owned() } else { size.to_string() }
+}
+
 /// What a trial turns and how.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Trial {
     /// The switch, as the place in the code names it; `a+b` turns both.
     pub name: String,
+    /// The switch is a size ([`SIZES`]): its value on side B, on C and on D, as
+    /// many as the trial has. Empty for a yes or no.
+    pub sizes: Vec<u32>,
     /// The same thing against itself: the switch is never turned.
     pub same: bool,
     /// Frames of a block.
     pub block: u32,
     /// Frames at a block's start that are not counted.
     pub skip: u32,
+    /// Groups of blocks: four with two sides, two a side with more.
     pub quartets: u32,
     /// The engine passes summed per frame.
     pub passes: Vec<Pass>,
@@ -60,7 +84,8 @@ pub struct Trial {
     pub counters: Vec<String>,
     /// Switches held at one value for the whole run, from before the title
     /// plays: a flight that is one side of a comparison between flights.
-    pub fixed: Vec<(String, bool)>,
+    /// 0 is off; on is 1, or the size of a switch that is one.
+    pub fixed: Vec<(String, u32)>,
 }
 
 /// A row of `gpu-passes.tsv` that a trial sums per frame.
@@ -102,7 +127,7 @@ impl Trial {
 
     /// The value the run holds the switch `name` at, and its place in
     /// [`Trial::fixed`].
-    fn held(&self, name: &str) -> Option<(usize, bool)> {
+    fn held(&self, name: &str) -> Option<(usize, u32)> {
         self.fixed.iter().position(|(one, _)| one == name).map(|at| (at, self.fixed[at].1))
     }
 
@@ -111,17 +136,46 @@ impl Trial {
         self.turns(name) || self.held(name).is_some()
     }
 
+    /// Off, and on or each of its sizes.
+    pub fn sides(&self) -> u32 {
+        1 + self.sizes.len().clamp(1, MOST_SIZES) as u32
+    }
+
     /// Frames of the whole plan.
     pub fn frames(&self) -> u64 {
-        u64::from(self.quartets) * 4 * u64::from(self.block)
+        u64::from(self.quartets) * u64::from(group(self.sides())) * u64::from(self.block)
     }
 }
 
-/// The two sides of a trial: `A` is the switch off, `B` on.
+/// The most sizes of a trial: four sides with the one that is off.
+pub const MOST_SIZES: usize = 3;
+
+/// The sides of a trial: `A` is the switch off, `B` on, `C` and `D` its second
+/// and third size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Arm {
     A,
     B,
+    C,
+    D,
+}
+
+/// Blocks of a group: each side twice.
+pub const fn group(sides: u32) -> u32 {
+    sides * 2
+}
+
+/// The orders `sides` take, one a group; the group's second half is the first
+/// one backwards. As many in a row as there are sides put every side once in
+/// each place; over all of them each side stands as often behind every other
+/// (Williams's squares, for what a side leaves behind).
+pub const fn orders(sides: u32) -> &'static [&'static [Arm]] {
+    use Arm::{A, B, C, D};
+    match sides {
+        3 => &[&[A, B, C], &[B, C, A], &[C, A, B], &[C, B, A], &[A, C, B], &[B, A, C]],
+        4 => &[&[A, B, D, C], &[B, C, A, D], &[C, D, B, A], &[D, A, C, B]],
+        _ => &[&[A, B], &[B, A]],
+    }
 }
 
 /// Where a frame is in the plan.
@@ -133,16 +187,19 @@ pub struct Place {
     pub counted: bool,
 }
 
-/// The place of `frame` in a plan that starts at `first`; `None` outside it.
-pub fn place(first: u64, block: u32, skip: u32, quartets: u32, frame: u64) -> Option<Place> {
+/// The place of `frame` in a plan of `sides` sides that starts at `first`;
+/// `None` outside it.
+pub fn place(first: u64, sides: u32, block: u32, skip: u32, quartets: u32, frame: u64) -> Option<Place> {
     let (at, block_frames) = (frame.checked_sub(first)?, u64::from(block.max(1)));
     let index = at / block_frames;
-    if first == 0 || index >= u64::from(quartets) * 4 {
+    let blocks = u64::from(group(sides));
+    if first == 0 || index >= u64::from(quartets) * blocks {
         return None;
     }
-    // A B B A, then B A A B.
-    let inner = matches!(index % 4, 1 | 2);
-    let arm = if inner == ((index / 4) % 2 == 0) { Arm::B } else { Arm::A };
+    let (turn, at_group) = (index / blocks, index % blocks);
+    let orders = orders(sides);
+    // With two sides: A B B A, then B A A B.
+    let arm = orders[(turn % orders.len() as u64) as usize][at_group.min(blocks - 1 - at_group) as usize];
     Some(Place { block: index as u32, arm, counted: at % block_frames >= u64::from(skip) })
 }
 
@@ -157,8 +214,9 @@ struct Block {
     /// Since the plan began.
     at: Duration,
     figures: [Option<u64>; FIGURES],
-    /// Processor time so far of the threads of each of [`ROLES`], in 100 ns.
-    cpu: [u64; ROLES.len()],
+    /// Processor time so far of the threads of each of [`ROLES`] and of the
+    /// whole process, in 100 ns.
+    cpu: [u64; ROLES.len() + 1],
     /// Events so far of the trial's counters.
     events: Vec<u64>,
 }
@@ -190,8 +248,28 @@ fn cpu_of(role: crate::roles::Role) -> u64 {
     sum
 }
 
+/// Processor time so far of every thread of the process, in 100 ns.
+#[cfg(windows)]
+fn cpu_of_process() -> u64 {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+    let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+    let (mut made, mut ended, mut kernel, mut user) = (zero, zero, zero, zero);
+    // SAFETY: the process's own pseudo handle and four live structures.
+    if unsafe { GetProcessTimes(GetCurrentProcess(), &mut made, &mut ended, &mut kernel, &mut user) } == 0 {
+        return 0;
+    }
+    let wide = |t: FILETIME| u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime);
+    wide(kernel) + wide(user)
+}
+
 #[cfg(not(windows))]
 fn cpu_of(_role: crate::roles::Role) -> u64 {
+    0
+}
+
+#[cfg(not(windows))]
+fn cpu_of_process() -> u64 {
     0
 }
 
@@ -215,14 +293,15 @@ static DIR: OnceLock<PathBuf> = OnceLock::new();
 static SAMPLER: OnceLock<Sampler> = OnceLock::new();
 /// The plan's first frame (0: not begun).
 static FIRST: AtomicU64 = AtomicU64::new(0);
-/// What the switch is now: 0 the place's default, 1 off, 2 on.
+/// What the switch is now: 0 the place's default, 1 off, 2 on (side B), 3
+/// and 4 the sides C and D.
 static TURN: AtomicU8 = AtomicU8::new(0);
 static WRITTEN: AtomicBool = AtomicBool::new(false);
 
 /// Names the run's trial; once, before the title runs.
 pub fn set(trial: Trial) {
     let frames = usize::try_from(trial.frames()).unwrap_or(0);
-    let blocks = Mutex::new(Vec::with_capacity(trial.quartets as usize * 4 + 1));
+    let blocks = Mutex::new(Vec::with_capacity((trial.quartets * group(trial.sides())) as usize + 1));
     let pass_ns = (0..frames * trial.passes.len()).map(|_| AtomicU64::new(0)).collect();
     let asked = trial.fixed.iter().map(|_| AtomicBool::new(false)).collect();
     let _ = STATE.set(State { trial, pass_ns, blocks, counters: OnceLock::new(), began: OnceLock::new(), asked });
@@ -271,7 +350,7 @@ pub(crate) fn presented(frame: u64) {
     // Threads held at a priority for the whole run: those the scanner has
     // found by now, looked for again about once a second.
     if frame % 64 == 0 {
-        let roles: Vec<_> = crate::ab_priority::TRIALS.iter().filter(|(name, _)| trial.held(name).is_some_and(|(_, on)| on)).map(|(_, role)| *role).collect();
+        let roles: Vec<_> = crate::ab_priority::TRIALS.iter().filter(|(name, _)| trial.held(name).is_some_and(|(_, on)| on != 0)).map(|(_, role)| *role).collect();
         if !roles.is_empty() {
             crate::ab_priority::hold(&roles);
         }
@@ -279,7 +358,7 @@ pub(crate) fn presented(frame: u64) {
     if first != 0 && next > first + trial.frames() {
         TURN.store(0, Relaxed);
     }
-    let place = place(first, trial.block, trial.skip, trial.quartets, next);
+    let place = place(first, trial.sides(), trial.block, trial.skip, trial.quartets, next);
     if first == 0 || next < first || next > first + trial.frames() || (next - first) % u64::from(trial.block.max(1)) != 0 {
         return;
     }
@@ -288,6 +367,8 @@ pub(crate) fn presented(frame: u64) {
         (true, _) | (_, None) => 0,
         (false, Some(Arm::A)) => 1,
         (false, Some(Arm::B)) => 2,
+        (false, Some(Arm::C)) => 3,
+        (false, Some(Arm::D)) => 4,
     };
     TURN.store(turn, Relaxed);
     // A switch that is not asked at a place of the code but set on threads.
@@ -301,7 +382,7 @@ pub(crate) fn presented(frame: u64) {
         first_frame: next,
         at: state.began.get().map_or(Duration::ZERO, std::time::Instant::elapsed),
         figures: SAMPLER.get().map_or([None; FIGURES], |(read, _)| read()),
-        cpu: ROLES.map(cpu_of),
+        cpu: [cpu_of(ROLES[0]), cpu_of(ROLES[1]), cpu_of_process()],
         events: state.counters.get().map_or(Vec::new(), |all| all.iter().map(|counter| counter.totals().events).collect()),
     };
     let mut blocks = state.blocks.lock().unwrap_or_else(PoisonError::into_inner);
@@ -343,7 +424,7 @@ impl Site {
         match self.mine.load(Relaxed) {
             2 => match TURN.load(Relaxed) {
                 1 => false,
-                2 => true,
+                2.. => true,
                 _ => default,
             },
             1 => default,
@@ -356,20 +437,44 @@ impl Site {
                     state.asked[at].store(true, Relaxed);
                 }
                 let mine = match held {
-                    Some((_, on)) => 3 + u8::from(on),
+                    Some((_, on)) => 3 + u8::from(on != 0),
                     None if state.trial.turns(self.name) => 2,
                     None => 1,
                 };
                 self.mine.store(mine, Relaxed);
-                held.map_or(default, |(_, on)| on)
+                held.map_or(default, |(_, on)| on != 0)
             }
+        }
+    }
+
+    /// The size now, of a switch that is one ([`SIZES`]): 0 is off, as outside
+    /// the plan and in a run without it.
+    #[inline]
+    pub fn size(&self) -> u32 {
+        if !self.on(false) {
+            return 0;
+        }
+        let Some(trial) = trial() else { return 0 };
+        match trial.held(self.name) {
+            Some((_, size)) => size,
+            None => size_on(&trial.sizes, TURN.load(Relaxed)),
         }
     }
 }
 
+/// The size of a trial's sides at `turn` ([`TURN`]).
+fn size_on(sizes: &[u32], turn: u8) -> u32 {
+    usize::from(turn).checked_sub(2).and_then(|side| sizes.get(side)).copied().unwrap_or(0)
+}
+
 /// The held switches as the option wrote them.
-fn fixed_text(fixed: &[(String, bool)]) -> String {
-    let all: Vec<String> = fixed.iter().map(|(name, on)| format!("{name}={}", if *on { "on" } else { "off" })).collect();
+fn fixed_text(fixed: &[(String, u32)]) -> String {
+    let value = |name: &str, on: u32| match on {
+        0 => "off".to_owned(),
+        size if SIZES.contains(&name) => size_text(size),
+        _ => "on".to_owned(),
+    };
+    let all: Vec<String> = fixed.iter().map(|(name, on)| format!("{name}={}", value(name, *on))).collect();
     all.join(",")
 }
 
@@ -384,8 +489,10 @@ fn never_asked(state: &State) -> Vec<&str> {
 fn plan_text(trial: &Trial, first: u64) -> String {
     let passes: Vec<String> = trial.passes.iter().map(Pass::to_string).collect();
     format!(
-        "key\tvalue\nname\t{}\nsame\t{}\nfirst_frame\t{first}\nblock\t{}\nskip\t{}\nquartets\t{}\npasses\t{}\nhold_s\t{}\nswitches\t{}\n",
+        "key\tvalue\nname\t{}\nsides\t{}\nsizes\t{}\nsame\t{}\nfirst_frame\t{first}\nblock\t{}\nskip\t{}\nquartets\t{}\npasses\t{}\nhold_s\t{}\nswitches\t{}\n",
         trial.name,
+        trial.sides(),
+        trial.sizes.iter().map(|size| size_text(*size)).collect::<Vec<_>>().join(","),
         u8::from(trial.same),
         trial.block,
         trial.skip,
@@ -416,8 +523,8 @@ pub fn write() -> std::io::Result<Option<PathBuf>> {
     for name in SAMPLER.get().map_or(["-"; FIGURES], |(_, names)| *names) {
         let _ = write!(text, "\t{name}");
     }
-    for role in ROLES {
-        let _ = write!(text, "\tsum_cpu_ms_{}", role.name());
+    for name in ROLES.map(crate::roles::Role::name).into_iter().chain(["process"]) {
+        let _ = write!(text, "\tsum_cpu_ms_{name}");
     }
     for counter in state.counters.get().map_or(&[][..], Vec::as_slice) {
         let _ = write!(text, "\tsum_{}", counter.name());

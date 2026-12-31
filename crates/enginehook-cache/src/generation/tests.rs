@@ -70,14 +70,15 @@ fn a_then_b_then_a_stays_warm() {
 }
 
 /// The layout of every build before generations: `<root>/<kind>` with its
-/// manifest, packs and journal, and no order file.
+/// manifest, packs and journal, no second manifest and no order file.
 #[test]
 fn the_earlier_layout_is_used_in_place() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();
     fill(root, "a", 1, 100);
     fs::remove_file(order_path(root, "shaders")).unwrap();
-    assert_eq!(fs::read_to_string(root.join("shaders/cache.toml")).unwrap(), toml::to_string(&id("a")).unwrap());
+    fs::write(root.join("shaders/cache.toml"), toml::to_string(&id("a")).unwrap()).unwrap();
+    fs::remove_file(root.join("shaders/cache.toml.copy")).unwrap();
 
     assert!(holds(root, "a", 1), "opened as it is, by the build that wrote it");
     assert_eq!(folders(root), ["shaders"]);
@@ -145,14 +146,16 @@ fn a_folder_cut_before_its_manifest_is_started_again() {
 }
 
 #[test]
-fn a_damaged_index_rebuilds_its_own_generation_only() {
+fn a_damaged_index_is_a_stop_that_leaves_the_packs() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();
     fill(root, "a", 1, 100);
     fill(root, "b", 2, 100);
     let b = kind_dir(root, "shaders", &id("b")).unwrap();
     fs::write(b.join("index.bin"), b"damaged index file contents!!").unwrap();
-    assert!(open(root, "b").is_empty());
+    let before = snapshot(&b);
+    assert_eq!(Cache::open(root, "shaders", &id("b"), Config::default()).err(), Some(crate::CACHE_INDEX_CORRUPT));
+    assert_eq!(snapshot(&b), before);
     assert!(holds(root, "a", 1));
 }
 
@@ -178,6 +181,22 @@ fn eviction_keeps_the_one_in_use_and_the_one_before_whatever_their_size() {
     assert!(holds(root, "b", 2));
     assert!(holds(root, "c", 3));
     assert!(open(root, "a").is_empty(), "a was removed");
+}
+
+/// A complete store beside it: data that nothing names is an old store as any other.
+#[test]
+fn eviction_treats_a_folder_nothing_names_as_any_older_one() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    for (version, n) in [("a", 1), ("b", 2), ("c", 3)] {
+        fill(root, version, n, 50_000);
+    }
+    let names = ["shaders/cache.toml", "shaders/cache.toml.copy"].map(|name| root.join(name));
+    names.iter().for_each(|name| fs::remove_file(name).unwrap());
+    assert_eq!(evict(root, "shaders", &id("c"), 200), Ok(Evicted::default()));
+    assert!(root.join("shaders").is_dir());
+    assert_eq!(evict(root, "shaders", &id("c"), 0).map(|gone| gone.generations), Ok(1));
+    assert!(!root.join("shaders").exists() && holds(root, "b", 2) && holds(root, "c", 3));
 }
 
 #[test]

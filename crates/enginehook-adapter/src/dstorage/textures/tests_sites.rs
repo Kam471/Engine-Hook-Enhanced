@@ -27,6 +27,7 @@ fn every_row_decodes_to_its_engine_decision_or_fact() {
             (Kind::Patch(Role::Block), 0x4fd23e8, 0x122ce0),
             (Kind::Patch(Role::Finalise), 0x122091, 0x43c4bf0),
             (Kind::Patch(Role::FlushView), 0x43c52a6, 0x4ecc4f0),
+            (Kind::Patch(Role::Append), 0x4f9a598, 0xfcfb0),
             (Kind::Fact(Fact::LayoutTable), 0x122d21, 0x9c3e1d0),
             (Kind::Fact(Fact::SlotTable), 0x122ea2, 0x9c3e108),
             (Kind::Fact(Fact::PendingHead), 0x1230ae, 0x9c3d808),
@@ -41,15 +42,18 @@ fn every_row_decodes_to_its_engine_decision_or_fact() {
             (Kind::Fact(Fact::PageLocks), 0x10870a, 0x9c3d840),
             (Kind::Fact(Fact::LockAcquire), 0x108721, 0x4b40),
             (Kind::Fact(Fact::LockRelease), 0x10876d, 0x4d9dab0),
+            (Kind::Fact(Fact::Frame), 0x4fd2321, 0xa9437ac),
+            (Kind::JobGate, 0x4fd2327, 0x88),
         ]
     );
     shape(&rows).expect("one row per role and fact");
     let f = facts_of(&rows);
     assert_eq!((f.layout_table, f.texture_update, f.submit), (0x1_0000 + 0x9c3e1d0, 0x1_0000 + 0x501f530, 7));
-    assert_eq!(f.slot_construct, 0x1_0000 + 0x501f1a0);
+    assert_eq!((f.slot_construct, f.job_append), (0x1_0000 + 0x501f1a0, 0x1_0000 + 0xfcfb0));
     assert_eq!(f.descriptor_init, 0x1_0000 + 0x164db0);
     assert_eq!(f.resource_replace, 0x1_0000 + 0x5454ca0, "the eviction's deferred release");
     assert_eq!((f.page_locks, f.lock_acquire, f.lock_release), (0x1_0000 + 0x9c3d840, 0x1_0000 + 0x4b40, 0x1_0000 + 0x4d9dab0));
+    assert_eq!((f.frame, f.gate), (0x1_0000 + 0xa9437ac, 0x88), "an address, and an offset in a job");
 }
 
 fn facts_of(rows: &[Row<'_>]) -> engine::Facts {
@@ -58,7 +62,7 @@ fn facts_of(rows: &[Row<'_>]) -> engine::Facts {
 
 #[test]
 fn a_target_that_disagrees_with_the_bytes_is_refused() {
-    for (from, to) in [("target_rva = 0x122ce0", "target_rva = 0x122ce5"), ("target_rva = 0x9c3d818", "target_rva = 0x9c3d810")] {
+    for (from, to) in [("target_rva = 0x122ce0", "target_rva = 0x122ce5"), ("target_rva = 0x9c3d818", "target_rva = 0x9c3d810"), ("target_rva = 0x88", "target_rva = 0x8c")] {
         let text = ROWS.replace(from, to);
         let table = SiteTable::parse(&text).expect("parses");
         let refused = table.sites.iter().map(decode).filter_map(Result::err).collect::<Vec<_>>();
@@ -69,7 +73,7 @@ fn a_target_that_disagrees_with_the_bytes_is_refused() {
 
 #[test]
 fn an_unknown_role_or_fact_is_refused() {
-    for (from, to) in [("role = \"ready\"", "role = \"page-retire\""), ("fact = \"done-tail\"", "fact = \"window\"")] {
+    for (from, to) in [("role = \"ready\"", "role = \"page-retire\""), ("fact = \"done-tail\"", "fact = \"window\""), ("field = \"job-gate\"", "field = \"job-next\"")] {
         let text = ROWS.replace(from, to);
         let table = SiteTable::parse(&text).expect("parses");
         assert!(table.sites.iter().map(decode).any(|r| r.is_err_and(|e| e.name() == "texture-stream-site-row")));
@@ -92,8 +96,8 @@ fn the_audit_accepts_matching_bytes_and_refuses_a_changed_window() {
     let mut image = image_of(&table);
     let report = audit(&image, &table.image);
     assert!(report.accepted());
-    // Only the six call-redirects write code.
-    assert_eq!(report.rows.iter().filter(|r| r.patches).count(), 6);
+    // Only the seven call-redirects write code.
+    assert_eq!(report.rows.iter().filter(|r| r.patches).count(), 7);
     image[0x4fd23e8 + 2] ^= 0xFF;
     let report = audit(&image, &table.image);
     assert!(!report.accepted());

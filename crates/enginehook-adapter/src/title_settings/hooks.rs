@@ -1,8 +1,9 @@
-//! The detour of the settings manager's update, of the boot graph's end, and
-//! the draw distance after the title's world start.
+//! The detour of the settings manager's update, of the boot graph's end, the
+//! same work in a played frame, and the draw distance after the title's world
+//! start.
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU32, AtomicUsize, Ordering};
 
 use enginehook_contract::refusal::stop;
 use enginehook_settings::hub;
@@ -16,8 +17,17 @@ use super::{NOT_INSTALLED, SEAM};
 pub static ORIGINAL_UPDATE: AtomicUsize = AtomicUsize::new(0);
 /// The title's request function.
 pub static REQUEST_AT: AtomicUsize = AtomicUsize::new(0);
+/// The title's apply of a queued request, which its update calls.
+pub static APPLY_AT: AtomicUsize = AtomicUsize::new(0);
+/// The update thread's meeting with the render thread.
+pub static MEETING_AT: AtomicUsize = AtomicUsize::new(0);
+/// The title's one settings manager, as its update was given it.
+static MANAGER: AtomicPtr<u8> = AtomicPtr::new(std::ptr::null_mut());
 /// The boot graph's global.
 pub static BOOT_GRAPH_AT: AtomicUsize = AtomicUsize::new(0);
+/// The frame driver's two words of a loading picture, and the byte that lets
+/// such a frame run the reset without the update thread.
+pub static LOADING_AT: OnceLock<([usize; 2], usize)> = OnceLock::new();
 /// The manager's layout.
 pub static LAYOUT: OnceLock<Layout> = OnceLock::new();
 /// The engine's own boot-graph end (the displaced entry), set by the detour.
@@ -44,6 +54,8 @@ pub extern "system" fn world_start() {
     // SAFETY: the function the redirected call named (row `world_start_call`).
     let engine: extern "system" fn() = unsafe { std::mem::transmute(start) };
     engine();
+    // The start filled the title's distance table too.
+    crate::title_distances::after_start();
     let Some(chosen) = chosen_scale(&hub::settings().title) else { return };
     // SAFETY: the title's own `f32` global, aligned (the plan proved both the
     // start's and the apply's store write it); the title stores it whole too.
@@ -58,8 +70,26 @@ pub fn booted() -> bool {
     BOOT_GRAPH_ENDED.load(Ordering::Acquire)
 }
 
+/// Whether a frame reset asked now could run while the update thread works: a
+/// loading picture stands, and its frames do not wait for that thread. A
+/// request of ours stays with us meanwhile.
+pub fn reset_unwaited() -> bool {
+    let &(words, unwaited) = LOADING_AT.get().unwrap_or_else(|| stop(SEAM, NOT_INSTALLED));
+    // SAFETY: two aligned words and a byte of the title's own frame driver,
+    // which the title writes whole.
+    unsafe {
+        words.iter().any(|&word| AtomicUsize::from_ptr(word as *mut usize).load(Ordering::Relaxed) != 0)
+            && AtomicU8::from_ptr(unwaited as *mut u8).load(Ordering::Relaxed) != 0
+    }
+}
+
+#[cfg(test)]
+pub(crate) static LOADING_FOR_TEST: ([AtomicUsize; 2], AtomicU8) = ([AtomicUsize::new(0), AtomicUsize::new(0)], AtomicU8::new(0));
+
 #[cfg(test)]
 pub(crate) fn boot_for_test(ended: bool) {
+    let (words, unwaited) = &LOADING_FOR_TEST;
+    LOADING_AT.get_or_init(|| ([words[0].as_ptr() as usize, words[1].as_ptr() as usize], unwaited.as_ptr() as usize));
     BOOT_GRAPH_ENDED.store(ended, Ordering::Release);
 }
 
@@ -79,13 +109,71 @@ pub extern "system" fn boot_graph_end() {
     BOOT_GRAPH_ENDED.store(true, Ordering::Release);
 }
 
-/// Serves the menu (live levels, a waiting request), then runs the engine's
-/// update unchanged. One argument (its result in `al` is ignored by both
-/// callers).
-pub extern "system" fn settings_update(manager: *mut u8) -> u64 {
+/// What of ours follows the title's settings: the menu (live levels, a waiting
+/// request), the distances, the densities, the sharpening.
+fn follow(manager: *mut u8) {
     if hub::title_request_waiting() || hub::wants_title_levels() {
         serve(manager);
     }
+    crate::title_distances::update();
+    crate::title_sharpening::update(manager);
+}
+
+/// The update thread has its frame ready and is about to meet the render
+/// thread. The title calls its settings update while a loading picture stands
+/// and not from here, so what the player changes in play is handed over here,
+/// on the thread that update runs on. Then the meeting runs unchanged.
+pub extern "system" fn play_frame(alone: u8) {
+    let manager = MANAGER.load(Ordering::Relaxed);
+    // Every way into the game passes a loading picture, so the update ran.
+    if !manager.is_null() {
+        follow(manager);
+    }
+    apply_and_meet(manager, alone);
+}
+
+/// The end of a played frame: a queued request is applied, then the meeting.
+fn apply_and_meet(manager: *mut u8, alone: u8) {
+    if !manager.is_null() {
+        apply_queued(manager);
+    }
+    let meeting = MEETING_AT.load(Ordering::Relaxed);
+    if meeting == 0 {
+        stop(SEAM, NOT_INSTALLED);
+    }
+    // SAFETY: the function the redirected call named (row `play_frame_call`):
+    // one byte argument, no result.
+    let meeting: extern "system" fn(u8) = unsafe { std::mem::transmute(meeting) };
+    meeting(alone);
+}
+
+/// The title's own two statements for a queued request: the apply, then the byte.
+/// A parked one stays for the frame reset.
+fn apply_queued(manager: *mut u8) {
+    let Some(layout) = LAYOUT.get() else { return };
+    // SAFETY: the live manager; the byte is the row's field.
+    let queued = unsafe { manager.add(layout.apply_flag) };
+    // SAFETY: as above.
+    if unsafe { queued.read_volatile() } != 1 {
+        return;
+    }
+    let apply = APPLY_AT.load(Ordering::Acquire);
+    if apply == 0 {
+        stop(SEAM, NOT_INSTALLED);
+    }
+    // SAFETY: the site table names this place, and its bytes were checked at
+    // install.
+    let apply: extern "system" fn(*mut u8) -> u64 = unsafe { std::mem::transmute(apply) };
+    apply(manager);
+    // SAFETY: as the read above.
+    unsafe { queued.write_volatile(0) };
+}
+
+/// [`follow`], then the engine's update unchanged. One argument (its result in `al` is ignored
+/// by both callers).
+pub extern "system" fn settings_update(manager: *mut u8) -> u64 {
+    MANAGER.store(manager, Ordering::Relaxed);
+    follow(manager);
     let original = ORIGINAL_UPDATE.load(Ordering::Acquire);
     if original == 0 {
         stop(SEAM, NOT_INSTALLED);
@@ -98,7 +186,7 @@ pub extern "system" fn settings_update(manager: *mut u8) -> u64 {
 
 /// The members' raw values in the wrapper `current` (the plan proved every
 /// member inside it, decode); 0 for a setting this version has no member for.
-fn levels_of(current: &[u8], layout: &Layout) -> [u32; KNOB_COUNT] {
+pub(crate) fn levels_of(current: &[u8], layout: &Layout) -> [u32; KNOB_COUNT] {
     let mut levels = [0u32; KNOB_COUNT];
     for (level, knob) in levels.iter_mut().zip(KNOBS) {
         let Some(span) = knob.span() else { continue };
@@ -133,7 +221,7 @@ fn serve(manager: *mut u8) {
             (graph as *const usize).read_volatile(),
         )
     };
-    if let Err(held) = gate(apply, deferred, BOOT_GRAPH_ENDED.load(Ordering::Acquire), graph_now) {
+    if let Err(held) = gate(apply, deferred, BOOT_GRAPH_ENDED.load(Ordering::Acquire), graph_now, reset_unwaited()) {
         // The title is still booting, or applies a request of its own or an
         // earlier one of ours: the request waits for a later update, and
         // the menu says for what.
@@ -167,5 +255,52 @@ fn serve(manager: *mut u8) {
     if changed {
         count!(super::REQUESTS_CHANGED);
     }
+    let reset = request.stores.iter().any(|store| store.deferred);
+    tracing::info!(members = request.stores.len(), changed, reset, "settings: the title was asked");
     hub::title_request_answer(Ok(changed));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    static CALLS: std::sync::Mutex<Vec<(&'static str, usize)>> = std::sync::Mutex::new(Vec::new());
+
+    extern "system" fn apply(manager: *mut u8) -> u64 {
+        CALLS.lock().unwrap().push(("apply", manager as usize));
+        7
+    }
+
+    extern "system" fn meeting(alone: u8) {
+        CALLS.lock().unwrap().push(("meeting", usize::from(alone)));
+    }
+
+    /// A played frame applies what is queued, once and before the meeting, and
+    /// leaves a parked request to the frame reset.
+    #[test]
+    fn a_played_frame_applies_a_queued_request_before_the_meeting() {
+        let layout = *LAYOUT.get_or_init(|| Layout {
+            current: 0x848,
+            collection: 0x450,
+            wrapper_len: 0x6f8,
+            apply_flag: 0x2488,
+            deferred_flag: 0x248b,
+        });
+        APPLY_AT.store(apply as *const () as usize, Ordering::Release);
+        MEETING_AT.store(meeting as *const () as usize, Ordering::Release);
+        let taken = || std::mem::take(&mut *CALLS.lock().unwrap());
+        apply_and_meet(std::ptr::null_mut(), 1);
+        assert_eq!(taken(), [("meeting", 1)], "no update of the title came yet");
+        let mut manager = vec![0u8; 0x2500];
+        let at = manager.as_mut_ptr();
+        apply_and_meet(at, 1);
+        assert_eq!(taken(), [("meeting", 1)], "nothing queued");
+        manager[layout.apply_flag] = 1;
+        manager[layout.deferred_flag] = 1;
+        apply_and_meet(at, 0);
+        assert_eq!(taken(), [("apply", at as usize), ("meeting", 0)]);
+        assert_eq!((manager[layout.apply_flag], manager[layout.deferred_flag]), (0, 1));
+        apply_and_meet(at, 1);
+        assert_eq!(taken(), [("meeting", 1)], "once");
+    }
 }

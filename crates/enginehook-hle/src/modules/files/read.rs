@@ -7,6 +7,7 @@ pub extern "system" fn ReadFile(
     read: *mut u32,
     overlapped: *mut c_void,
 ) -> i32 {
+    originals::read(file, len, overlapped.cast());
     if let Some(reads) = card_reads::wanted(buffer) {
         let done = card_reads::read(reads, file, buffer, len, read, overlapped);
         title_io::read(len);

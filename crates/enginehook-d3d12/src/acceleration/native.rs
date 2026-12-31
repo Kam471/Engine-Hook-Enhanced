@@ -111,7 +111,7 @@ impl NativeDescs {
     ) -> Result<D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS> {
         let build = place.is_some();
         check_flags(flags)?;
-        let flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS(crate::gpu_build::build_flags(flags) as i32);
+        let flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS(crate::gpu_build::card().build_flags(flags) as i32);
         match *inputs {
             AccelInputs::BottomLevel(geometries) => {
                 let count =

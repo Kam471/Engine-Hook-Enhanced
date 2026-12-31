@@ -1,13 +1,15 @@
 //! Constants of a script that follow the frame time.
 //!
 //! The interpreter has a code for each instruction and jumps through a table
-//! of pointers; some codes no script uses. Two of them lead here: they put a
+//! of pointers; some codes no script uses. Three of them lead here. Two put a
 //! value of [`SLOTS`] on the stack, which the title's own instruction of the
 //! same length would put there as a constant. A row changes that instruction
-//! and names the slot. Once a frame, before the scripts run, the slots of the
-//! scripts loaded so far get their value ([`super::clock`]).
+//! and names the slot. The third reads a number of an object, as the title's
+//! own does, and fits it to the frame: for constants that a script keeps in
+//! an object, where no load can name them. Once a frame, before the scripts
+//! run, what the scripts loaded so far read gets its value ([`super::clock`]).
 
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use enginehook_contract::refusal::{Refusal, stop};
@@ -15,7 +17,7 @@ use enginehook_seam::install::{self, Names};
 use enginehook_seam::sitetable::{ImageIdentity, SiteEntry, SiteTable};
 use enginehook_seam::{call_site, patch_data};
 
-use super::clock::{Clock, Rule};
+use super::clock::{Clock, Fields, PARTS, Rule};
 
 /// Seam of the scripts' clock.
 pub const SEAM: &str = "policy/script-time";
@@ -49,6 +51,12 @@ pub struct Slot {
 pub(super) static SLOTS: [AtomicU32; 256] = [const { AtomicU32::new(0) }; 256];
 /// The slots of the scripts loaded so far.
 static USED: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+/// [`Fields`] of this frame, as the instruction below reads it: the factor of
+/// a step, and factor and rest of each part.
+static STEP: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
+static SHARES: [[AtomicU32; 2]; PARTS] = [const { [AtomicU32::new(1.0f32.to_bits()), AtomicU32::new(0)] }; PARTS];
+/// A script that reads them is loaded.
+static FIELDS_USED: AtomicBool = AtomicBool::new(false);
 /// Where the interpreter goes on.
 pub(super) static NEXT_OF_3: AtomicUsize = AtomicUsize::new(0);
 pub(super) static NEXT_OF_6: AtomicUsize = AtomicUsize::new(0);
@@ -87,6 +95,47 @@ pub(super) extern "system" fn load_of_6() {
     )
 }
 
+/// In the operand of [`field_of_3`]: the number is a step, not a share. The
+/// numbers lie at multiples of 4, so the title's operand has it clear.
+#[cfg(test)]
+pub(super) const IS_STEP: u8 = 1;
+
+/// An instruction of 3 bytes: puts the `f32` at `[rsp+30h] + 8` of the object
+/// on the stack in the object's place, as the title's own of this length, and
+/// fits it to the frame. A share outside of 0 to 1 is none and stays as it is.
+#[unsafe(naked)]
+pub(super) extern "system" fn field_of_3() {
+    core::arch::naked_asm!(
+        "movzx edx, byte ptr [rsp + 0x30]",
+        "mov rax, qword ptr [r13]",
+        "and edx, 0xFC",
+        "mov rcx, qword ptr [rax - 8]",
+        "vmovss xmm0, dword ptr [rcx + rdx + 8]",
+        "test byte ptr [rsp + 0x30], 1",
+        "jnz 2f",
+        "vmulss xmm1, xmm0, dword ptr [rip + {parts}]",
+        "vcvttss2si ecx, xmm1",
+        "cmp ecx, {count}",
+        "jae 3f",
+        "lea rdx, [rip + {shares}]",
+        "vmulss xmm0, xmm0, dword ptr [rdx + rcx*8]",
+        "vaddss xmm0, xmm0, dword ptr [rdx + rcx*8 + 4]",
+        "jmp 3f",
+        "2:",
+        "vmulss xmm0, xmm0, dword ptr [rip + {step}]",
+        "3:",
+        "vmovss dword ptr [rax - 8], xmm0",
+        "jmp qword ptr [rip + {next}]",
+        parts = sym PARTS_F32,
+        count = const PARTS,
+        shares = sym SHARES,
+        step = sym STEP,
+        next = sym NEXT_OF_3,
+    )
+}
+
+static PARTS_F32: f32 = PARTS as f32;
+
 type Update = extern "system" fn(u64) -> u64;
 
 struct Running {
@@ -108,6 +157,9 @@ extern "system" fn update(flag: u64) -> u64 {
     let mut clock = running.clock.lock().unwrap_or_else(PoisonError::into_inner);
     clock.add(step);
     fill(&running.slots, &clock);
+    if FIELDS_USED.load(Ordering::Relaxed) {
+        fit(&Fields::of(&clock));
+    }
     drop(clock);
     (running.update)(flag)
 }
@@ -120,6 +172,21 @@ pub(super) fn fill(slots: &[Slot], clock: &Clock) {
             place.store(slot.rule.bits(slot.constant, place.load(Ordering::Relaxed), clock), Ordering::Relaxed);
         }
     }
+}
+
+/// What [`field_of_3`] makes of the numbers it reads from now on.
+pub(super) fn fit(fields: &Fields) {
+    STEP.store(fields.step.to_bits(), Ordering::Relaxed);
+    for (place, (factor, rest)) in SHARES.iter().zip(fields.shares) {
+        place[0].store(factor.to_bits(), Ordering::Relaxed);
+        place[1].store(rest.to_bits(), Ordering::Relaxed);
+    }
+}
+
+/// A script with [`field_of_3`] is loaded. Until the next frame it reads the
+/// numbers as they are.
+pub(super) fn fields_used() {
+    FIELDS_USED.store(true, Ordering::Relaxed);
 }
 
 /// A script that reads slot `number` is loaded. Until the next frame it reads
@@ -172,8 +239,9 @@ struct Places {
     table: usize,
     step: usize,
     next: [usize; 2],
-    /// Code and place of the two spare instructions, of 3 and 6 bytes.
-    spare: [(usize, usize); 2],
+    /// Code and place of the three spare instructions: a slot in 3 and in 6
+    /// bytes, a number of an object in 3.
+    spare: [(usize, usize); 3],
 }
 
 fn places(sites: &[Site]) -> Result<Places, Refusal> {
@@ -198,9 +266,9 @@ fn places(sites: &[Site]) -> Result<Places, Refusal> {
         table: reached("code_table")?,
         step: reached("frame_step")?,
         next: [next("next_of_3")?, next("next_of_6")?],
-        spare: [spare("spare_of_3")?, spare("spare_of_6")?],
+        spare: [spare("spare_of_3")?, spare("spare_of_6")?, spare("spare_for_field")?],
     };
-    if sites.len() == 7 { Ok(places) } else { Err(BAD_SITE) }
+    if sites.len() == 8 { Ok(places) } else { Err(BAD_SITE) }
 }
 
 /// A checked image, ready for the writes.
@@ -228,7 +296,7 @@ pub(super) fn check(base: usize, observed: &ImageIdentity) -> Result<Ready, Refu
 }
 
 impl Ready {
-    /// Puts the clock and the two instructions in.
+    /// Puts the clock and the three instructions in.
     pub(super) fn install(self, slots: Vec<Slot>) -> Result<(), Refusal> {
         let Ready { base, places } = self;
         for slot in &slots {
@@ -244,7 +312,7 @@ impl Ready {
         // SAFETY: the bytes just compared, a whole call; the title has not
         // started and the hook has the signature of what it stands for.
         unsafe { call_site(base + rva, bytes, update as *const () as usize) }.map_err(|_| HOOK_FAILED)?;
-        let ours = [load_of_3 as *const () as usize, load_of_6 as *const () as usize];
+        let ours = [load_of_3 as *const () as usize, load_of_6 as *const () as usize, field_of_3 as *const () as usize];
         for ((code, rva), ours) in places.spare.into_iter().zip(ours) {
             let at = base + places.table + code * 8;
             // SAFETY: a pointer of the table, just compared; no script runs

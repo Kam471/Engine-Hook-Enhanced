@@ -48,10 +48,10 @@ impl Sony {
     }
 
     #[cfg(windows)]
-    /// A light bar on both; triggers that push back on the DualSense alone.
-    /// Its trigger "motors" are that mechanism shaking, not motors.
+    /// A light bar and the shapes on both; triggers that push back on the
+    /// DualSense alone. There is no motor in them.
     fn can(self) -> crate::Can {
-        crate::Can { light: true, trigger_effects: self == Sony::DualSense, trigger_motors: false }
+        crate::Can { light: true, trigger_effects: self == Sony::DualSense, trigger_motors: false, shapes: true }
     }
 
     fn name(self) -> &'static str {
@@ -154,6 +154,23 @@ pub fn present() -> bool {
         && hid_paths()
             .iter()
             .any(|path| in_path(&String::from_utf16_lossy(path)).is_some())
+}
+
+/// Whether a PlayStation pad is attached, read by us or not: another program may hand
+/// its buttons on as an Xbox pad's. Looked at when a device comes or goes
+/// ([`crate::scan`]), never by the caller: a look can take tens of milliseconds.
+#[cfg(windows)]
+pub fn attached() -> bool {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static ATTACHED: AtomicBool = AtomicBool::new(false);
+    fn look() -> bool {
+        let there = hid_paths().iter().any(|path| in_path(&String::from_utf16_lossy(path)).is_some());
+        ATTACHED.store(there, Ordering::Relaxed);
+        false
+    }
+    static STARTED: std::sync::LazyLock<()> = std::sync::LazyLock::new(|| crate::scan::want(look));
+    std::sync::LazyLock::force(&STARTED);
+    ATTACHED.load(Ordering::Relaxed)
 }
 
 /// Whether a DualSense is attached and the PlayStation pad family is enabled.
@@ -277,9 +294,11 @@ mod host {
         }
     }
 
+    /// The grip motors of the pad `id`. A trigger here has effects, no motor:
+    /// the title's level for one goes nowhere, as in its PS5 build.
     pub(crate) fn rumble(id: u64, motors: Motors) {
         if let Some(pad) = lock().iter_mut().find(|pad| pad.id == id) {
-            pad.out.motors = motors;
+            pad.out.motors = motors.grips();
             if pad.kind == Sony::DualSense {
                 // While haptic audio streams, the adapter plays these as a hum.
                 crate::haptics::set_motors(motors.low, motors.high);
@@ -561,13 +580,15 @@ mod host {
         // What the pad does before anything is written to it, as far as known
         // here: nothing runs, and its light is its own.
         let (mut sent, mut wanted) = (Out::default(), Out::default());
-        let mut first = true;
+        // Whether the pad's own glow is ended, so that a colour shows.
+        let mut light_started = false;
         // When a report last changed the light.
         let mut lit: Option<Instant> = None;
         let mut battery = None;
         let mut headphones = false;
         let (touchpad, mut trail) = (crate::settings::touchpad(), super::touch::Trail::default());
         let mut write_failed = false;
+        let (mut attempts, mut tried) = (super::out::Attempts::default(), None::<Instant>);
         let why = 'pad: loop {
             if event.is_null() {
                 break 'pad "no event";
@@ -589,19 +610,30 @@ mod host {
                 && reports.output > 0
                 && !wrote.is_null()
                 && super::out::due(&sent, &wanted, lit.map(|lit| lit.elapsed()))
+                && attempts.may(tried.map(|tried| tried.elapsed()))
             {
                 if wanted.light != sent.light {
                     lit = Some(Instant::now());
                 }
-                sent = wanted;
-                let report = super::out::report(kind, bluetooth, reports.output, &wanted, first);
-                first = false;
-                if !write(handle, wrote, &report) && !write_failed {
+                if wanted.light.is_some() && !light_started {
+                    light_started = super::out::light_start(kind, bluetooth, reports.output)
+                        .is_none_or(|report| write(handle, wrote, &report));
+                }
+                let report = super::out::report(kind, bluetooth, reports.output, &wanted);
+                // What did not go out is not done: it stays due. A colour under
+                // the pad's own glow would not show, so it waits for that report.
+                let went = (wanted.light.is_none() || light_started) && write(handle, wrote, &report);
+                if went {
+                    sent = wanted;
+                }
+                attempts.went(went);
+                tried = Some(Instant::now());
+                if !went && !write_failed {
                     write_failed = true;
                     tracing::info!(
                         pad = kind.name(),
                         bluetooth,
-                        "a PlayStation pad rumble report did not go out"
+                        "a report to a PlayStation pad did not go out; it is tried again"
                     );
                 }
             }

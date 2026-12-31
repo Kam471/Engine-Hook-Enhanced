@@ -29,9 +29,10 @@ const QUESTION: PCWSTR = w!(
 );
 
 /// Asks, if there is something to ask. Before the launcher's window is there.
-pub(crate) fn at_the_launcher(data: &Path) {
+pub(crate) fn at_the_launcher(config: &enginehook_host::Config) {
+    let data = &config.data_dir;
     // Without NVIDIA's driver there is nothing to better.
-    if cfg!(test) || !data.join(enginehook_settings::file::FILE_NAME).is_file() || enginehook_d3d12::shader_heap::read().is_err() {
+    if cfg!(test) || !crate::moved::settings_file(config).is_file() || enginehook_d3d12::shader_heap::read().is_err() {
         return;
     }
     offer(on(), data, || {
@@ -46,7 +47,7 @@ pub(crate) fn at_the_launcher(data: &Path) {
 
 fn offer(on: bool, data: &Path, ask: impl FnOnce()) {
     let asked = data.join(ASKED);
-    if on || asked.exists() {
+    if on || asked.exists() || !for_this_card() {
         return;
     }
     // First the note: where it cannot be written, every start would ask.
@@ -54,6 +55,11 @@ fn offer(on: bool, data: &Path, ask: impl FnOnce()) {
     if std::fs::write(asked, text).is_ok() {
         ask();
     }
+}
+
+/// Whether the card is NVIDIA's; looked at only where there is something to ask.
+fn for_this_card() -> bool {
+    cfg!(test) || enginehook_adapter::device::recognise().is_ok() && enginehook_d3d12::gpu_build::is_nvidia()
 }
 
 /// Whether Developer Mode is on. Windows has no value where it never was.

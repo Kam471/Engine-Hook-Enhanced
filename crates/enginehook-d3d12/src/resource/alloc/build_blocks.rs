@@ -48,6 +48,12 @@ impl<T> Stock<T> {
         block
     }
 
+    /// All of them.
+    fn all(&mut self) -> Vec<T> {
+        self.least = 0;
+        std::mem::take(&mut self.idle)
+    }
+
     /// Ends a round: what nobody needed in it, the longest idle.
     fn surplus(&mut self) -> Vec<T> {
         let surplus = self.idle.drain(..self.least).collect();
@@ -57,6 +63,12 @@ impl<T> Stock<T> {
 }
 
 impl Allocator {
+    /// Frees every block no allocator has: a refused request.
+    pub(super) fn free_idle_build_blocks(&self) {
+        let idle = self.stock().all();
+        self.free_now(idle);
+    }
+
     /// A block of `bytes`: one the builds are done with, or a new one.
     pub fn take_build_block(&self, bytes: u64) -> Result<PlacedResource, Refusal> {
         if bytes == BUILD_BLOCK_BYTES {
@@ -110,5 +122,9 @@ mod tests {
         assert_eq!(stock.surplus(), [5, 6]);
         assert_eq!(stock.take(), None);
         assert!(stock.surplus().is_empty());
+        stock.idle.extend([7, 8]);
+        assert!(stock.surplus().is_empty());
+        assert_eq!(stock.all(), [7, 8], "a refused request takes all");
+        assert!(stock.surplus().is_empty(), "nothing is left to end the round with");
     }
 }

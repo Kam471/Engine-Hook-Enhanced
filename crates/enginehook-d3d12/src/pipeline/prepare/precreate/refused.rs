@@ -10,7 +10,7 @@
 //! is not noted. The file is beside the marker of this build's walk
 //! ([`super::super::marks`]), so other translated shaders or another root
 //! derivation start without it, and its tag names the
-//! driver and the replacement shaders, so a new one of either asks again.
+//! driver, so a new one asks again.
 //!
 //! Only the walk reads it. The title's own create of such a pipeline goes to
 //! the driver as ever.
@@ -21,7 +21,13 @@ use std::path::{Path, PathBuf};
 use enginehook_cache::{Sealed, read_sealed, write_sealed};
 
 use super::list::{Id, Record};
-use crate::pipeline::{prepare::marks, stage::replace, variant::variants};
+use crate::pipeline::{prepare::marks, variant::variants};
+
+/// The tag's bytes beside the driver: the empty table of shaders written in
+/// place of the title's, which the program had until 3.3. They stay as they
+/// were: other bytes are another tag, and every PC would ask its driver again
+/// for all it refused.
+const TAGGED: &[u8; 12] = b"EHSR\x03\0\0\0\0\0\0\0";
 
 pub(in crate::pipeline) struct Refused {
     path: PathBuf,
@@ -34,7 +40,7 @@ impl Refused {
     /// `driver_tag`, noted.
     pub(in crate::pipeline) fn open(marker: &Path, driver_tag: u64) -> Self {
         let path = marker.with_extension(marks::REFUSED);
-        let tag = xxhash_rust::xxh3::xxh3_64_with_seed(replace::table_bytes(), driver_tag);
+        let tag = xxhash_rust::xxh3::xxh3_64_with_seed(TAGGED, driver_tag);
         let known = match read_sealed(&path, tag) {
             Ok(Sealed::Payload(bytes)) => bytes.as_chunks::<16>().0.iter().map(|id| u128::from_le_bytes(*id)).collect(),
             Ok(Sealed::Missing | Sealed::Stale | Sealed::Corrupt) => HashSet::new(),

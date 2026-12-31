@@ -99,14 +99,10 @@ pub fn set_in_game(in_game: bool) {
     IN_GAME.store(in_game, Ordering::Release);
 }
 
-/// Whether the start of the frame holds it, and not its present.
-fn held_at_start() -> bool {
-    IN_GAME.load(Ordering::Acquire) && !LOADING.load(Ordering::Acquire)
-}
-
-/// Whether the title plays now: in the game, and no loading screen shows.
+/// Whether the game itself runs: its own update, and no loading screen. Its
+/// frames are held at their start, not at their present.
 pub fn in_play() -> bool {
-    held_at_start()
+    IN_GAME.load(Ordering::Acquire) && !LOADING.load(Ordering::Acquire)
 }
 
 /// The engine's loading-screen context changed: `active` = not none. Called
@@ -307,7 +303,7 @@ fn hold(period: i64) -> Result<(), &'static str> {
 /// limiter then holds a cap it can take, and this one is silent. Nothing when
 /// a loading screen shows: its presents are held ([`pace`]).
 pub fn frame_start() -> Result<(), &'static str> {
-    if !held_at_start() {
+    if !in_play() {
         return Ok(());
     }
     if SOURCE.get().is_none() {
@@ -339,7 +335,7 @@ fn take_due() -> bool {
 /// ([`frame_start`]); returns at once without a cap. Before
 /// [`set_period_source`] it answers [`CAP_MISSING`] (the caller stops by name).
 pub fn pace() -> Result<(), &'static str> {
-    if held_at_start() && take_due() {
+    if in_play() && take_due() {
         return Ok(());
     }
     if SOURCE.get().is_none() {

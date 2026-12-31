@@ -100,13 +100,13 @@ pub const LIBRARIES: &[Library] = &[
             file("FidelityFX-SDK-2.4.0/Kits/FidelityFX/docs/license.md", "Kits/FidelityFX/docs/license.md", "32357259b965d6a8001e9e508ba60eda6034027c5923a7d226ffbaff813c2bfb", Some("licenses/FidelityFX/license.md")),
         ],
     },
-    // The device of the `amd` flavour is created through it.
+    // The device of an AMD card is created through it, where its driver has it.
     Library {
         name: "AMD GPU Services (AGS) 6.3.1",
         licence: "MIT licence, https://github.com/GPUOpen-LibrariesAndSDKs/AGS_SDK/tree/v6.3.1",
         url: "https://github.com/GPUOpen-LibrariesAndSDKs/AGS_SDK/archive/refs/tags/v6.3.1.zip",
         sha256: "46d5390997144516a919f63925c4584e2160305e81ee6fb3007149b7926daa75",
-        feature: Some("amd"),
+        feature: None,
         folder: "ags-sdk-6.3.1",
         files: &[
             file("AGS_SDK-6.3.1/ags_lib/lib/amd_ags_x64.dll", "amd_ags_x64.dll", "482b241ea855fdd59aaa7687c385ce4165b5340857e6a0e6d15ba27ecb65ee70", Some("amd_ags_x64.dll")),

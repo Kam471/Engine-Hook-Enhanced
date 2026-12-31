@@ -1,7 +1,8 @@
 //! Under Wine or Proton, one more fact of the start line: the Wine version,
 //! the versions of the D3D12 layer's modules and which of a few known launch
-//! variables are set. It is only said: nothing reads it back, and on Windows
-//! there is no such fact.
+//! variables are set. The line is only said: nothing reads it back, and on
+//! Windows there is no such fact. That it is Wine at all ([`running`]) says which
+//! column an AMD card has (`device/recognise.rs`).
 
 use std::ffi::{CStr, OsStr, OsString, c_char};
 use std::os::windows::ffi::OsStringExt;
@@ -55,6 +56,11 @@ fn wine_version() -> Option<String> {
     let text = unsafe { get() };
     // SAFETY: a non-null answer is a NUL-terminated string Wine keeps.
     (!text.is_null()).then(|| unsafe { CStr::from_ptr(text) }.to_string_lossy().into_owned())
+}
+
+/// Whether this process runs under Wine.
+pub(crate) fn running() -> bool {
+    wine_version().is_some()
 }
 
 /// The version resource of the loaded module `name`; `None` when it is not

@@ -46,17 +46,24 @@ pub extern "system" fn render_frame(driver: *mut c_void) {
 }
 
 fn serve() {
-    if !ASKING.load(Ordering::Relaxed) {
-        if !crate::title_settings::booted() {
+    // Also while a loading picture's frames would run the reset without the
+    // update thread: they test the byte too.
+    if !crate::title_settings::booted() || crate::title_settings::reset_unwaited() {
+        if !ASKING.load(Ordering::Relaxed) {
             hub::upscaler_held(crate::title_settings::decode::Held::Booting.text());
-            return;
         }
+        return;
+    }
+    if !ASKING.load(Ordering::Relaxed) {
         let Some(settings) = hub::take_upscaler_choice() else { return };
         let choice = match Choice::of_settings(&settings).and_then(|choice| runs_here(&settings, &choice).map(|()| choice)) {
             Ok(choice) => choice,
             Err(refusal) => {
                 count!(super::REFUSED);
                 tracing::warn!(upscaler = settings.upscaler.key(), refusal = refusal.name(), "upscale: choice refused, the running one stays");
+                if refusal == enginehook_d3d12::upscale::model::CARD_UNSUPPORTED {
+                    hub::fsr4_unavailable();
+                }
                 hub::upscaler_refused(in_words(refusal), refusal.name());
                 return;
             }

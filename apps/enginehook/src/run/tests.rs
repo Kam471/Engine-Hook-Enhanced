@@ -10,10 +10,12 @@ mod package_tests {
         assert!(!build.required_files.is_empty());
         let dir = std::env::temp_dir().join(format!("enginehook-package-check-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let err = check_package_files(build, &dir, true, None).unwrap_err().to_string();
+        let err = check_package_files(build, &dir, true, None, &[]).unwrap_err().to_string();
         assert!(err.contains("ttdb_graphics.ttpf") && err.contains("ENGINEHOOK_SKIP_FILE_CHECK=1"), "{err}");
-        assert!(check_package_files(build, &dir, true, Some("1")).is_ok());
-        assert!(check_package_files(build, &dir, false, None).is_ok());
+        assert!(check_package_files(build, &dir, true, Some("1"), &[]).is_ok());
+        assert!(check_package_files(build, &dir, false, None, &[]).is_ok());
+        let out: Vec<String> = build.required_files.iter().map(|file| file.path.replace('/', "\\")).collect();
+        assert!(check_package_files(build, &dir, true, None, &out).is_ok(), "taken out on purpose");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
@@ -616,14 +618,14 @@ mod startup_archive_tests {
             damaged,
             ["audio.rpf", "pack/story000/data/short.rpf", "pack/story000_restofworld/story000_restofworld.rpf"]
         );
-        let error = format!("{:#}", crate::run::archives::check_archives(&dir, &[]).unwrap_err());
+        let error = format!("{:#}", crate::run::archives::check_archives(&dir, &[], &[]).unwrap_err());
         assert!(error.starts_with("3 of the game's archives") && error.contains("audio.rpf"), "{error}");
         let _ = std::fs::remove_dir_all(&dir);
         let whole = std::env::temp_dir().join(format!("enginehook-archives-whole-{}", std::process::id()));
         std::fs::create_dir_all(whole.join("pack/a")).unwrap();
         std::fs::write(whole.join("common.rpf"), b"9FPR\0\0\0\0").unwrap();
         std::fs::write(whole.join("pack/a/b.rpf"), b"9FPR\0\0\0\0").unwrap();
-        assert!(crate::run::archives::check_archives(&whole, &["common.rpf"]).is_ok());
+        assert!(crate::run::archives::check_archives(&whole, &["common.rpf"], &[]).is_ok());
         let _ = std::fs::remove_dir_all(&whole);
     }
 
@@ -650,7 +652,12 @@ mod startup_archive_tests {
                 ("levels.rpf".to_owned(), vec!["levels(2).rpf".to_owned()]),
             ]
         );
-        let error = format!("{:#}", crate::run::archives::check_archives(&dir, build.archives).unwrap_err());
+        // Those that were taken out on purpose are no lack.
+        let out = ["APPDATA0.rpf", "data.rpf", "levels.rpf"].map(str::to_owned);
+        assert!(crate::run::archives::check_archives(&dir, build.archives, &out).is_ok());
+        let error = format!("{:#}", crate::run::archives::check_archives(&dir, build.archives, &out[1..]).unwrap_err());
+        assert!(error.starts_with("1 of the game's archives"), "{error}");
+        let error = format!("{:#}", crate::run::archives::check_archives(&dir, build.archives, &[]).unwrap_err());
         assert!(error.starts_with("3 of the game's archives are not beside"), "{error}");
         assert!(error.contains("appdata0.rpf (there is appdata0 (1).rpf: rename it"), "{error}");
         let _ = std::fs::remove_dir_all(&dir);
@@ -667,5 +674,55 @@ mod known_build_tests {
         assert_eq!(known_build(known.blake3).unwrap().label, known.label);
         let error = known_build(&"0".repeat(64)).unwrap_err().to_string();
         assert!(error.contains(&"0".repeat(64)) && error.contains(known.blake3) && error.contains(known.label), "{error}");
+    }
+}
+
+/// What a start of the game does with the files a player changes by hand.
+#[cfg(all(test, windows))]
+mod player_files {
+    use enginehook_host::{Config, layout};
+    use enginehook_settings::{file, first_start::Found, hub};
+
+    fn config(dir: &std::path::Path) -> Config {
+        Config { data_dir: dir.join("data"), game_data_dir: dir.join("data"), program_dir: dir.to_owned(), ..Config::default() }
+    }
+
+    #[test]
+    fn a_first_start_leaves_the_three_files_whole_and_a_second_changes_no_byte() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = config(dir.path());
+        let folder = config.settings_dir();
+        let start = || {
+            super::super::keys_and_options(&config);
+            // As `overlay::start` and, once the card has answered, `prepare::boot`.
+            assert_eq!(hub::init(folder.join(file::FILE_NAME)).1, None);
+            assert!(hub::first_start(Some((2560, 1440)), Some(Found::Lite)).is_none_or(|(_, error)| error.is_none()));
+            let mut there: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().path()).collect();
+            there.sort();
+            there.into_iter().map(|path| (path.file_name().unwrap().to_string_lossy().into_owned(), std::fs::read(&path).unwrap())).collect::<Vec<_>>()
+        };
+        let first = start();
+        let names: Vec<&str> = first.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, [layout::KEYS, file::FILE_NAME, layout::LAUNCHER_SETTINGS]);
+        // Whole: nothing is left for those who complete them.
+        assert_eq!(file::bring_up_to_date(&folder.join(file::FILE_NAME)), Ok(false));
+        assert!(!file::load(&folder.join(file::FILE_NAME)).unwrap().undecided.any());
+        assert!(!enginehook_keys::bindings::bring_up_to_date(&folder.join(layout::KEYS), || None).unwrap());
+        let keys = String::from_utf8(first[0].1.clone()).unwrap();
+        assert!(enginehook_keys::bindings::ACTIONS.iter().all(|about| keys.contains(&format!("\n{} = ", about.name))));
+        let options = String::from_utf8(first[2].1.clone()).unwrap();
+        assert!(options.contains("\n#ENGINEHOOK_FULLSCREEN=0\n") && options.contains("\n#ENGINEHOOK_PAD_LOG=1\n"));
+        assert!(first == start(), "a second start");
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_written_stops_no_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = config(dir.path());
+        std::fs::create_dir_all(&config.data_dir).unwrap();
+        std::fs::write(config.settings_dir(), "a file in its place").unwrap();
+        assert!(crate::launcher::complete_options(&config).is_err());
+        super::super::keys_and_options(&config);
+        assert_eq!(std::fs::read(config.settings_dir()).unwrap(), b"a file in its place");
     }
 }

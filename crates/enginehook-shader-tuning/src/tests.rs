@@ -70,17 +70,17 @@ fn a_correction_without_its_form_stops_with_or_without_the_tunings() {
 /// Where two change one program, each finds its form behind the other
 /// (`tests/rows.rs`) and is chosen by itself.
 #[test]
-fn a_program_has_one_row_but_for_the_fog_the_reflections_and_three_lights() {
+fn a_program_has_one_row_but_for_the_fog_the_reflections_their_rays_and_three_lights() {
     let reflections = ["repair-untraced-rays", "reads-reflections"].map(|other| ["repair-reflection-tile", other]);
     let lamps = ["repair-lamp-shadows", "late-lines-lights"];
-    let two_rows = [["sun-march", "step-reads-cloud"], reflections[0], reflections[1], lamps];
+    let two_rows = [["sun-march", "step-reads-cloud"], reflections[0], reflections[1], ["repair-ray-records", "raw-rays"], lamps];
     let mut two = 0;
     for (name, digest) in programs() {
         let all: Vec<_> = programs().filter(|(_, other)| *other == digest).map(|(name, _)| name).collect();
         assert!(all == [name] || two_rows.iter().any(|two| all == *two), "{all:?}");
         two += all.len() - 1;
     }
-    assert_eq!(two, 44, "twenty-two programs, seen from each of the two rows");
+    assert_eq!(two, 50, "twenty-five programs, seen from each of the two rows");
 }
 
 /// The host keeps a program's stage under this: a row that is new, gone or
@@ -146,11 +146,11 @@ fn a_tuning_that_is_off_is_no_row_of_its_programs() {
 }
 
 /// The tunings that gained nothing on the card wait to be asked for, and so do the
-/// two that change the picture: nothing of the product changes with their lines.
+/// options that store another picture: nothing of the product changes with their lines.
 #[test]
-fn the_rows_of_the_fog_march_and_of_fine_hair_run_only_where_they_are_asked_for() {
+fn the_rows_of_the_fog_of_fine_hair_and_of_steady_shadows_run_only_where_they_are_asked_for() {
     let off: Vec<_> = TUNINGS.iter().filter(|row| !row.on).map(|row| (row.name, row.programs.len())).collect();
-    let rows = [("sun-march", 16), ("step-reads-cloud", 16), ("step-reads-clear", 16), ("raw-rays", 4), ("hair-strands", 1), ("hair-blur", 1)];
+    let rows = [("moving-light", 2), ("sun-march", 16), ("step-reads-cloud", 16), ("step-reads-clear", 16), ("raw-rays", 4), ("hair-strands", 1), ("hair-blur", 1), ("sun-steady", 2)];
     // (`raw-rays`: the rays as they came, for Max Ray Tracing.)
     assert_eq!(off, rows);
 }

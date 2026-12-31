@@ -12,8 +12,12 @@ use enginehook_d3d12::pipeline::prepare::compile_progress;
 use enginehook_d3d12::present::frame_log;
 use enginehook_d3d12::upscale::model::Offer;
 use enginehook_settings::first_start::Found;
+use enginehook_settings::low_memory;
+use enginehook_settings::model::Field;
 use enginehook_settings::hud::Notice;
 use enginehook_settings::{file, hub};
+
+use super::unlocked;
 
 /// A second registration of the overlay source.
 pub const SOURCE_TWICE: Refusal = Refusal::new("title-settings-overlay-source-twice");
@@ -36,19 +40,23 @@ pub fn start(data_dir: &std::path::Path) -> Result<enginehook_settings::model::S
     Ok(settings)
 }
 
-/// Loads the settings file from the host's data folder into the hub (the
+/// Loads the settings file in `folder` into the hub (the
 /// boot's load, without the overlay): what `enginehook prewarm` reads before
 /// it opens the device as the boot does. The number of conversion threads is
 /// handed on here, for every command that converts.
-pub fn load(data_dir: &std::path::Path) -> enginehook_settings::model::Settings {
-    let (settings, refused) = hub::init(data_dir.join(file::FILE_NAME));
+pub fn load(folder: &std::path::Path) -> enginehook_settings::model::Settings {
+    let (settings, refused) = hub::init(folder.join(file::FILE_NAME));
     if let Some(why) = refused {
         tracing::warn!(%why, "settings: {} not used, defaults in use until saved from F10", file::FILE_NAME);
     }
     for line in enginehook_text::take_refused() {
         tracing::warn!(refusal = "language-file-text-refused", "settings: language file beside the program: {line}: the built-in text is shown");
     }
-    for unknown in hub::take_unknown() {
+    let (wrong, unknown) = hub::take_unused();
+    for wrong in wrong {
+        tracing::warn!(refusal = "settings-line-unused", "settings: {}: {}", file::FILE_NAME, wrong.told());
+    }
+    for unknown in unknown {
         tracing::warn!(refusal = "settings-key-unknown", key = %unknown.key, line = unknown.line, "settings: {} has a key this version does not know: kept in the file, not used", file::FILE_NAME);
     }
     tracing::info!(values = %file::summary(&settings), "settings: in use");
@@ -99,6 +107,7 @@ pub fn streamline_attach(open: &enginehook_d3d12::device::DeviceOpen) {
 /// title is given at its init.
 pub fn card_limits(open: &enginehook_d3d12::device::DeviceOpen) {
     use enginehook_settings::knobs;
+    fsr4_limit(open);
     if enginehook_d3d12::device::shades_at_rates(open.device()) {
         return;
     }
@@ -110,6 +119,26 @@ pub fn card_limits(open: &enginehook_d3d12::device::DeviceOpen) {
     }
 }
 
+/// Whether the menu may offer FSR 4. A start under FSR 4 was asked by
+/// [`saved_model`], a first start by [`first_start`]; any other asks when the menu
+/// first opens, and a run that never opens it loads nothing of FSR 4.
+fn fsr4_limit(open: &enginehook_d3d12::device::DeviceOpen) {
+    let settings = hub::settings();
+    if settings.upscaler == enginehook_settings::model::Upscaler::Temporal || !hub::offers_fsr4() {
+        return;
+    }
+    match crate::fsr4::dll_dir(&settings.fsr4_dll_dir, std::env::current_exe().ok().as_deref()) {
+        Ok(dll_dir) => hub::at_first_opening(crate::fsr4::question(dll_dir, open.device(), no_fsr4)),
+        Err(refusal) => tracing::info!(refusal = refusal.name(), "settings: whether the card has FSR 4 is not known"),
+    }
+}
+
+/// The card has no FSR 4: the menu does not offer it.
+fn no_fsr4() {
+    tracing::info!(reason = enginehook_d3d12::upscale::model::CARD_UNSUPPORTED.name(), "settings: FSR 4 is not offered in the menu");
+    hub::fsr4_unavailable();
+}
+
 /// Decides a first start (no settings file, or one of the launcher's with rows
 /// left open) on the device the boot opened, and writes the file; nothing when
 /// every row was chosen. After [`start`] and before
@@ -119,14 +148,22 @@ pub fn card_limits(open: &enginehook_d3d12::device::DeviceOpen) {
 /// is chosen where it makes a context. Nothing is asked for a player who chose
 /// an upscaler that every card runs.
 pub fn first_start(open: &enginehook_d3d12::device::DeviceOpen) -> Result<(), Refusal> {
+    let card = low_memory::Card { own: open.adapter().dedicated_video_memory, shared: open.info().shares_memory };
+    low_memory::set_card(card);
     if !hub::first_start_due() {
         return Ok(());
     }
+    let first = hub::settings().undecided;
     let monitor = enginehook_settings::monitor::pixels();
     let found = if hub::settings().asks_the_card() { Some(ask(open, monitor)?) } else { None };
-    let memory = enginehook_d3d12::residency::Budget::for_device(open.device()).ok().and_then(|budget| budget.card_bytes());
+    // What a card in the PC's own memory calls its own is no limit.
+    let memory = (!card.shared && card.own != 0).then_some(card.own);
     let Some((settings, unsaved)) = hub::first_start_on(monitor, found, memory) else { return Ok(()) };
+    if first.has(Field::LowVideoMemory) {
+        tracing::info!(own_mib = card.own >> 20, shared = card.shared, on = settings.low_video_memory, "settings: low video memory follows the card");
+    }
     let card = match found {
+        None if !first.picture() => "the picture was chosen before",
         None => "the player's upscaler asks nothing of the card",
         Some(Found::Own) => "the user's own upscaler starts on this card",
         Some(found) => found.note().map_or("FSR 4 INT8 Lite runs on this card", enginehook_text::Text::english),
@@ -141,15 +178,20 @@ pub fn first_start(open: &enginehook_d3d12::device::DeviceOpen) -> Result<(), Re
 /// What is behind the FSR 4 calls on this card.
 fn ask(open: &enginehook_d3d12::device::DeviceOpen, monitor: Option<(u32, u32)>) -> Result<Found, Refusal> {
     let dll_dir = crate::fsr4::dll_dir(&hub::settings().fsr4_dll_dir, std::env::current_exe().ok().as_deref())?;
-    Ok(match enginehook_d3d12::upscale::model::offer(&dll_dir, open.device())? {
+    Ok(match enginehook_d3d12::upscale::model::offer(&dll_dir, open.device(), true)? {
         Offer::Shipped { lite: true } => Found::Lite,
         Offer::Shipped { lite: false } => Found::Nothing,
+        Offer::Nothing => {
+            no_fsr4();
+            Found::Nothing
+        }
         Offer::Own => try_own(open, monitor)?,
     })
 }
 
-/// Stops before the preparation when the card does not run the saved FSR 4
-/// model ([`crate::fsr4::stop_unless_the_model_runs`]). After [`first_start`].
+/// Stops before the preparation when the card does not run FSR 4 or its saved
+/// model ([`crate::fsr4::stop_unless_the_model_runs`]). After [`first_start`];
+/// a starting game's preparation in a process of its own asks before its work.
 pub fn saved_model(open: &enginehook_d3d12::device::DeviceOpen) -> Result<(), Refusal> {
     if hub::settings().upscaler == enginehook_settings::model::Upscaler::Dlss {
         if let Some(why) = enginehook_d3d12::streamline::no_dlss() {
@@ -198,7 +240,7 @@ fn about(output: (u32, u32), windows: f32) -> panel::figures::About {
             // Asked for, but the last picture was plain DLSS's: a menu, a load, or the log says why.
             Upscaler::Dlss if hub::ray_reconstruction().is_some() => format!("DLSS {percent}% RR waits"),
             Upscaler::Dlss => format!("DLSS {percent}%"),
-        } + &enginehook_d3d12::streamline::generation::shown_for_one().map_or_else(String::new, |n| format!(" + {n:.1}x"))
+        } + &if enginehook_d3d12::streamline::generation::generating() { format!(" + {}x", hub::generated_frames() + 1) } else { String::new() }
             + match enginehook_d3d12::neural::stands() {
                 enginehook_d3d12::neural::Stands::Off => "",
                 enginehook_d3d12::neural::Stands::Waits => " DLSS 5 waits",
@@ -214,16 +256,16 @@ fn about(output: (u32, u32), windows: f32) -> panel::figures::About {
 
 /// The menu, the counter or the panel shows, shaders are compiling or
 /// translating (on the title's own frames too, until the work ended), the lane
-/// draws a loading frame, or the frame log has a sign up. With none of them: a
+/// draws a loading frame, the frame log has a sign up, or an achievement was just unlocked. With none of them: a
 /// few relaxed loads and no clock.
 fn visible() -> bool {
-    hub::visible() || compiling_or_lingering() || overlay::stalled_ms().is_some() || frame_log::shows()
+    hub::visible() || compiling_or_lingering() || overlay::stalled_ms().is_some() || frame_log::shows() || unlocked::shows()
 }
 
 /// Whether the small counter is on or a notice is up (the loading frame's
 /// apart: the backend knows it). Asked only while [`visible`].
 fn counter_or_notice() -> bool {
-    hub::counter().0.counter().is_some() || compiling_or_lingering() || frame_log::shows()
+    hub::counter().0.counter().is_some() || compiling_or_lingering() || frame_log::shows() || unlocked::shows()
 }
 
 /// How long the compile notice stays up after the last compile ended: in
@@ -262,7 +304,7 @@ fn compiling_or_lingering() -> bool {
 
 /// What the port has to say now, in the order it is shown from the counter
 /// on: the loading frame's silence (`stalled_ms`, 0 on the title's own
-/// frames), the shaders, the frame log. On the counter's worker.
+/// frames), the shaders, the frame log, the achievements. On the counter's worker.
 pub(super) fn notices(stalled_ms: u32, out: &mut Vec<Notice>) {
     out.clear();
     if stalled_ms != 0 {
@@ -276,6 +318,7 @@ pub(super) fn notices(stalled_ms: u32, out: &mut Vec<Notice>) {
             frame_log::Sign::Refused => Notice::NotSaved,
         }));
     }
+    unlocked::notices(out);
 }
 
 /// The shaders' notice for the counts `s`: what is left of the work listed

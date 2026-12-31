@@ -107,7 +107,7 @@ fn a_texture_alone_in_a_sparse_block_moves_to_a_fuller_one() {
     // The engine lets go of the old one, and on a full card nothing dropped is
     // kept: all that is left lies in the fuller block.
     e.release(now.raw);
-    e.owner().book().bound_retained(0).unwrap();
+    e.owner().book().bound_retained(enginehook_core::budget::Rooms::NONE).unwrap();
     settle(&e, others.len() as u64 * filler + to.own);
     assert_eq!(compact::block_of(e.owner(), new.key).unwrap().used, others.len() as u64 * filler + to.own);
     for (key, raw) in others {
@@ -211,7 +211,7 @@ fn a_sparse_block_of_their_own_is_left_whatever_else_lies_in_it() {
     assert_eq!((named(&record), deferred()), (new.raw, vec![now.raw]));
 
     e.release(now.raw);
-    e.owner().book().bound_retained(0).unwrap();
+    e.owner().book().bound_retained(enginehook_core::budget::Rooms::NONE).unwrap();
     unbook(e.owner(), unfiled, unfiled_raw);
     for (key, raw) in others {
         unbook(e.owner(), key, raw);

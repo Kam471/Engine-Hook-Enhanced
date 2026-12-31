@@ -2,7 +2,7 @@ use super::super::{PIECES, PIPELINES, SHADERS};
 use super::*;
 
 fn snapshot(stage: Stage, step: usize, name: &str) -> Snapshot {
-    Snapshot { stage, step, name: name.into(), index: 2, count: 7, done: 5, total: 155_714, seconds: 61 }
+    Snapshot { stage, step, name: name.into(), index: 2, count: 7, done: 5, total: 155_714, seconds: 61, note: None }
 }
 
 fn error(line: &str) -> String {
@@ -18,7 +18,17 @@ fn every_message_comes_back_as_it_was() {
         Message::At(snapshot(PIECES, 0, "pack/story000/levels.rpf")),
         Message::At(snapshot(COMPACT, 1, "textures")),
         Message::At(snapshot(CHECK, 0, "pack/story000/levels.rpf")),
+        Message::At(snapshot(REPACK, ALONE, "")),
+        Message::At(snapshot(RECHECK, ALONE, "")),
         Message::At(snapshot(PIPELINES, 3, "")),
+        Message::At(Snapshot { note: Some(Note::Pieces), ..snapshot(PIECES, 0, "a") }),
+        Message::At(Snapshot { note: Some(Note::Textures), ..snapshot(COMPACT, 1, "") }),
+        Message::Load(Load { used: 146, usable: 16, disk: Some(Disk { letter: Some('C'), busy: 82, read: 1_200_000_000, written: 430_000_000 }), limit: Limit::Processor }),
+        Message::Load(Load { used: 0, usable: 1, disk: Some(Disk { letter: None, busy: 100, read: 0, written: 0 }), limit: Limit::Disk }),
+        Message::Load(Load { used: 9, usable: 14, disk: None, limit: Limit::Memory(3) }),
+        Message::Load(Load { used: 9, usable: 14, disk: None, limit: Limit::Programs }),
+        Message::Load(Load { used: 9, usable: 14, disk: None, limit: Limit::Both }),
+        Message::Load(Load { used: 9, usable: 14, disk: None, limit: Limit::Other }),
         Message::At(snapshot(unskippable, 3, "Pipelines used so far")),
     ] {
         let line = message.encode();
@@ -37,7 +47,7 @@ fn a_name_never_breaks_its_line() {
 
 #[test]
 fn what_is_not_understood_is_an_error_by_name() {
-    assert!(error("enginehook-progress 1").starts_with("launcher-channel-version"));
+    assert!(error("enginehook-progress 2").starts_with("launcher-channel-version"));
     assert!(error("enginehook-progress").starts_with("launcher-channel-version"));
     let good = Message::At(snapshot(PIECES, 0, "a")).encode();
     let good = good.trim_end();
@@ -45,23 +55,33 @@ fn what_is_not_understood_is_an_error_by_name() {
         String::new(),
         "Log: a file".into(),
         good.replace("pieces", "movies"),
-        good.replacen("\t0\t", "\t4\t", 1),
+        good.replacen("\t0\t", "\t5\t", 1),
         good.replacen("\t0\t0\t", "\t0\t1\t", 1),
         good.replace("155714", "many"),
+        good.replace("\t-\t", "\tmovies\t"),
         good.rsplit_once('\t').unwrap().0.into(),
+        "load\t1\t2\tC\t101\t0\t0\tdisk\t0".into(),
+        "load\t1\t2\tc\t10\t0\t0\tdisk\t0".into(),
+        "load\t1\t2\tC\t10\t0\t0\tweather\t0".into(),
+        "load\t1\t2\tC\t10\t0\t0\tdisk".into(),
     ] {
         assert!(error(&bad).starts_with("launcher-channel-message"), "{bad}");
     }
     assert_eq!(Command::decode("stop").unwrap(), Command::Stop);
     assert_eq!(Command::decode(Command::Skip.line().trim_end()).unwrap(), Command::Skip);
-    assert!(Command::decode("STOP").is_err());
+    for n in [None, Some(1), Some(64)] {
+        assert_eq!(Command::decode(Command::Processors(n).line().trim_end()).unwrap(), Command::Processors(n));
+    }
+    for bad in ["STOP", "processors", "processors 0", "processors many", "processors 70000"] {
+        assert!(Command::decode(bad).is_err(), "{bad}");
+    }
 }
 
 #[test]
 fn the_handles_are_checked_with_their_version() {
-    assert_eq!(option(188, 204), "--launcher-channel=2:188:204");
-    assert_eq!(handles("2:188:204").unwrap(), (188, 204));
-    for (bad, name) in [("1:188:204", "version"), ("", "version"), ("2:188", "handle"), ("2:0:4", "handle"), ("2:1:2:3", "handle"), ("2:x:4", "handle")] {
+    assert_eq!(option(188, 204), "--launcher-channel=5:188:204");
+    assert_eq!(handles("5:188:204").unwrap(), (188, 204));
+    for (bad, name) in [("1:188:204", "version"), ("", "version"), ("4:188:204", "version"), ("5:188", "handle"), ("5:0:4", "handle"), ("5:1:2:3", "handle"), ("5:x:4", "handle")] {
         assert!(handles(bad).unwrap_err().to_string().starts_with(&format!("launcher-channel-{name}")), "{bad}");
     }
 }

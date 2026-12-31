@@ -8,12 +8,19 @@
 # Only read. Default: `game` beside the program.
 game_dir = 'D:\Games\Game'
 
-# Everything EngineHook writes: settings, saves, cache, logs.
+# Everything EngineHook writes: settings, saves, the converted game, logs.
 # Default: `data` beside the program.
 # data_dir = 'E:\EngineHook-data'
 
-# Only the cache, for example on a faster disk. Default: `cache` in the data folder.
-# cache_dir = 'F:\EngineHook-cache'
+# Only the game data, for example on a faster disk: the game's files converted for this
+# program, and what is prepared for this PC (`assets`, `compiled`, `temp`). About 190 GB.
+# Default: the data folder. Before it was called `cache_dir`: that name is still read, and
+# the first start writes the new one.
+# game_data_dir = 'F:\EngineHook-game-data'
+
+# For tests: more folders with the game's files, for the commands that read those without
+# a path of their own. Nothing here is needed to play.
+# test_titles = ['D:\Games\Other', 'E:\Games\Third']
 
 # For tests: passes of the shader translator that only make a shader cheaper, each
 # on or off. One that is not named stays as the program has it. A change translates
@@ -21,9 +28,13 @@ game_dir = 'D:\Games\Game'
 # The tunings of single shaders go by their names here too, and a change of one
 # translates only its own shaders again. `sun-march` is off unless it is turned on:
 # the fog's march through cloud starts its first reads of the way to the sun together.
+# `moving-light` too, which changes the picture (experimental): in the beam of a car that
+# moves, the fog has less of the pattern it is put together from.
+# All names: docs/building.md, "Configuration"; a wrong one stops the start and lists them.
 # [shaders.savings]
 # neighbours = false
 # sun-march = true
+# moving-light = true
 
 # For a capture with a GPU profiler (Radeon GPU Profiler, PIX, RenderDoc): the game's
 # passes and EngineHook's own work have names in it. Costs a little CPU time; read at the start.

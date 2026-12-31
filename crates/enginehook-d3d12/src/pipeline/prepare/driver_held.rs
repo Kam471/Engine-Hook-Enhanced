@@ -13,8 +13,8 @@
 //! - none is there, and an earlier start of this Windows user saw some ([`FILE`]).
 //!
 //! Anything else is not known, and then nothing is prepared: one line in the log
-//! says so. The files are looked at, never opened, written or deleted. Another
-//! flavour has no name to look for: not known, too.
+//! says so. The files are looked at, never opened, written or deleted. Without
+//! AGS there is no name to look for: not known, too.
 
 use std::io;
 use std::path::Path;
@@ -48,24 +48,20 @@ pub(in crate::pipeline) struct Files {
 
 impl Files {
     /// Those in the folder `dir` whose name begins with `key`, for `generation`.
-    #[cfg_attr(not(feature = "amd"), allow(dead_code))]
     fn of(dir: &Path, key: &str, generation: &str) -> Self {
         let user = xxhash_rust::xxh3::xxh3_64(dir.to_string_lossy().to_lowercase().as_bytes());
         Self { made: made(dir, key), line: format!("{generation} {user:016x}") }
     }
 
     /// The driver's for the application name of this process; `None`: this
-    /// flavour or this PC has none.
-    #[cfg(feature = "amd")]
+    /// kind of card or this PC has none.
     pub(in crate::pipeline) fn now() -> Option<Self> {
         use crate::driver_cache::{dxc_cache, game_name, name_hash};
+        if !crate::gpu_build::card().ags {
+            return None;
+        }
         let generation = super::super::driver_cache_generation()?;
         Some(Self::of(&dxc_cache()?, &format!("{:08x}", name_hash(&game_name(generation))), generation))
-    }
-
-    #[cfg(not(feature = "amd"))]
-    pub(in crate::pipeline) fn now() -> Option<Self> {
-        None
     }
 
     fn seen(&self, folder: &Path) -> bool {

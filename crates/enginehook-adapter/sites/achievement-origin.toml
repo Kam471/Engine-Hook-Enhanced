@@ -1,0 +1,22 @@
+# Site table of the seam policy/achievement-origin.
+
+format = 1
+
+[image]
+blake3 = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93"
+sha256 = "e95020b2fa4a721db3df59fdecf75621730ac559d8835252f6c3b658d5a08993"
+size = 120181760
+
+[[site]]
+seam = "policy/achievement-origin"
+name = "evaluate"
+rva = 0x2f17b2f
+bytes = "c6472200488d5c2428"
+blake3 = "ae848e15013137f21b2d4e0053500f8af17333c1f9f14ac72b22ac6666c5bfdb"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "stub"

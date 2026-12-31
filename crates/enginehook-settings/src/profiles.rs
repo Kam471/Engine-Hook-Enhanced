@@ -133,11 +133,12 @@ pub fn shipped(index: usize) -> Option<u32> {
 }
 
 /// The value row `index` has in the game with `choice`: the choice's, else what
-/// the title ships for it. `None`: left to the title, and no table names what
-/// that is.
+/// the title ships for it. Of values that do the same it is the one a choice
+/// stores. `None`: left to the title, and no table names what that is.
 pub(crate) fn in_force(index: usize, choice: Option<u8>) -> Option<u32> {
     let knob = &KNOBS[index];
-    choice.and_then(|choice| knob.kind.bits(choice)).or_else(|| shipped(index)).or(knob.own).or_else(|| knob.kind.noted_default())
+    let bits = choice.and_then(|choice| knob.kind.bits(choice)).or_else(|| shipped(index)).or(knob.own).or_else(|| knob.kind.noted_default())?;
+    Some(knob.kind.choice_of_bits(bits).and_then(|choice| knob.kind.bits(choice)).unwrap_or(bits))
 }
 
 impl Settings {
@@ -147,7 +148,9 @@ impl Settings {
     /// names that could not be set ([`Profile::left_out`]).
     pub fn set_profile(&mut self, profile: Profile) -> Vec<usize> {
         for (index, choice) in profile.choices() {
-            self.title[index] = choice;
+            // (What the title ships is no choice of soft shadows: [`Settings::asked`].)
+            let own = KNOBS[index].key == crate::knobs::SOFT_SHADOWS && in_force(index, choice) == shipped(index);
+            self.title[index] = choice.filter(|_| !own);
         }
         self.console_profile = Some(profile);
         profile.left_out()

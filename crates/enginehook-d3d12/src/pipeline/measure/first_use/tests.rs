@@ -145,6 +145,7 @@ fn the_tables_have_one_cell_for_each_column_and_the_names_come_back() {
 
 #[test]
 fn a_create_is_filed_under_the_program_of_its_decision() {
-    assert_eq!(program(5, || (PROGRAM.get(), program(6, || PROGRAM.get()), PROGRAM.get())), (5, 6, 5));
-    assert_eq!(PROGRAM.get(), 0);
+    let now = || (DECISION.get().program, DECISION.get().entry);
+    assert_eq!(decision(5, 50, || (now(), decision(6, 60, now), now())), ((5, 50), (6, 60), (5, 50)));
+    assert_eq!(now(), (0, 0));
 }

@@ -6,6 +6,7 @@ use super::heaps::HeapRange;
 use super::identity::{self, IdentityPlan};
 use super::resolve::{self, Source, Target, classify, source};
 use super::write;
+use crate::gpu_build::with_each_card;
 
 const BASE: u64 = 0x10_0000_0000;
 
@@ -112,36 +113,40 @@ fn a_fill_refuses_unknown_sources_and_tables() {
     );
 }
 
-/// The title asks for more slots than the NVIDIA and Intel flavours' heaps have: the ones
-/// past it are refused by the limit's name in that flavour alone, by the
-/// engine's own end in every one.
+/// The title asks for more slots than the heaps of NVIDIA's and Intel's cards
+/// have: the ones past it are refused by the limit's name there, by the
+/// engine's own end everywhere.
 #[test]
-fn a_slot_past_the_builds_view_limit_is_refused_by_name() {
-    const ASKED: u32 = 1_245_184;
-    let plan = IdentityPlan::new(BASE, u64::from(ASKED) * 32, ASKED, 32).unwrap();
-    // The flavour's last slot is the null view, no title slot.
-    let limit = if crate::gpu_build::VIEW_SLOTS != u32::MAX { 999_999 } else { ASKED };
-    assert_eq!(plan.slots(), limit);
-    assert_eq!(plan.null_slot(), (crate::gpu_build::VIEW_SLOTS != u32::MAX).then_some(limit));
-    let at = |index: u32| (BASE + 32 * u64::from(index)) as usize;
-    assert_eq!(classify(Some(&plan), [], at(limit - 1), 1), Ok(Target::Placed(limit - 1)));
-    if let Some(null) = plan.null_slot() {
-        assert_eq!(classify(Some(&plan), [], at(null), 1), Err(identity::VIEW_LIMIT));
-    }
-    let last = classify(Some(&plan), [], at(ASKED - 1), 1);
-    assert_eq!(last, if crate::gpu_build::VIEW_SLOTS != u32::MAX { Err(identity::VIEW_LIMIT) } else { Ok(Target::Placed(ASKED - 1)) });
-    assert_eq!(classify(Some(&plan), [], at(ASKED - 1), 2), Err(resolve::ADDRESS_UNKNOWN));
+fn a_slot_past_the_cards_view_limit_is_refused_by_name() {
+    with_each_card(|card| {
+        const ASKED: u32 = 1_245_184;
+        let plan = IdentityPlan::new(BASE, u64::from(ASKED) * 32, ASKED, 32).unwrap();
+        // The heap's last slot is the null view, no title slot.
+        let limit = if card.view_slots != u32::MAX { 999_999 } else { ASKED };
+        assert_eq!(plan.slots(), limit);
+        assert_eq!(plan.null_slot(), (card.view_slots != u32::MAX).then_some(limit));
+        let at = |index: u32| (BASE + 32 * u64::from(index)) as usize;
+        assert_eq!(classify(Some(&plan), [], at(limit - 1), 1), Ok(Target::Placed(limit - 1)));
+        if let Some(null) = plan.null_slot() {
+            assert_eq!(classify(Some(&plan), [], at(null), 1), Err(identity::VIEW_LIMIT));
+        }
+        let last = classify(Some(&plan), [], at(ASKED - 1), 1);
+        assert_eq!(last, if card.view_slots != u32::MAX { Err(identity::VIEW_LIMIT) } else { Ok(Target::Placed(ASKED - 1)) });
+        assert_eq!(classify(Some(&plan), [], at(ASKED - 1), 2), Err(resolve::ADDRESS_UNKNOWN));
+    });
 }
 
 /// A heap the title asked shorter than the limit still ends with the null view
 /// the shaders name by number.
 #[test]
 fn the_null_view_stays_where_the_shaders_look_for_it() {
-    const ASKED: u32 = 999_424;
-    let plan = IdentityPlan::new(BASE, u64::from(ASKED) * 32, ASKED, 32).unwrap();
-    assert_eq!(plan.slots(), ASKED);
-    let (made, null) = if crate::gpu_build::VIEW_SLOTS != u32::MAX { (1_000_000, Some(999_999)) } else { (ASKED, None) };
-    assert_eq!((plan.made(), plan.null_slot()), (made, null));
+    with_each_card(|card| {
+        const ASKED: u32 = 999_424;
+        let plan = IdentityPlan::new(BASE, u64::from(ASKED) * 32, ASKED, 32).unwrap();
+        assert_eq!(plan.slots(), ASKED);
+        let (made, null) = if card.view_slots != u32::MAX { (1_000_000, Some(999_999)) } else { (ASKED, None) };
+        assert_eq!((plan.made(), plan.null_slot()), (made, null));
+    });
 }
 
 #[test]

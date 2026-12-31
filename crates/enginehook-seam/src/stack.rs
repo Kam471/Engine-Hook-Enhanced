@@ -134,6 +134,19 @@ pub fn title_callers() -> [usize; 2] {
     meaningful_callers(&pcs[..n as usize], FUNNEL_RETURNS)
 }
 
+/// The calling thread's first `N` title frames as offsets in the image,
+/// innermost first; 0 where there is none. The measuring build's.
+#[cold]
+#[inline(never)]
+pub fn title_offsets<const N: usize>() -> [u32; N] {
+    let mut out = [0; N];
+    let found = capture(1).into_iter().filter_map(title_rva);
+    for (to, (rva, _)) in out.iter_mut().zip(found) {
+        *to = rva as u32;
+    }
+    out
+}
+
 /// The `caller=` line naming the first title frame (or saying there is none),
 /// then the numbered frame lines; newline-terminated.
 #[cold]

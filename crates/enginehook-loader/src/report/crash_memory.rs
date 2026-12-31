@@ -90,6 +90,41 @@ pub(crate) unsafe fn title_free_trap(info: *const EXCEPTION_POINTERS) {
     ));
 }
 
+/// The trap of a title heap that has no room for a block (its method for that is
+/// this `int3`), and the static heap objects it can be asked of. `rcx` is the heap,
+/// `rdx` the size of the block. Used only to name the crash.
+pub(crate) const TITLE_HEAP_FULL_TRAP: usize = 0x22106e0;
+const TITLE_HEAPS: [(usize, &str); 3] = [(0x71c1560, "main"), (0x74438b0, "second"), (0x7444b30, "third")];
+
+/// The heap that is full, if an exception is that trap. Pure.
+pub(crate) fn full_title_heap(code: i32, rip_rva: Option<usize>, rcx_rva: Option<usize>) -> Option<&'static str> {
+    if code != EXCEPTION_BREAKPOINT || rip_rva != Some(TITLE_HEAP_FULL_TRAP) {
+        return None;
+    }
+    TITLE_HEAPS.iter().find(|(at, _)| Some(*at) == rcx_rva).map(|(_, name)| *name)
+}
+
+/// Names a full title heap with its figures (`+0x1230` size, `+0x1238` used).
+///
+/// # Safety
+/// `info` is the exception filter's live `EXCEPTION_POINTERS`.
+pub(crate) unsafe fn title_heap_full(info: *const EXCEPTION_POINTERS) {
+    // SAFETY: by this function's contract.
+    let (record, c) = unsafe { (&*(*info).ExceptionRecord, &*(*info).ContextRecord) };
+    let rva = |at: u64| enginehook_seam::stack::title_rva(at as usize).map(|(rva, _)| rva);
+    let Some(name) = full_title_heap(record.ExceptionCode, rva(c.Rip), rva(c.Rcx)) else { return };
+    let word = |at: u64| {
+        let mut bytes = [0u8; 8];
+        crate::report::crash::read_memory(at, &mut bytes).then(|| u64::from_le_bytes(bytes)).unwrap_or_default()
+    };
+    enginehook_contract::sink::urgent(&format!(
+        "[crash] STRICT STOP seam=title-heap refusal=title-heap-full heap={name} asked={} used={} size={}: the title's {name} memory heap has no room for a block of that size; the lines \"title heaps\" of the log say how it filled\n",
+        c.Rdx,
+        word(c.Rcx + 0x1238),
+        word(c.Rcx + 0x1230),
+    ));
+}
+
 /// The texture release's dictionary guard; `rsi` is the record
 /// (`mov rsi, rcx`). The native create publishes `+0x18 = 0`; a trap here is a
 /// writer of `+0x18` this port does not own. Used only to name the crash.
@@ -184,6 +219,7 @@ fn file_handle_pool_site() -> Option<FileHandlePoolSite> {
 pub(crate) fn is_named_title_trap(at: usize) -> bool {
     enginehook_seam::stack::title_rva(at).is_some_and(|(rva, _)| {
         rva == TITLE_FREE_TRAP
+            || rva == TITLE_HEAP_FULL_TRAP
             || rva == TITLE_TEXTURE_RELEASE_TRAP
             || file_handle_pool_site().is_some_and(|site| site.trap == rva)
     })
@@ -296,7 +332,7 @@ pub(crate) unsafe fn title_texture_release_trap(info: *const EXCEPTION_POINTERS)
     ));
 }
 
-/// Names the title's own traps (hang watchdog, heap free, texture release,
+/// Names the title's own traps (hang watchdog, heap free, full heap, texture release,
 /// file handle pool).
 ///
 /// # Safety
@@ -304,7 +340,13 @@ pub(crate) unsafe fn title_texture_release_trap(info: *const EXCEPTION_POINTERS)
 pub(crate) unsafe fn title_traps(info: *const EXCEPTION_POINTERS) {
     // SAFETY: by this function's contract.
     unsafe {
-        (title_hang(info), title_free_trap(info), title_texture_release_trap(info), title_file_handle_pool_trap(info))
+        (
+            title_hang(info),
+            title_free_trap(info),
+            title_heap_full(info),
+            title_texture_release_trap(info),
+            title_file_handle_pool_trap(info),
+        )
     };
 }
 
@@ -414,6 +456,16 @@ mod tests {
         assert!(!is_title_free_trap(EXCEPTION_BREAKPOINT, Some(0x3bf5)));
         assert!(!is_title_free_trap(EXCEPTION_ACCESS_VIOLATION, Some(0x3bf4)));
         assert!(!is_title_free_trap(EXCEPTION_BREAKPOINT, None));
+    }
+
+    #[test]
+    fn tern_a_full_heap_of_the_title_is_named() {
+        let trap = Some(TITLE_HEAP_FULL_TRAP);
+        assert_eq!(full_title_heap(EXCEPTION_BREAKPOINT, trap, Some(0x71c1560)), Some("main"));
+        assert_eq!(full_title_heap(EXCEPTION_BREAKPOINT, trap, Some(0x71c1568)), None);
+        assert_eq!(full_title_heap(EXCEPTION_BREAKPOINT, trap, None), None);
+        assert_eq!(full_title_heap(EXCEPTION_BREAKPOINT, Some(0x3bf4), Some(0x71c1560)), None);
+        assert_eq!(full_title_heap(EXCEPTION_ACCESS_VIOLATION, trap, Some(0x71c1560)), None);
     }
 
     #[test]

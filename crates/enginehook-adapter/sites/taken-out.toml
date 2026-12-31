@@ -1,0 +1,50 @@
+# Site table of the seam content/taken-out-files.
+
+format = 1
+
+[image]
+blake3 = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93"
+sha256 = "e95020b2fa4a721db3df59fdecf75621730ac559d8835252f6c3b658d5a08993"
+size = 120181760
+
+[[site]]
+seam = "content/taken-out-files"
+name = "open_file"
+rva = 0xf435f0
+bytes = "41574156415541545657534883ec40"
+blake3 = "f4cdad03d10cb6e20f0d2c86f3508b1e88ea6bf476990843a97ec4981da3706a"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "detour"
+
+[[site]]
+seam = "content/taken-out-files"
+name = "read_file"
+rva = 0x313fc0
+bytes = "4157415641554154565755534883ec38"
+blake3 = "1ae961b8aa5f962756a2fa9fe94e4f2e8ad568d25f6d650e1ae731733713e5ab"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "detour"
+
+[[site]]
+seam = "content/taken-out-files"
+name = "alloc"
+rva = 0x4f97130
+bytes = "ba10000000e93650e0ff"
+blake3 = "a6518c15c02bf5072037e73f460b713e6024da66c0f5b6e83cc880778e53324d"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "callee"

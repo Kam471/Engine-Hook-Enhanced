@@ -33,7 +33,7 @@ fn finish_writes_one_data_file_and_one_final_manifest_read_by_play() {
     let kind = dir.path().join("assets");
     let mut names: Vec<_> = std::fs::read_dir(&kind).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     names.sort();
-    assert_eq!(names, ["cache.toml", "store.data", "store.manifest", "store.manifest.copy"]);
+    assert_eq!(names, ["cache.toml", "cache.toml.copy", "store.data", "store.manifest", "store.manifest.copy"]);
     let s = AssetStore::open_read(dir.path(), "assets", &ident());
     // The writer's lock is released at drop above.
     let s = s.unwrap();
@@ -109,17 +109,70 @@ fn an_interrupted_prewarm_resumes_from_its_checkpoint_with_a_torn_tail() {
 }
 
 #[test]
-fn a_data_file_shorter_than_its_checkpoint_restarts_empty() {
-    let dir = tempfile::tempdir().unwrap();
-    {
-        let s = AssetStore::open_write(dir.path(), "assets", &ident()).unwrap();
+fn a_short_data_file_loses_only_what_lay_behind_its_end() {
+    for finished in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || AssetStore::open_write(dir.path(), "assets", &ident()).unwrap();
+        let s = open();
         fill(&s, 0..10);
+        if finished {
+            s.finish().unwrap();
+        }
+        drop(s);
+        let s = open();
+        let places: Vec<_> = (0..10).map(|i| s.get(key(i)).unwrap()).collect();
+        drop(s);
+        let data = dir.path().join("assets").join(DATA);
+        // In the middle of the payload that lies seventh; another is damaged.
+        let mut order: Vec<usize> = (0..10).collect();
+        order.sort_by_key(|&i| places[i].offset);
+        let mut bytes = std::fs::read(&data).unwrap();
+        bytes[places[order[2]].offset as usize] ^= 1;
+        std::fs::write(&data, bytes).unwrap();
+        OpenOptions::new().write(true).open(&data).unwrap().set_len(places[order[6]].offset + 1).unwrap();
+        assert!(!AssetStore::finished(dir.path(), "assets", &ident()));
+        // A session that ends before anything is made again finds the same.
+        for _ in 0..2 {
+            let s = open();
+            for (at, &i) in order.iter().enumerate() {
+                assert_eq!(s.contains(key(i as u32)), at < 6 && at != 2, "{at}");
+            }
+            assert_eq!(s.damaged(), 5, "a stamp beside it no longer speaks of a whole store");
+            assert!(!AssetStore::lost(dir.path(), "assets", &ident()).unwrap());
+        }
+        // One that is stopped keeps what it made, though its file is shorter than the
+        // old manifest says.
+        let s = open();
+        fill(&s, order[2] as u32..order[2] as u32 + 1);
+        drop(s);
+        let s = open();
+        assert!(s.contains(key(order[2] as u32)));
+        fill(&s, 0..10);
+        s.finish().unwrap();
+        drop(s);
+        let s = AssetStore::open_read(dir.path(), "assets", &ident()).unwrap();
+        assert_eq!((s.len(), s.damaged()), (10, 0));
     }
-    let data = dir.path().join("assets").join(DATA);
-    OpenOptions::new().write(true).open(&data).unwrap().set_len(10).unwrap();
+}
+
+#[test]
+fn a_store_is_lost_when_it_has_data_and_no_manifest() {
+    let dir = tempfile::tempdir().unwrap();
+    let lost = || AssetStore::lost(dir.path(), "assets", &ident()).unwrap();
+    assert!(!lost(), "there is none");
     let s = AssetStore::open_write(dir.path(), "assets", &ident()).unwrap();
-    assert_eq!(s.len(), 0);
-    assert_eq!(std::fs::metadata(&data).unwrap().len(), 0);
+    fill(&s, 0..3);
+    s.finish().unwrap();
+    drop(s);
+    assert!(!lost());
+    let folder = dir.path().join("assets");
+    std::fs::write(folder.join(MANIFEST), b"damaged").unwrap();
+    assert!(!lost(), "its copy says what is there");
+    std::fs::write(folder.join(MANIFEST), b"damaged").unwrap();
+    std::fs::write(folder.join(MANIFEST_COPY), b"damaged too").unwrap();
+    assert!(lost());
+    std::fs::write(folder.join(DATA), b"").unwrap();
+    assert!(!lost(), "nothing would be lost");
 }
 
 /// Damages one byte of `path`.
@@ -138,7 +191,7 @@ fn a_damaged_manifest_is_replaced_from_its_copy_and_nothing_is_lost() {
         fill(&s, 0..40);
         s.finish().unwrap();
         // The copy follows the last finish, not the first.
-        s.put_replace_wait(key(3), 9, 200, vec![0xCD; 40]).unwrap();
+        s.put_replace_wait(Owner::NONE, key(3), 9, 200, vec![0xCD; 40]).unwrap();
         fill(&s, 40..50);
         s.finish().unwrap();
     }
@@ -176,6 +229,22 @@ fn without_a_usable_copy_play_refuses_by_name_and_a_conversion_starts_empty() {
     assert_eq!(AssetStore::open_read(dir.path(), "assets", &ident()).err(), Some(CACHE_STORE_CORRUPT));
     let s = AssetStore::open_write(dir.path(), "assets", &ident()).unwrap();
     assert_eq!(s.len(), 0);
+}
+
+/// A manifest that is gone is not a store that was never finished: its copy is.
+#[test]
+fn a_missing_manifest_is_replaced_from_its_copy() {
+    for play in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let kind = first_store(dir.path());
+        let [data, manifest] = [DATA, MANIFEST].map(|name| std::fs::read(kind.join(name)).unwrap());
+        let count = AssetStore::open_read(dir.path(), "assets", &ident()).unwrap().len();
+        std::fs::remove_file(kind.join(MANIFEST)).unwrap();
+        let open = if play { AssetStore::open_read } else { AssetStore::open_write };
+        assert_eq!(open(dir.path(), "assets", &ident()).unwrap().len(), count);
+        assert!(count > 0 && finished(dir.path()));
+        assert_eq!([DATA, MANIFEST].map(|name| std::fs::read(kind.join(name)).unwrap()), [data, manifest]);
+    }
 }
 
 #[cfg(windows)]
@@ -226,8 +295,8 @@ fn a_replaced_entry_supersedes_the_loaded_one_and_only_it_is_listed() {
     let s = AssetStore::open_write(dir.path(), "assets", &ident()).unwrap();
     // A plain put of a loaded key is skipped; a replacing put supersedes it.
     s.put_wait(key(3), 7, 300, vec![0xAB; 40]).unwrap();
-    s.put_replace_wait(key(4), 7, 300, vec![0xCD; 40]).unwrap();
-    s.put_replace_wait(key(4), 9, 300, vec![0xEF; 40]).unwrap();
+    s.put_replace_wait(Owner::NONE, key(4), 7, 300, vec![0xCD; 40]).unwrap();
+    s.put_replace_wait(Owner::NONE, key(4), 9, 300, vec![0xEF; 40]).unwrap();
     s.finish().unwrap();
     assert_eq!((s.get(key(3)).unwrap().kind, s.get(key(4)).unwrap().kind), (2, 7));
     assert_eq!(s.len(), 10);
@@ -392,7 +461,7 @@ fn a_store_whose_final_manifest_gave_way_to_a_checkpoint_is_not_finished() {
     let pace = Pace { chunk: 500, checkpoint: 1000, worth: 1000, range: 100, steps: None, capacity: None };
     let s = AssetStore::open_write_at(dir.path(), "assets", &ident(), &|_| {}, pace).unwrap();
     for n in 0..40 {
-        s.put_replace_wait(key(n), 3, 200, bytes(n + 1)).unwrap();
+        s.put_replace_wait(Owner::NONE, key(n), 3, 200, bytes(n + 1)).unwrap();
     }
     drop(s);
     assert!(!kind.join(MANIFEST).exists() && kind.join(CHECKPOINT).exists());
@@ -450,7 +519,7 @@ fn a_compaction_keeps_the_mark_as_it_was() {
         let dir = tempfile::tempdir().unwrap();
         let kind = first_store(dir.path());
         let store = AssetStore::open_write(dir.path(), "assets", &ident()).unwrap();
-        store.put_replace_wait(key(0), 3, 200, vec![7; 90]).unwrap();
+        store.put_replace_wait(Owner::NONE, key(0), 3, 200, vec![7; 90]).unwrap();
         store.finish().unwrap();
         drop(store);
         if !ours {

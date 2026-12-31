@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 use enginehook_core::budget::GAUGE;
 use enginehook_telemetry::{count, timed};
 
-use super::heaps::{Allocator, Backing, HeapCategory, SizeClass, pool_block_bytes, pool_key};
+use super::heaps::{Allocator, Backing, HeapCategory, SizeClass, pool_block_bytes, pool_index, pool_key};
 use super::reserve::{self, PoolReserve, PoolView, Sample, Step, TICK_MS};
 use crate::heap::HeapKind;
 
@@ -123,6 +123,10 @@ fn setup_only(category: HeapCategory) -> bool {
     category == HeapCategory::Msaa
 }
 
+/// The pool the title's shortest textures go to: a full card still has a place
+/// for them.
+pub(super) const FIRST_TEXTURES: (HeapKind, HeapCategory, SizeClass) = (HeapKind::Default, HeapCategory::Textures, SizeClass::Small);
+
 /// Starts the reserve thread of `allocator`. Its first tick fills the boot
 /// pre-reserve, sized from the gauge's budget ([`reserve::boot_blocks`]).
 /// `tend_staging` runs once per round, before anything else.
@@ -148,7 +152,8 @@ pub fn spawn(allocator: &Arc<Allocator>, mut tend_staging: impl FnMut() + Send +
             } else {
                 0
             };
-            PoolReserve::seeded(seed)
+            let state = PoolReserve::seeded(seed);
+            if (c, k, s) == FIRST_TEXTURES { state.always_one() } else { state }
         })
         .collect();
     let thread_weak = weak.clone();
@@ -219,6 +224,14 @@ fn written(class: HeapKind, category: HeapCategory) -> bool {
 }
 
 impl Allocator {
+    /// Whether the pool of the title's shortest textures has an empty block: any
+    /// small texture fits it. One pool lock; asked only when the title found no
+    /// room.
+    pub fn first_texture_block_ready(&self) -> bool {
+        let (class, category, size) = FIRST_TEXTURES;
+        self.pool(pool_index(class, category, size)).empty_blocks() != 0
+    }
+
     /// Asks the thread to give back the empty blocks of the pools for
     /// GPU-written memory and to forget the demand that filled them (the end
     /// of the title's frame reset). Returns at once.
@@ -256,7 +269,7 @@ impl Allocator {
                 let pool = self.pool(i);
                 Sample { consumed: pool.consumed(), empty: pool.empty_blocks(), blocks: pool.blocks() as u32 }
             };
-            self.trim(i, class, pool_block_bytes(self.block_bytes(), key), state.forget(sample));
+            self.trim(i, pool_block_bytes(self.block_bytes(), key), state.forget(sample));
         }
     }
 
@@ -274,9 +287,12 @@ impl Allocator {
             }
             t.views.push(PoolView { block_bytes: pool_block_bytes(self.block_bytes(), pool_key(i)), sample });
         }
-        // Nearly full, a small card grows no reserve at all; else half of what
-        // a larger one may.
-        let allowance = match (GAUGE.small_card(), GAUGE.critical()) {
+        // Windows refused a heap and the gauge has not told yet: no room. Nearly
+        // full, a small card grows no reserve at all; else half of what a larger
+        // one may. Windows counts these heaps as commit too: near its limit only
+        // the floors stay.
+        let none = self.refusal_to_tell() || GAUGE.critical() || crate::machine::memory::short::nearly_out();
+        let allowance = match (GAUGE.small_card(), none) {
             (_, true) => 0,
             (true, false) => reserve::allowance(GAUGE.budget(), GAUGE.used()) / 2,
             (false, false) => reserve::allowance(GAUGE.budget(), GAUGE.used()),
@@ -306,15 +322,21 @@ impl Allocator {
                         t.told[i] = Some((under, tell.1));
                     }
                 }
-                Step::Trim(n) => self.trim(i, class, block_bytes, n),
+                Step::Trim(n) => {
+                    self.trim(i, block_bytes, n);
+                }
                 Step::Hold => {}
             }
         }
     }
 
     /// Makes `n` empty blocks for pool `i`; false when one could not be made.
-    fn fill(&self, i: usize, class: HeapKind, category: HeapCategory, block_bytes: u64, n: u32) -> bool {
+    pub(super) fn fill(&self, i: usize, class: HeapKind, category: HeapCategory, block_bytes: u64, n: u32) -> bool {
         for _ in 0..n {
+            // The memory a refused request is giving back is not for spares.
+            if self.refusal_to_tell() {
+                return false;
+            }
             let made = timed!(super::RESERVE_CREATE_TIME, self.create_block(class, category, block_bytes, Backing::Pooled));
             match made {
                 Ok(block) => {
@@ -340,28 +362,16 @@ impl Allocator {
         true
     }
 
-    /// Gives every pool's empty blocks back, the spares too, and answers their
-    /// bytes: a heap could not be made. For any thread that holds no pool.
-    pub(super) fn give_back_now(&self) -> u64 {
-        self.free_retired();
-        let mut given = 0;
-        for i in 0..self.pool_count() {
-            let key = pool_key(i);
-            let bytes = pool_block_bytes(self.block_bytes(), key);
-            let empty = self.pool(i).empty_blocks();
-            self.trim(i, key.0, bytes, empty);
-            given += bytes * u64::from(empty);
-        }
-        given
-    }
-
-    fn trim(&self, i: usize, class: HeapKind, block_bytes: u64, n: u32) {
-        for _ in 0..n {
-            let Some(block) = self.pool(i).take_empty() else { return };
-            self.account_destroy(class, pool_key(i).1, block_bytes);
+    /// Gives back up to `n` empty blocks of pool `i`; answers how many.
+    pub(super) fn trim(&self, i: usize, block_bytes: u64, n: u32) -> u32 {
+        let (class, category, _) = pool_key(i);
+        for gone in 0..n {
+            let Some(block) = self.pool(i).take_empty() else { return gone };
+            self.account_destroy(class, category, block_bytes);
             count!(super::RESERVE_TRIM, block_bytes);
             drop(block);
         }
+        n
     }
 }
 

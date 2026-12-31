@@ -182,6 +182,12 @@ fn head(s: &mut Sheet<'_>, f: &Figures, version: &str) {
     }
     let end = s.left(PAD - 2.0, 75.0, HUGE, &text, TEXT);
     s.left(end + 8.0, 75.0, TITLE, "FPS", DIM);
+    // With Frame Generation: the large figure is the game's own rate.
+    if let Some(shown) = f.frames.shown {
+        s.left(end + 8.0, 59.0, SMALL, "real", DIM);
+        let from = s.right(RIGHT, 52.0, SMALL, " displayed", DIM);
+        s.value(from, 52.0, TITLE, format_args!("{shown:.0}"), TEXT);
+    }
     if let Some((pad, low)) = f.pad.map(pad_line) {
         s.right(RIGHT, 75.0, SMALL, &pad, if low { WARN } else { DIM });
     }

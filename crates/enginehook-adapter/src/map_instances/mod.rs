@@ -46,6 +46,10 @@ const INSTANCE: usize = 64;
 /// The title's handle has 17 bits of index, the last value meaning "none".
 const OBJECTS: usize = 0x1_FFFF;
 
+/// Object pool: bytes of an element, and how many it has room for.
+const POOL_STRIDE: usize = 0x08;
+const POOL_COUNT: usize = 0x0C;
+
 /// Fire node: handle of its object; element count of its own instance fires.
 const NODE_OBJECT: usize = 0x270;
 const NODE_FIRES: usize = 0x238;
@@ -103,18 +107,24 @@ impl Marks {
     }
 }
 
-/// The title's object pool: first element and element size.
+/// The title's object pool: first element, element size and how many elements
+/// it has room for.
 #[derive(Clone, Copy, Debug)]
 struct Pool {
     first: usize,
     stride: usize,
+    count: usize,
 }
 
 impl Pool {
-    /// The object's number, as the title's own mark computes it.
+    /// The object's number, as the title's own mark computes it; `None` for
+    /// what is no element. The mark does not ask, so the end of the pool counts
+    /// here: other memory may lie a whole number of elements behind it.
     fn number(self, object: usize) -> Option<usize> {
         let at = object.checked_sub(self.first)?;
-        (self.stride != 0 && at.is_multiple_of(self.stride) && at / self.stride < OBJECTS).then(|| at / self.stride)
+        (self.stride != 0 && at.is_multiple_of(self.stride))
+            .then(|| at / self.stride)
+            .filter(|&number| number < self.count.min(OBJECTS))
     }
 }
 
@@ -189,7 +199,11 @@ fn pool() -> Pool {
     // pool is live whenever an object is.
     unsafe {
         let pool = read::<usize>(POOL.load(Ordering::Acquire), 0);
-        Pool { first: read(pool, 0), stride: read::<u32>(pool, 8) as usize }
+        Pool {
+            first: read(pool, 0),
+            stride: read::<u32>(pool, POOL_STRIDE) as usize,
+            count: read::<u32>(pool, POOL_COUNT) as usize,
+        }
     }
 }
 

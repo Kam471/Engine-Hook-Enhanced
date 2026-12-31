@@ -6,8 +6,9 @@
 //! backend, and the crate has no Windows crate behind it. The base services
 //! every crate shares live here too and do reach the host: the stop writer
 //! ([`sink`]), the watchdog thread ([`watchdog`]), the privacy filter's file
-//! write ([`privacy`]), the screen sample ([`screen`]) and the keep-awake
-//! call ([`awake`]).
+//! write ([`privacy`]), the screen sample ([`screen`]), the keep-awake
+//! call ([`awake`]) and the wait for memory Windows could not promise at once
+//! ([`commit_wait`]).
 
 #![deny(clippy::undocumented_unsafe_blocks)]
 
@@ -15,6 +16,7 @@ pub mod accel;
 pub mod awake;
 pub mod boot_step;
 pub mod category;
+pub mod commit_wait;
 pub mod descriptor;
 pub mod display;
 pub mod durable;

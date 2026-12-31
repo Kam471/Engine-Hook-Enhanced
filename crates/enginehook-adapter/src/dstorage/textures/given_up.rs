@@ -271,7 +271,12 @@ fn make(owner: &DeviceOwner, shrink: &Shrink) -> Result<Option<Replacement>, Ref
 pub(super) fn copy_levels(owner: &DeviceOwner, shrink: &Shrink, key: Key) -> Result<(), Refusal> {
     let up = &shrink.up;
     let from = Current { raw: up.raw, key: shrink.key, top: up.from };
-    residency::retain(owner, from, key, up.top, up.want, u32::from(up.plan.shape.mips))?;
+    let mips = u32::from(up.plan.shape.mips);
+    // Levels still being read into the longer one: this worker may wait.
+    for ticket in residency::standing(owner, shrink.key, tail_mask(up.want, mips))?.map(|s| s.coming).unwrap_or_default() {
+        ticket.wait();
+    }
+    residency::retain(owner, from, key, up.top, up.want, mips)?;
     let content = owner.book().with(shrink.key, |host, _| match host {
         HostResource::Texture(t) => t.resident().content(),
         _ => None,
@@ -458,8 +463,9 @@ pub(crate) fn rows() -> Vec<CacheReading> {
     let book = owner.book();
     let (textures, in_flight) = book.given_up_len();
     let note = format!("replacements={in_flight} waiting={}", book.made_len());
+    let small = format!("small={} small_bytes={}", book.retained_small_len(), book.retained_small_bytes());
     vec![
-        CacheReading { name: "retained", count: book.retained_len() as u64, bytes: book.retained_bytes(), note: String::new() },
+        CacheReading { name: "retained", count: book.retained_len() as u64, bytes: book.retained_bytes(), note: small },
         CacheReading { name: "given-up", count: textures as u64, bytes: book.given_up_bytes(), note },
     ]
 }

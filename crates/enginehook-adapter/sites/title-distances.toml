@@ -1,0 +1,346 @@
+# Site table of the seam policy/title-distances.
+
+format = 1
+
+[image]
+blake3 = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93"
+sha256 = "e95020b2fa4a721db3df59fdecf75621730ac559d8835252f6c3b658d5a08993"
+size = 120181760
+
+[[site]]
+seam = "policy/title-distances"
+name = "fill_call"
+rva = 0x1df508e
+bytes = "e84d9e1004"
+blake3 = "d4aafe9cd1cce0d589105140464ccdaafb11b04b528ce4f80f5df828b3985adb"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "fill-call"
+
+[[site]]
+seam = "policy/title-distances"
+name = "table_store"
+rva = 0x5efeef6
+bytes = "890584f12504"
+blake3 = "85c9b3cec5d13e3339246368b00cfb76c3d435b29706475e954c0e5533b14e40"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "table-store"
+
+[[site]]
+seam = "policy/title-distances"
+name = "fill_1"
+rva = 0x5efeee0
+bytes = "c5fa100da4800c00c4e27d1805e77f0c00b80000803f890584f12504c5f828d1c5f8130580f12504c5f81105a4f125048905aef1250484c97508"
+blake3 = "2c482aca0776a294c163c5b0f5314de8e44392bf15dcc140ca0dbe7b38cd123f"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "fill"
+
+[[site]]
+seam = "policy/title-distances"
+name = "fill_2"
+rva = 0x5efef1a
+bytes = "c5fa101576800c00c5fa1115b2f12504c5fa1015aa7f0c007506c5f828daeb08c5fa101d4ebf2500c5fa111d7ef12504c5f96ed9c4e279182535800c00"
+blake3 = "d177549af765fb574d62c9c893f2a821c4595c5ec7e36ccd5b687fe36de60c8a"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "fill"
+
+[[site]]
+seam = "policy/title-distances"
+name = "fill_3"
+rva = 0x5efef57
+bytes = "c5fb102d81ab2700c4e27978dbc5e172f31fc4e3594a254dab270030c5d8c6e454c5f811254cf12504c5fb102588852700890552f12504"
+blake3 = "96aaf5df8197713f75848a9aea23bc25ec2176daef4e359d9bd7d45df30b0fa9"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "fill"
+
+[[site]]
+seam = "policy/title-distances"
+name = "fill_4"
+rva = 0x5efef8e
+bytes = "c4e3594a2538ab270030c5fa112558f12504c5f813253cf12504c4e2791825df7f0c00c70531f125040000003fc4e3514adc30c5f8131d27f12504"
+blake3 = "25bf64c5be9b7201024002ba66b9ccfde3a73f4d76eacdd565b489a61acff16c"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "fill"
+
+[[site]]
+seam = "policy/title-distances"
+name = "fill_5"
+rva = 0x5efefc9
+bytes = "89052df125047504c5f828d1c5fa1115b3f02504c5fc1105aff02504c5f877c3"
+blake3 = "8e86df236ac630686852739b19161c5b0a85be77685ab10959bc27d22a6f7a1e"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "fill"
+
+[[site]]
+seam = "policy/title-distances"
+name = "read_grass"
+rva = 0x3e57540
+bytes = "c5fa1005486b3006"
+blake3 = "67acfe1d4348a69a0705c239d3d988cc21a10beec0884194b12756c7852a80d7"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "read"
+entry = 0x10
+
+[[site]]
+seam = "policy/title-distances"
+name = "read_terrain_hd"
+rva = 0x3e57645
+bytes = "c5fc10057b6a3006"
+blake3 = "4899289d40411cf6020b63e3ed1cacc4162311c6528e23093f099c771218c9fb"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "read"
+entry = 0x48
+
+[[site]]
+seam = "policy/title-distances"
+name = "read_environment_lod"
+rva = 0x3e57684
+bytes = "c5f810055c6a3006"
+blake3 = "0762cca20f03b84b8b952e99fcce0fc9c389f91edf8a3d8692acafdb550c3bd8"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "read"
+entry = 0x68
+
+[[site]]
+seam = "policy/title-distances"
+name = "read_environment_orphan_hd"
+rva = 0x3e57591
+bytes = "c5fb10055f6b3006"
+blake3 = "83677d5f08712442d90c4b0ee77ce0488d7b73f3acae48f7ef7f2e1d32b6cac1"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "read"
+entry = 0x78
+
+[[site]]
+seam = "policy/title-distances"
+name = "small_grass"
+rva = 0x5fc6edc
+bytes = "0000003f00000000"
+blake3 = "34847092e65ae956357033b4cdd331ac45969afa163d9decbb1231801183c679"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "level"
+entry = 0x10
+
+[[site]]
+seam = "policy/title-distances"
+name = "small_terrain_hd"
+rva = 0x615ae90
+bytes = "9a99993eb4a29139"
+blake3 = "21d99c9ffa75ca0c10c48cb735856f0569ef143a3b66e4f3c0f42048f06bad17"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "level"
+entry = 0x48
+
+[[site]]
+seam = "policy/title-distances"
+name = "small_terrain_lod"
+rva = 0x6179ac0
+bytes = "9a99193fcdcccc3e"
+blake3 = "7e6ea905cfd10b59c42d1c8afaa25f32f555b401e28ca229bf9c1b89a4e1eeca"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "level"
+entry = 0x4c
+
+[[site]]
+seam = "policy/title-distances"
+name = "small_terrain_slod1"
+rva = 0x6179ac4
+bytes = "cdcccc3e00000000"
+blake3 = "38b92c441d182b74ef1064a37e6efd9112c0c2288dd0b4f4d730361245e1c2ba"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "level"
+entry = 0x50
+
+[[site]]
+seam = "policy/title-distances"
+name = "small_terrain_slod2"
+rva = 0x6179ac4
+bytes = "cdcccc3e00000000"
+blake3 = "38b92c441d182b74ef1064a37e6efd9112c0c2288dd0b4f4d730361245e1c2ba"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "level"
+entry = 0x54
+
+[[site]]
+seam = "policy/title-distances"
+name = "small_terrain_slod3"
+rva = 0x6179ac4
+bytes = "cdcccc3e00000000"
+blake3 = "38b92c441d182b74ef1064a37e6efd9112c0c2288dd0b4f4d730361245e1c2ba"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "level"
+entry = 0x58
+
+[[site]]
+seam = "policy/title-distances"
+name = "small_terrain_orphan_hd"
+rva = 0x5fc6f8c
+bytes = "cdcc4c3fcdcccc3e"
+blake3 = "4e331a786baf9e808a5aa0ac9e63469c77b67534b3620649a4a72908eb9687fe"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "level"
+entry = 0x5c
+
+[[site]]
+seam = "policy/title-distances"
+name = "small_environment_hd"
+rva = 0x6179ad0
+bytes = "3333333f0000003f"
+blake3 = "c291a02340183352ba6e326c1ea827be0c44e04d4f27897c0ee7e981effec8d5"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "level"
+entry = 0x64
+
+[[site]]
+seam = "policy/title-distances"
+name = "small_environment_lod"
+rva = 0x6179ad4
+bytes = "0000003f00000000"
+blake3 = "34847092e65ae956357033b4cdd331ac45969afa163d9decbb1231801183c679"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "level"
+entry = 0x68
+
+[[site]]
+seam = "policy/title-distances"
+name = "small_environment_slod2"
+rva = 0x5fc6f90
+bytes = "cdcccc3e83f9223e"
+blake3 = "5b7028be192515d91fbf4bceb34dd1b77fa93a55d7d01c022caa1d107bf49f55"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "level"
+entry = 0x70
+
+[[site]]
+seam = "policy/title-distances"
+name = "small_environment_slod3"
+rva = 0x5fc6f90
+bytes = "cdcccc3e83f9223e"
+blake3 = "5b7028be192515d91fbf4bceb34dd1b77fa93a55d7d01c022caa1d107bf49f55"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "level"
+entry = 0x74
+
+[[site]]
+seam = "policy/title-distances"
+name = "small_environment_orphan_hd"
+rva = 0x6179ad0
+bytes = "3333333f0000003f"
+blake3 = "c291a02340183352ba6e326c1ea827be0c44e04d4f27897c0ee7e981effec8d5"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "level"
+entry = 0x78

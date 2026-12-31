@@ -14,7 +14,7 @@ fn pad(ui: &mut Ui, presses: &[Press]) -> Do {
 
 fn ready(ui: &mut Ui) {
     ui.app.game = State::Found("1.0");
-    ui.app.room = Some(Room { converted: true, stored: 0, free: None });
+    ui.app.room = Some(Room { streams: false, converted: true, stored: 0, free: None });
 }
 
 /// A window's state whose data folder is a new one.
@@ -32,6 +32,10 @@ fn click(ui: &mut Ui, id: Id) -> Do {
     let (x, y) = (area.x + 3, area.y + 3);
     ui.press(x, y);
     ui.release(x, y)
+}
+
+fn tile(at: usize) -> Id {
+    Id::Achievements(achievements::Press::Tile(at))
 }
 
 #[test]
@@ -78,8 +82,16 @@ fn the_keyboard_alone_changes_a_setting_and_comes_back() {
     let (_dir, mut ui) = ui();
     ui.focus = Some(Id::Tab(Page::Play));
     ui.key(vk::VK_DOWN, false);
-    assert_eq!((ui.focus, ui.page), (Some(Id::Find), Page::Play), "the search field is on the way");
-    for group in 0..=3 {
+    assert_eq!((ui.focus, ui.page), (Some(Id::Tab(Page::Mods)), Page::Mods));
+    ui.key(vk::VK_DOWN, false);
+    assert_eq!((ui.focus, ui.page), (Some(Id::Tab(Page::Achievements)), Page::Achievements));
+    ui.key(vk::VK_RIGHT, false);
+    assert_eq!(ui.focus, Some(tile(0)));
+    ui.key(vk::VK_LEFT, false);
+    assert_eq!((ui.focus, ui.page), (Some(Id::Tab(Page::Achievements)), Page::Achievements));
+    ui.key(vk::VK_DOWN, false);
+    assert_eq!((ui.focus, ui.page), (Some(Id::Find), Page::Achievements), "the search field is on the way");
+    for group in 0..=4 {
         ui.key(vk::VK_DOWN, false);
         assert_eq!((ui.focus, ui.page, ui.group), (Some(Id::Group(group)), Page::Settings, group), "a theme shows as the rail reaches it");
     }
@@ -102,8 +114,8 @@ fn the_list_scrolls_with_the_wheel_and_after_the_focus() {
     ui.show_page(Page::Settings, 1);
     ui.focus = Some(Id::Row(0));
     ui.key(vk::VK_UP, false);
-    let last_row = groups(false)[1].items.len() - 1;
-    assert!(ui.scroll > 0 && ui.focus == Some(Id::Row(last_row)), "round to the last row");
+    let last_row = row_of(&ui, Field::Speed(enginehook_settings::speed::SpeedKnob::FilmGrain));
+    assert!(ui.scroll > 0 && ui.focus == Some(last_row), "round to the last row that can be set");
     let (area, _) = ui.scene().list.unwrap();
     let last = ui.scene().find(ui.focus.unwrap()).unwrap();
     assert!(last.area.bottom() <= area.bottom());
@@ -126,16 +138,17 @@ fn a_preparation_leaves_only_stop_and_a_skip_where_it_is_allowed() {
     use super::super::session::Session;
     use crate::progress::{PIPELINES, SHADERS, Snapshot};
     let (_dir, mut ui) = ui();
-    let at = |stage, step| Snapshot { stage, step, name: "a".into(), index: 0, count: 1, done: 1, total: 2, seconds: 3 };
+    let at = |stage, step| Snapshot { stage, step, name: "a".into(), index: 0, count: 1, done: 1, total: 2, seconds: 3, note: None };
     ui.app.preparing = Some(Session::pretend(Some(at(SHADERS, 2)), None));
-    assert_eq!(ui.scene().targets.iter().map(|t| t.id).collect::<Vec<_>>(), [Id::Stop]);
+    let own = |id: &Id| matches!(id, Id::Why | Id::Share(_));
+    assert_eq!(ui.scene().targets.iter().map(|t| t.id).filter(|id| !own(id)).collect::<Vec<_>>(), [Id::Stop]);
     assert_eq!(ui.key(vk::VK_ESCAPE, false), Some(Do::Nothing), "only the button stops it");
     ui.app.preparing = Some(Session::pretend(Some(at(PIPELINES, 3)), None));
     click(&mut ui, Id::Skip);
     let session = ui.app.preparing.as_ref().unwrap();
     assert!(session.skipped() && !session.stopping());
-    ui.key(vk::VK_TAB, false);
-    assert_eq!(ui.focus, Some(Id::Stop), "Skip counts once");
+    assert!(!ui.scene().find(Id::Skip).unwrap().enabled, "Skip counts once");
+    ui.focus = Some(Id::Stop);
     ui.key(vk::VK_RETURN, false);
     assert!(ui.app.preparing.as_ref().unwrap().stopping());
     assert!(!ui.scene().find(Id::Stop).unwrap().enabled);
@@ -145,7 +158,7 @@ fn a_preparation_leaves_only_stop_and_a_skip_where_it_is_allowed() {
 fn the_driver_cache_is_offered_only_when_it_has_grown_and_asks_first() {
     let (_dir, mut ui) = ui();
     ui.app.game = State::Found("1.0");
-    ui.app.room = Some(Room { converted: true, stored: 0, free: None });
+    ui.app.room = Some(Room { streams: false, converted: true, stored: 0, free: None });
     ui.show_page(Page::Play, 0);
     assert!(ui.scene().find(Id::CleanCache).is_none(), "nothing to free");
     ui.app.driver_cache.frees = 256 << 20;
@@ -162,16 +175,40 @@ fn the_driver_cache_is_offered_only_when_it_has_grown_and_asks_first() {
     assert_eq!(click(&mut ui, Id::CleanNow), Do::Start(Kind::Clean));
 }
 
+/// The files first, the driver's cache when they are done.
+#[test]
+fn the_files_are_packed_again_only_after_a_second_yes_and_with_room() {
+    let (_dir, mut ui) = ui();
+    ui.app.game = State::Found("1.0");
+    ui.app.room = Some(Room { converted: true, stored: 0, free: Some(400 << 30), streams: false });
+    ui.app.driver_cache.frees = 256 << 20;
+    ui.show_page(Page::Play, 0);
+    assert!(ui.scene().find(Id::Repack).is_none() && ui.scene().find(Id::CleanCache).is_some());
+    ui.app.repack.left = Some(super::super::repack::tests::whole());
+    assert!(ui.scene().find(Id::RepackNow).is_none() && ui.scene().find(Id::CleanCache).is_none());
+    click(&mut ui, Id::Repack);
+    assert_eq!(ui.focus, Some(Id::RepackNot), "the safe answer first");
+    click(&mut ui, Id::RepackNot);
+    click(&mut ui, Id::Repack);
+    ui.show_page(Page::Settings, 0);
+    ui.show_page(Page::Play, 0);
+    assert!(ui.scene().find(Id::RepackNow).is_none(), "the question goes with the page");
+    click(&mut ui, Id::Repack);
+    assert_eq!(click(&mut ui, Id::RepackNow), Do::Start(Kind::Repack));
+    ui.app.room = Some(Room { converted: true, stored: 0, free: Some(9 << 30), streams: false });
+    assert!(ui.scene().find(Id::RepackNow).is_none() && ui.scene().find(Id::Repack).is_none(), "no room");
+}
+
 #[test]
 fn old_shaders_go_only_after_a_second_yes() {
     let (_dir, mut ui) = ui();
     ui.app.shaders.sets = Some(Ok(enginehook_d3d12::pipeline::ShaderSets { current: 1, old: 1, old_list: false, old_bytes: 1 }));
-    ui.show_page(Page::Settings, 6);
+    ui.show_page(Page::Settings, 7);
     assert!(ui.scene().find(Id::DeleteOld).is_none());
     click(&mut ui, Id::OldShaders);
     assert_eq!(ui.focus, Some(Id::KeepOld));
     ui.show_page(Page::Play, 0);
-    ui.show_page(Page::Settings, 6);
+    ui.show_page(Page::Settings, 7);
     assert!(ui.scene().find(Id::DeleteOld).is_none(), "the question goes with the page");
     click(&mut ui, Id::OldShaders);
     click(&mut ui, Id::KeepOld);
@@ -205,14 +242,50 @@ fn a_key_is_bound_from_its_row_and_goes_to_the_file() {
     ui.key(vk::VK_RETURN, false);
     ui.take_key(Some(5));
     assert_eq!((value(&ui).as_str(), &ui.app.notice), ("Mouse4", &None));
-    let text = std::fs::read_to_string(dir.path().join("data").join(enginehook_host::layout::KEYS)).unwrap();
+    let text = std::fs::read_to_string(dir.path().join("data/settings").join(enginehook_host::layout::KEYS)).unwrap();
     assert!(Bindings::parse(&text).0.keys(Action::Y).contains(5));
     ui.focus = Some(Id::Row(row));
+    ui.key(vk::VK_DELETE, false);
+    assert_eq!(value(&ui), before);
+    // Once more takes the key away, as the row's button does.
+    ui.follow();
+    click(&mut ui, Id::Reset(row));
+    assert_eq!(value(&ui), "No key");
     ui.key(vk::VK_DELETE, false);
     assert_eq!(value(&ui), before);
     ui.key(vk::VK_RETURN, false);
     ui.show_page(Page::Play, 0);
     assert!(!ui.waits_for_key(), "another page asks nothing");
+}
+
+/// The program's own keys are at the end of the same list.
+#[test]
+fn the_programs_own_keys_have_rows_and_the_helps_name_those_in_force() {
+    use super::super::pads::{CONTROLS, FULLSCREEN, MOUSE_SPEED};
+    use enginehook_keys::bindings::{ACTIONS, Action, GAME_ACTIONS};
+    let (_dir, mut ui) = ui();
+    let keys = groups(false).iter().position(|g| g.name == "Keys").unwrap();
+    let items = &groups(false)[keys].items;
+    assert_eq!(items.len(), ACTIONS.len() + 1);
+    assert!(matches!(items[GAME_ACTIONS.len()], Item::Heading("EngineHook's own")));
+    let camera = Item::Pad(CONTROLS.iter().find(|o| o.key == "ENGINEHOOK_VEHICLE_AUTO_CENTER").unwrap());
+    let speed = Item::Pad(CONTROLS.iter().find(|o| o.key == MOUSE_SPEED).unwrap());
+    let screen = Item::Pad(&FULLSCREEN);
+    let display = Item::Setting(Field::PerfOverlay);
+    let helps = |ui: &Ui| [camera, speed, screen, display].map(|item| item.help(&ui.app));
+    let ends = |helps: &[String; 4], ends: [&str; 4]| helps.iter().zip(ends).all(|(help, end)| help.ends_with(end));
+    let first = helps(&ui);
+    assert!(ends(&first, ["F7 changes it in game", "LeftBracket and RightBracket change it in game", "In game: F11, Alt+Enter", "F9 changes it in game"]), "{first:?}");
+    ui.app.set_key(Action::PerformanceDisplay, Some(0x24));
+    for action in [Action::VehicleCamera, Action::MouseSlower, Action::FullScreen, Action::SettingsMenu] {
+        ui.app.set_key(action, None);
+        assert_eq!(Item::Key(action).value(&ui.app), "No key");
+    }
+    let now = helps(&ui);
+    assert!(ends(&now, ["by itself", "RightBracket changes it in game", "programs at once", "Home changes it in game"]), "{now:?}");
+    // Keyboard and mouse off: these work all the same, the game's do not.
+    ui.app.pads.set("ENGINEHOOK_MNK", Some("0"));
+    assert!(Item::Key(Action::SettingsMenu).locked(&ui.app).is_none() && Item::Key(Action::A).locked(&ui.app).is_some());
 }
 
 fn row_of(ui: &Ui, field: Field) -> Id {
@@ -222,6 +295,47 @@ fn row_of(ui: &Ui, field: Field) -> Id {
 
 fn title(key: &str) -> Field {
     Field::Title(enginehook_settings::knobs::by_key(key).unwrap())
+}
+
+#[test]
+fn a_resolution_of_the_players_own_is_typed_in_its_row() {
+    let (_dir, mut ui) = ui();
+    ui.show_page(Page::Settings, 0);
+    let row = ui.listed().unwrap().items.iter().position(|i| matches!(i, Item::OwnSize)).unwrap();
+    let write = |ui: &mut Ui, text: &str| {
+        ui.focus = Some(Id::Row(row));
+        ui.key(vk::VK_RETURN, false);
+        for letter in text.chars() {
+            assert!(ui.key(u16::from(letter.to_ascii_uppercase() as u8), false).is_none(), "it becomes a letter");
+            assert_eq!(ui.letter(letter), Some(Do::Draw));
+        }
+    };
+    let size = |ui: &Ui| ui.app.settings_or_default().wide.key();
+    write(&mut ui, "3840 X19201");
+    ui.key(vk::VK_BACK, false);
+    ui.letter('0');
+    ui.key(vk::VK_RETURN, false);
+    assert_eq!((&*size(&ui), &ui.app.notice, ui.find.as_str()), ("3840x1920", &None, ""));
+    assert_eq!(file::load(&ui.app.settings_path().unwrap()).unwrap().wide.size(), Some((3840, 1920)));
+    // One that cannot be is refused with its reason, Esc and nothing typed leave all as it was.
+    write(&mut ui, "3840x1921");
+    ui.key(vk::VK_RETURN, false);
+    assert!(ui.app.notice.as_ref().is_some_and(|n| n.bad && n.text.contains("even")));
+    write(&mut ui, "2560x1080");
+    ui.key(vk::VK_ESCAPE, false);
+    write(&mut ui, "");
+    ui.key(vk::VK_RETURN, false);
+    assert_eq!(size(&ui), "3840x1920");
+    // A click elsewhere takes it, as the path field does.
+    write(&mut ui, "2560x1080");
+    click(&mut ui, Id::Group(1));
+    assert_eq!((&*size(&ui), ui.group), ("2560x1080", 1));
+    ui.show_page(Page::Settings, 0);
+    ui.focus = Some(Id::Row(row));
+    ui.key(vk::VK_DELETE, false);
+    assert_eq!(size(&ui), "off");
+    pad(&mut ui, &[Press::Accept]);
+    assert!(ui.open.is_some() && ui.types.is_none(), "a pad gets the list");
 }
 
 #[test]
@@ -310,7 +424,7 @@ fn the_advanced_page_warns_resets_only_itself_and_opens_what_is_not_supported() 
     let (_dir, mut ui) = ui();
     let settings = ui.app.settings.as_mut().unwrap();
     let index = |field| if let Field::Title(index) = field { index } else { unreachable!() };
-    let (hair, risky) = (index(title("hair")), index(title("motion_blur")));
+    let (hair, risky) = (index(title("hair")), index(title("taa")));
     (settings.title[hair], settings.title[risky]) = (Some(1), Some(0));
     ui.show_page(Page::Settings, 2);
     let deed = |ui: &Ui, deed| Id::Deed(ui.listed().unwrap().items.iter().position(|i| matches!(i, Item::Deed(d) if *d == deed)).unwrap());
@@ -325,7 +439,7 @@ fn the_advanced_page_warns_resets_only_itself_and_opens_what_is_not_supported() 
     ui.key(vk::VK_RETURN, false);
     assert!(ui.listed().unwrap().items.len() > closed);
     let before = ui.app.settings_or_default().clone();
-    let row = row_of(&ui, title("textures"));
+    let row = row_of(&ui, title("surface_relief"));
     assert!(!ui.scene().find(row).unwrap().enabled);
     ui.focus = Some(row);
     for key in [vk::VK_RIGHT, vk::VK_RETURN, vk::VK_DELETE] {
@@ -336,9 +450,75 @@ fn the_advanced_page_warns_resets_only_itself_and_opens_what_is_not_supported() 
 }
 
 #[test]
+fn a_key_held_down_does_not_answer_what_it_asked() {
+    let (_dir, mut ui) = ui();
+    let Field::Title(index) = title("taa") else { unreachable!() };
+    ui.app.settings.as_mut().unwrap().title[index] = Some(0);
+    ui.show_page(Page::Settings, 2);
+    let reset = ui.listed().unwrap().items.iter().position(|i| matches!(i, Item::Deed(Deed::ResetAdvanced))).unwrap();
+    for key in [vk::VK_RETURN, vk::VK_SPACE] {
+        ui.go(Some(Id::Deed(reset)));
+        ui.key(key, false);
+        for _ in 0..40 {
+            assert!(matches!(ui.key_held(key, false), Some(Do::Nothing)));
+        }
+        assert_eq!(ui.app.settings_or_default().title[index], Some(0), "held");
+        assert_eq!(ui.sure, Some(reset), "it still asks");
+        ui.key(vk::VK_DOWN, false);
+        ui.sure = None;
+    }
+    ui.go(Some(Id::Deed(reset)));
+    ui.key(vk::VK_RETURN, false);
+    ui.key(vk::VK_RETURN, false);
+    assert_eq!(ui.app.settings_or_default().title[index], None, "pressed again");
+    // The arrows go on while held, and Space writes in the search field.
+    let at = ui.focus;
+    ui.key_held(vk::VK_DOWN, false);
+    assert_ne!(ui.focus, at);
+    ui.go(Some(Id::Find));
+    assert!(ui.key_held(vk::VK_SPACE, false).is_none());
+}
+
+#[test]
+fn a_row_that_is_not_available_keeps_what_it_holds() {
+    let (_dir, mut ui) = ui();
+    let settings = ui.app.settings.as_mut().unwrap();
+    settings.upscaler = enginehook_settings::model::Upscaler::Rockstar;
+    settings.render_scale = 50;
+    // A value the table does not take any more.
+    let Field::Title(index) = title("surface_relief") else { unreachable!() };
+    settings.title[index] = Some(1);
+    let before = settings.clone();
+    for (group, field) in [(0, Field::RenderScale), (0, Field::Fsr4Model), (2, title("surface_relief"))] {
+        ui.unsupported = true;
+        ui.show_page(Page::Settings, group);
+        let row = row_of(&ui, field);
+        let item = Item::Setting(field);
+        assert!(item.locked(&ui.app).is_some() && !ui.scene().find(row).unwrap().enabled, "{field:?}");
+        ui.focus = Some(row);
+        for key in [vk::VK_LEFT, vk::VK_RIGHT, vk::VK_RETURN, vk::VK_DELETE] {
+            ui.focus = Some(row);
+            ui.key(key, false);
+        }
+        for press in [Press::Way(Way::Right), Press::Accept, Press::Fourth] {
+            ui.focus = Some(row);
+            pad(&mut ui, &[press]);
+        }
+        let Id::Row(at) = row else { unreachable!() };
+        for id in [row, Id::Less(at), Id::More(at), Id::Reset(at)] {
+            ui.act(id);
+        }
+        assert_eq!(*ui.app.settings_or_default(), before, "{field:?}");
+    }
+}
+
+#[test]
 fn a_row_decided_by_a_setting_of_ours_leads_there_and_a_topic_scrolls() {
     let (_dir, mut ui) = ui();
-    ui.show_page(Page::Settings, 1);
+    ui.show_page(Page::Settings, 2);
+    let more = ui.listed().unwrap().items.iter().position(|i| matches!(i, Item::Deed(Deed::Unsupported))).unwrap();
+    ui.go(Some(Id::Deed(more)));
+    ui.key(vk::VK_RETURN, false);
     ui.go(Some(row_of(&ui, title("frame_rate_limit"))));
     ui.key(vk::VK_RETURN, false);
     assert_eq!((ui.group, ui.focus), (0, Some(row_of(&ui, Field::FpsCap))));
@@ -380,12 +560,16 @@ fn a_pad_alone_goes_from_play_to_a_setting_changes_it_and_comes_back_level_by_le
     pad(&mut ui, &[LEFT]);
     assert_eq!(ui.focus, Some(Id::Tab(Page::Play)), "left of the page is the rail");
     pad(&mut ui, &[DOWN]);
+    assert_eq!((ui.focus, ui.page), (Some(Id::Tab(Page::Mods)), Page::Mods));
+    pad(&mut ui, &[DOWN]);
+    assert_eq!((ui.focus, ui.page), (Some(Id::Tab(Page::Achievements)), Page::Achievements));
+    pad(&mut ui, &[DOWN]);
     assert_eq!((ui.focus, ui.page), (Some(Id::Group(0)), Page::Settings), "a pad writes nothing: the search field is passed by");
     pad(&mut ui, &[DOWN, RIGHT]);
     assert_eq!((ui.group, ui.focus), (1, Some(Id::Row(0))));
     // A list: open, down, choose.
-    pad(&mut ui, &[Press::Back, DOWN, DOWN, RIGHT]);
-    assert_eq!((ui.group, ui.focus), (3, Some(Id::Row(0))));
+    pad(&mut ui, &[Press::Back, DOWN, DOWN, DOWN, RIGHT]);
+    assert_eq!((ui.group, ui.focus), (4, Some(Id::Row(0))));
     pad(&mut ui, &[Press::Accept]);
     assert!(ui.open.is_some());
     pad(&mut ui, &[Press::Back]);
@@ -396,7 +580,7 @@ fn a_pad_alone_goes_from_play_to_a_setting_changes_it_and_comes_back_level_by_le
     assert_eq!(ui.app.settings_or_default().language, Language::Auto, "the fourth button gives the default back");
     // Back: the rail, Play, and there it stays: a pad never closes the window.
     pad(&mut ui, &[Press::Back]);
-    assert_eq!((ui.focus, ui.page), (Some(Id::Group(3)), Page::Settings));
+    assert_eq!((ui.focus, ui.page), (Some(Id::Group(4)), Page::Settings));
     pad(&mut ui, &[Press::Back]);
     assert_eq!((ui.focus, ui.page), (Some(Id::Tab(Page::Play)), Page::Play));
     assert_eq!(pad(&mut ui, &[Press::Back]), Do::Draw);
@@ -406,7 +590,7 @@ fn a_pad_alone_goes_from_play_to_a_setting_changes_it_and_comes_back_level_by_le
 #[test]
 fn a_pad_steps_a_row_with_left_and_right_and_reaches_every_row() {
     let (_dir, mut ui) = ui();
-    pad(&mut ui, &[Press::Next, RIGHT]);
+    pad(&mut ui, &[Press::Next, Press::Next, Press::Next, RIGHT]);
     let field = row_of(&ui, Field::FpsCap);
     assert_eq!(ui.focus, Some(field));
     let before = ui.app.settings_or_default().fps_cap;
@@ -429,14 +613,69 @@ fn a_pad_steps_a_row_with_left_and_right_and_reaches_every_row() {
 }
 
 #[test]
+fn a_pad_goes_through_the_achievements_and_the_list_follows() {
+    let (_dir, mut ui) = ui();
+    ui.show_page(Page::Achievements, 0);
+    ui.focus = Some(Id::Tab(Page::Achievements));
+    pad(&mut ui, &[RIGHT]);
+    let mut at = 0;
+    while let Some(next) = achievements::page::beside(at, Way::Down) {
+        pad(&mut ui, &[DOWN]);
+        at = next;
+        let shown = ui.scene().find(tile(at)).unwrap();
+        assert_eq!((ui.focus, shown.shown), (Some(tile(at)), shown.area), "the whole tile shows");
+    }
+    assert!(ui.scroll > 0);
+    pad(&mut ui, &[DOWN]);
+    assert_eq!(ui.focus, Some(tile(at)), "the list has an end");
+    assert_eq!(pad(&mut ui, &[Press::Accept]), Do::Draw, "nothing to press");
+    pad(&mut ui, &[Press::Back]);
+    assert_eq!((ui.focus, ui.page), (Some(Id::Tab(Page::Achievements)), Page::Achievements), "back to the rail");
+}
+
+#[test]
+fn the_hidden_achievements_are_shown_after_a_question_only() {
+    use achievements::Press::{Hidden, Keep, Show, Tile};
+    let (_dir, mut ui) = ui();
+    let shown = |ui: &Ui| ui.app.settings.as_ref().unwrap().show_hidden_achievements;
+    let at = |press| Some(Id::Achievements(press));
+    ui.show_page(Page::Achievements, 0);
+    ui.focus = at(Tile(1));
+    pad(&mut ui, &[UP]);
+    assert_eq!(ui.focus, at(Hidden));
+    pad(&mut ui, &[Press::Accept]);
+    assert_eq!((ui.focus, ui.app.achievements.asks, shown(&ui)), (at(Keep), true, false), "it asks, the safe answer first");
+    pad(&mut ui, &[Press::Accept]);
+    assert_eq!((ui.focus, ui.app.achievements.asks, shown(&ui)), (at(Hidden), false, false));
+    // Back is a no as well.
+    pad(&mut ui, &[Press::Accept, Press::Back]);
+    assert_eq!((ui.focus, ui.app.achievements.asks, shown(&ui)), (at(Hidden), false, false));
+    click(&mut ui, Id::Achievements(Hidden));
+    click(&mut ui, Id::Achievements(Show));
+    assert_eq!((ui.app.achievements.asks, shown(&ui)), (false, true));
+    ui.app.load_settings();
+    assert!(shown(&ui), "it is in the settings file");
+    click(&mut ui, Id::Achievements(Hidden));
+    assert_eq!((ui.app.achievements.asks, shown(&ui)), (false, false), "covering them asks nothing");
+    // Another page takes the question away.
+    click(&mut ui, Id::Achievements(Hidden));
+    ui.show_page(Page::Play, 0);
+    assert!(!ui.app.achievements.asks);
+}
+
+#[test]
 fn the_shoulders_go_through_the_rail_and_the_other_buttons_have_their_places() {
     let (_dir, mut ui) = ui();
     ready(&mut ui);
     pad(&mut ui, &[Press::Next]);
+    assert_eq!((ui.page, ui.focus), (Page::Mods, Some(Id::Tab(Page::Mods))));
+    pad(&mut ui, &[Press::Next]);
+    assert_eq!((ui.page, ui.focus), (Page::Achievements, Some(Id::Tab(Page::Achievements))));
+    pad(&mut ui, &[Press::Next]);
     assert_eq!((ui.page, ui.group, ui.focus), (Page::Settings, 0, Some(Id::Group(0))));
     pad(&mut ui, &[Press::Next, Press::Next, Press::Previous]);
     assert_eq!(ui.group, 1);
-    pad(&mut ui, &[Press::Previous, Press::Previous]);
+    pad(&mut ui, &[Press::Previous, Press::Previous, Press::Previous, Press::Previous]);
     assert_eq!((ui.page, ui.focus), (Page::Play, Some(Id::Tab(Page::Play))));
     pad(&mut ui, &[Press::Previous]);
     assert_eq!((ui.page, ui.group), (Page::Settings, groups(false).len() - 1), "round to the last theme");
@@ -535,6 +774,36 @@ fn back_leaves_the_list_of_folders_at_the_drives_and_changes_nothing() {
     pad(&mut ui, &[Press::Back]);
     assert!(ui.browse.is_none());
     assert_eq!(ui.app.config.as_ref().unwrap().game(), before);
+}
+
+/// The number holds for the child that runs and for the next start: one line
+/// of the settings file changes, whatever the game wrote there meanwhile.
+#[test]
+fn a_share_of_the_processor_is_saved_and_the_games_own_changes_stay() {
+    use super::super::page_prepare::{Share, processors};
+    use super::super::session::{Outcome, Session};
+    use crate::progress::{SHADERS, Snapshot};
+    let (_dir, mut ui) = ui();
+    let at = Snapshot { stage: SHADERS, step: 2, name: "a".into(), index: 0, count: 1, done: 1, total: 2, seconds: 3, note: None };
+    ui.app.preparing = Some(Session::pretend(Some(at), None));
+    let path = ui.app.settings_path().unwrap();
+    let mut games = Settings { subtitles: false, ..Settings::default() };
+    file::save(&path, &games).unwrap();
+    click(&mut ui, Id::Share(Share::Quarter));
+    games.conversion_threads = Share::Quarter.threads(processors());
+    let read = file::load_all(&path).unwrap().settings;
+    assert_eq!((read.conversion_threads, read.subtitles), (games.conversion_threads, false));
+    assert_eq!(ui.app.settings_or_default().conversion_threads, games.conversion_threads);
+    click(&mut ui, Id::Share(Share::Automatic));
+    assert_eq!(file::load_all(&path).unwrap().settings.conversion_threads, None);
+    // The answer to "why" goes with the preparation.
+    click(&mut ui, Id::Why);
+    assert!(ui.scene().find(Id::Share(Share::Half)).is_none());
+    ui.app.preparing = Some(Session::pretend(None, Some(Outcome::Stopped)));
+    ui.app.follow();
+    ui.settle();
+    ui.app.preparing = Some(Session::pretend(None, None));
+    assert!(!ui.why);
 }
 
 #[test]

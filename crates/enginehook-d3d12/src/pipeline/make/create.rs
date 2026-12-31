@@ -57,8 +57,12 @@ fn made(
 ) -> Result<Built> {
     enginehook_contract::progress::note(enginehook_contract::progress::Signal::Pso);
     let mut compiled = false;
+    // One nobody keeps needs no variant yet and no place in the book.
+    let let_go = super::super::prepare::deferred::is_let_go();
     let make = || {
-        ahead(&listing.links);
+        if !let_go {
+            ahead(&listing.links);
+        }
         let begun = Instant::now();
         let pso = hr(Step::Pipeline, Compile::title(&key, shape).create(call))?;
         compiled = begun.elapsed() >= LONG;
@@ -66,7 +70,7 @@ fn made(
         Ok(pso)
     };
     let keyed = root.is_some_and(|root| driver_key::root_key(root) != 0);
-    let pso = match book::of(device).filter(|_| keyed) {
+    let pso = match book::of(device).filter(|_| keyed && !let_go) {
         Some(book) => book.object(key, make)?,
         None => make()?,
     };
