@@ -624,6 +624,8 @@ fn picture_the_layouts() {
     preparing.preparing = Some(Session::pretend(Some(Snapshot { stage: STEPS[1], step: 1, name: "x64/levels/city_01/streamed_textures.rpf".into(), index: 2, count: 7, done: 41_250, total: 155_714, seconds: 754, note: None }), None));
     let mut short = ready(false, found());
     short.room = Some(Room { streams: false, converted: false, stored: 0, free: Some(9 << 30) });
+    let mut short_again = ready(false, found());
+    short_again.room = short.room;
     let asks = |profile: Option<Profile>| {
         let mut app = ready(true, found());
         let settings = app.settings.as_mut().unwrap();
@@ -664,8 +666,10 @@ fn picture_the_layouts() {
         ("first-1-folder-list", 96, ready(false, State::NotChosen), View { guide: Some(Step::Folder), browse: Some(&browse), hot: hot(Id::Entry(0), xbox), ..view_at(opens, Page::Play, 0) }),
         ("first-2-pc", 96, ready(false, found()), View { guide: Some(Step::Pc), hot: hot(Id::Next, xbox), ..view_at(opens, Page::Play, 0) }),
         ("first-2-pc-short", 96, short, View { guide: Some(Step::Pc), hot: hot(Id::Next, sony), ..view_at(opens, Page::Play, 0) }),
-        ("first-3-prepare", 96, ready(false, found()), View { guide: Some(Step::Prepare), hot: hot(Id::Next, xbox), ..view_at(opens, Page::Play, 0) }),
-        ("first-3-preparing", 96, preparing, View { guide: Some(Step::Prepare), hot: hot(Id::Stop, xbox), ..view_at(opens, Page::Play, 0) }),
+        ("first-3-files", 96, ready(false, found()), View { guide: Some(Step::Files), hot: hot(Id::Next, xbox), ..view_at(opens, Page::Play, 0) }),
+        ("first-3-files-short", 96, short_again, View { guide: Some(Step::Files), hot: hot(Id::SaveSpace, keys), ..view_at(opens, Page::Play, 0) }),
+        ("first-4-prepare", 96, ready(false, found()), View { guide: Some(Step::Prepare), hot: hot(Id::Next, xbox), ..view_at(opens, Page::Play, 0) }),
+        ("first-4-preparing", 96, preparing, View { guide: Some(Step::Prepare), hot: hot(Id::Stop, xbox), ..view_at(opens, Page::Play, 0) }),
         // 1280x800 at 150 %, full screen: the smallest frame in smaller units.
         ("small-screen-play", low.0, ready(true, found()), View { hot: hot(Id::Play, xbox), ..view_at(low.1, Page::Play, 0) }),
         ("small-screen-settings", low.0, ready(true, found()), View { hot: hot(Id::Row(1), xbox), ..view_at(low.1, Page::Settings, 1) }),

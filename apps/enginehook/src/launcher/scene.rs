@@ -90,6 +90,9 @@ pub(super) enum Id {
     Next,
     Back,
     SkipGuide,
+    /// How the game's files are kept: all of them ready, or little of the disk.
+    FullCopy,
+    SaveSpace,
     /// The launcher's own list of folders: a folder of it, the folder above,
     /// "this one", and away with it.
     Entry(usize),

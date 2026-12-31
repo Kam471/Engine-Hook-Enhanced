@@ -1,4 +1,5 @@
-//! The first start, led: the game folder, what this PC has, the preparation.
+//! The first start, led: the game folder, what this PC has, how the game's files
+//! are kept, the preparation.
 //! It uses the window's own frame: the rail shows the numbered steps, the page
 //! the step in hand. A player whose settings file exists never sees it, and
 //! one who does not want it leaves it with one press.
@@ -17,11 +18,12 @@ use super::words;
 pub(super) enum Step {
     Folder,
     Pc,
+    Files,
     Prepare,
 }
 
 impl Step {
-    pub const ALL: [Step; 3] = [Step::Folder, Step::Pc, Step::Prepare];
+    pub const ALL: [Step; 4] = [Step::Folder, Step::Pc, Step::Files, Step::Prepare];
 
     fn at(self) -> usize {
         Step::ALL.iter().position(|s| *s == self).unwrap_or(0)
@@ -31,6 +33,7 @@ impl Step {
         match self {
             Step::Folder => words::guide_step_folder(),
             Step::Pc => words::guide_step_pc(),
+            Step::Files => words::guide_step_files(),
             Step::Prepare => words::guide_step_prepare(),
         }
     }
@@ -61,6 +64,8 @@ pub(super) fn goes_on(step: Step, app: &App) -> bool {
     match step {
         Step::Folder => app.game.starts(),
         Step::Pc => true,
+        // Nothing is chosen for the player.
+        Step::Files => app.room.is_some() && app.kept().is_some(),
         Step::Prepare => app.blocked().is_none(),
     }
 }
@@ -188,6 +193,22 @@ fn foot(step: Step, app: &App, s: &mut Scene, area: Rect, label: &str) {
     s.button(Id::Next, Rect::new(area.right() - 260, y, 260, 52), label, Button::Main, goes_on(step, app), true);
 }
 
+/// One way to keep the game's files, as a card that is pressed.
+fn way(s: &mut Scene, id: Id, card: Rect, (name, text): (&str, &str), chosen: bool, enabled: bool) {
+    s.fill(card, 8, if enabled && s.is_hover(id) { p::RAISED_HOVER } else { p::RAISED });
+    s.frame(card, 8, if chosen { 2 } else { 1 }, if chosen { p::ACCENT } else { p::LINE });
+    let mark = Rect::new(card.x + 18, card.y + 17, 18, 18);
+    s.frame(mark, 9, 2, if chosen { p::ACCENT } else { p::OFF });
+    if chosen {
+        s.fill(mark.inset(5), 4, p::ACCENT);
+    }
+    let (x, w) = (card.x + 52, card.w - 68);
+    s.text(Rect::new(x, card.y + 14, w, 24), name, STRONG, Fit::Left, if enabled { p::TEXT } else { p::OFF });
+    s.text(Rect::new(x, card.y + 40, w, 40), text, BODY, Fit::Wrap, if enabled { p::DIM } else { p::OFF });
+    s.target(id, card, enabled, true);
+    s.ring(id, card, 8);
+}
+
 /// The step in hand. `why`: the page of the preparation says why it takes long.
 pub(super) fn build(step: Step, app: &App, why: bool, s: &mut Scene, area: Rect) {
     if let Some(session) = &app.preparing {
@@ -247,6 +268,26 @@ pub(super) fn build(step: Step, app: &App, why: bool, s: &mut Scene, area: Rect)
                 if let Some((id, label)) = fact.button {
                     s.button(id, Rect::new(note.right() - 226, note.y + 20, 210, 34), label, Button::Plain, true, true);
                 }
+            }
+            foot(step, app, s, area, words::button_next());
+        }
+        Step::Files => {
+            let top = head(step, s, area, words::guide_files_intro());
+            let (kept, open) = (app.kept(), app.room.is_some() && !app.way_locked());
+            let missing = app.room.map_or(0, |room| room.short_of_all());
+            let card = Rect::new(area.x, top, area.w, 92);
+            way(s, Id::FullCopy, card, (words::guide_files_full(), words::guide_files_full_text()), kept == Some(true), open && missing == 0);
+            let card = Rect::new(area.x, card.bottom() + 12, area.w, 92);
+            way(s, Id::SaveSpace, card, (words::guide_files_save(), words::guide_files_save_text()), kept == Some(false), open);
+            let line = Rect::new(area.x, card.bottom() + 14, area.w, 34);
+            if missing > 0 {
+                let usable = app.folder_locked(Folder::GameData).is_none();
+                s.state(Rect::new(line.x, line.y + 5, line.w - 230, 24), &words::guide_files_short(missing.div_ceil(GB)), p::WARNING);
+                if usable {
+                    s.button(Id::Pick(Folder::GameData), Rect::new(line.right() - 210, line.y, 210, 34), words::pc_space_button(), Button::Plain, true, true);
+                }
+            } else if let Some(free) = app.room.and_then(|room| room.free) {
+                s.state(line, &words::guide_files_free(free / GB), p::GOOD);
             }
             foot(step, app, s, area, words::button_next());
         }

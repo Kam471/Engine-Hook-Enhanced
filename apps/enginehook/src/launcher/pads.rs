@@ -48,13 +48,13 @@ pub(super) const FULLSCREEN: PadOption = PadOption {
 /// Read by `enginehook_adapter::dstorage::on_demand::decide`.
 pub(super) const TEXTURES: PadOption = option(
     enginehook_adapter::dstorage::on_demand::CHOICE,
-    "DirectStorage cache",
-    "On: the game's files are ready before you play, so the processor has the least work in game. It takes \
-     190 GB and a long first start. Off: no 190 GB and a short first start, but files are unpacked while you \
-     play. That is more work for the processor, and textures can get sharp later when you drive fast. \
-     32 GB uses more disk than 8 and unpacks less twice. Automatic: on if you have the 190 GB already, \
-     otherwise off, 8 GB. Works from the next start. Nothing is deleted",
-    &[("Automatic", None), ("On, 190 GB", Some("all")), ("Off, keep 8 GB", Some("8")), ("Off, keep 32 GB", Some("32"))],
+    "Game files",
+    "The DirectStorage cache. Full copy, recommended: the game's files are ready before you play, so the \
+     processor has the least work in game. It takes 190 GB and a long first start. Save space: a shorter first \
+     start, but files are unpacked while you play. That is more work for the processor, and textures can get \
+     sharp later when you drive fast. 32 GB unpacks less twice than 8. Automatic: the full copy if you have it \
+     already, otherwise 8 GB. Works from the next start. Nothing is deleted",
+    &[("Automatic", None), ("Full copy, 190 GB", Some("all")), ("Save space, 8 GB", Some("8")), ("Save space, 32 GB", Some("32"))],
 );
 
 /// The options of this file that are on other pages than Controls.

@@ -561,7 +561,7 @@ impl Ui {
         } else if self.app.preparing.is_some() {
             &[Id::Stop]
         } else if self.guide.is_some() {
-            &[Id::Next, Id::Pick(Folder::Game), Id::SkipGuide]
+            &[Id::Next, Id::Pick(Folder::Game), Id::FullCopy, Id::SaveSpace, Id::SkipGuide]
         } else if self.page == Page::Play {
             &[Id::Play, Id::Pick(Folder::Game), Id::Tab(Page::Play)]
         } else {
@@ -774,8 +774,10 @@ impl Ui {
             }
             Id::SkipGuide => {
                 self.guide = None;
-                self.focus = self.home();
+                self.show_page(Page::Settings, 0);
+                self.focus = Some(Id::Group(0));
             }
+            Id::FullCopy | Id::SaveSpace => self.app.keep(id == Id::FullCopy),
             Id::Unset(folder) => {
                 self.app.set_folder(folder, None);
                 return Do::Look;

@@ -600,6 +600,11 @@ pub(super) fn guide_step_pc() -> &'static str {
 }
 
 /// room: 18
+pub(super) fn guide_step_files() -> &'static str {
+    "Game files"
+}
+
+/// room: 18
 pub(super) fn guide_step_prepare() -> &'static str {
     "Preparation"
 }
@@ -610,7 +615,7 @@ pub(super) fn guide_step_of(step: usize, steps: usize) -> String {
 
 /// room: 18
 pub(super) fn guide_skip() -> &'static str {
-    "Skip the guide"
+    "Go to Settings"
 }
 
 pub(super) fn guide_folder_intro() -> &'static str {
@@ -623,6 +628,34 @@ pub(super) fn guide_folder_drop() -> &'static str {
 
 pub(super) fn guide_pc_intro() -> &'static str {
     "What the game needs, and what was found here. Nothing is changed on this page."
+}
+
+pub(super) fn guide_files_intro() -> &'static str {
+    "How should the game's files be kept? Choose one to go on. You can change it later under Settings > Preparation > Game files."
+}
+
+pub(super) fn guide_files_full() -> &'static str {
+    "Full copy (recommended)"
+}
+
+pub(super) fn guide_files_full_text() -> &'static str {
+    "Uses about 190 GB. The first start takes long. Your processor has the least work while you play."
+}
+
+pub(super) fn guide_files_save() -> &'static str {
+    "Save space"
+}
+
+pub(super) fn guide_files_save_text() -> &'static str {
+    "Uses up to 8 GB. The first start is shorter. Your processor works harder while you play, and textures can get sharp later when you drive fast."
+}
+
+pub(super) fn guide_files_free(free: u64) -> String {
+    format!("{free} GB free on the drive of the game data folder")
+}
+
+pub(super) fn guide_files_short(missing: u64) -> String {
+    format!("The drive of the game data folder is {missing} GB short for the full copy.")
 }
 
 pub(super) fn guide_prepare_intro() -> &'static str {

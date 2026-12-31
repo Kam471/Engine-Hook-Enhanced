@@ -14,21 +14,22 @@ What is added is in [FORKER-CHECKLIST.md](FORKER-CHECKLIST.md).
 4. Open `enginehook.exe`, choose the folder with `game_scarlett_master.exe` in it and press **Play**.
 
 The first start prepares the shaders. You can stop it: the next start goes on from there.
-The game's own files are read while you play, so there is no 190 GB folder any more. Keep the
-game on an SSD and about 12 GB free.
+Before that it asks how the game's files should be kept: a full copy of 190 GB, which is
+recommended, or saving space. Keep the game on an SSD, and at least about 12 GB free.
 
-### DirectStorage cache: on or off
+### Game files: full copy or save space
 
-Launcher > Settings > Preparation > **DirectStorage cache**. It works from the next start, and
-switching deletes nothing.
+This is the DirectStorage cache. The first start asks, and you can change it later under
+Launcher > Settings > Preparation > **Game files**. It works from the next start, and switching
+deletes nothing.
 
 | | Good | Bad |
 |---|---|---|
-| **On, 190 GB** | The files are ready before you play: the least work for the processor in game | 190 GB on the drive, and a long first start |
-| **Off, keep 8 GB** | No 190 GB, and a short first start | Files are unpacked while you play: more work for the processor, and textures can get sharp later when you drive fast |
-| **Off, keep 32 GB** | As above, and less is unpacked twice | Up to 32 GB on the drive |
+| **Full copy, 190 GB** (recommended) | The files are ready before you play: the least work for the processor in game | 190 GB on the drive, and a long first start |
+| **Save space, 8 GB** | No 190 GB, and a shorter first start | Files are unpacked while you play: more work for the processor, and textures can get sharp later when you drive fast |
+| **Save space, 32 GB** | As above, and less is unpacked twice | Up to 32 GB on the drive |
 
-**Automatic** is the default: on if you already have the converted data, otherwise off with 8 GB.
+**Automatic** uses the full copy if you already have it, otherwise it saves space with 8 GB.
 The difference in fps has not been measured.
 
 ## Already have the game or an older EngineHook?
@@ -255,8 +256,8 @@ Our test PC. All results in this section come from it:
   EngineHook then uses wider instructions for finding hidden objects and for gathering the
   ray tracing scene. Without AVX-512 the same work is done with AVX2, and the picture is the
   same.
-- About 12 GB of free disk space on top of the game, or about 190 GB when you choose to
-  convert all game data first. The game itself should be on an SSD.
+- About 12 GB of free disk space on top of the game, or about 190 GB for the full copy
+  of the game files, which is recommended. The game itself should be on an SSD.
 - 32 GB of RAM.
 - A controller, or keyboard and mouse.
 - The build tools listed in [Getting started](docs/getting-started.md#1-what-you-need).

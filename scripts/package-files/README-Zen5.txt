@@ -8,8 +8,9 @@ You need
 - Windows 11 64-bit, an NVIDIA RTX card, Resizable BAR on, a recent driver
 - this processor: AMD Zen 5. On an older one it closes without a message
 - 32 GB of RAM, and RAM and page file together 36 GB or more
-- the game on an SSD, and about 12 GB free (190 GB more only if you turn on
-  Settings > Preparation > DirectStorage cache; its pros and cons are there)
+- the game on an SSD, and about 12 GB free, or 190 GB for the full copy of
+  the game files (recommended; the first start asks, and it is also under
+  Settings > Preparation > Game files)
 
 Start
 1. Unpack the WHOLE folder and keep all files together. Not into the game's folder.

@@ -49,6 +49,13 @@ impl Room {
         }
     }
 
+    /// Bytes missing for a conversion of everything, whatever is chosen now. A
+    /// drive that does not say what is free is taken at its word later.
+    pub fn short_of_all(self) -> u64 {
+        let there = if self.converted && !self.streams { CONVERSION } else { self.stored };
+        CONVERSION.saturating_sub(there).saturating_sub(self.free.unwrap_or(CONVERSION))
+    }
+
     pub fn is_short(self) -> bool {
         self.free.is_some_and(|free| free < self.needed())
     }
@@ -94,6 +101,10 @@ mod tests {
         let half = Room { stored: 150 * GB, ..short };
         assert!(!half.is_short() && half.text().contains("about 40 GB more"), "{}", half.text());
         assert!(!Room { converted: true, ..short }.is_short());
+        // The whole conversion is measured whatever is chosen.
+        assert_eq!((short.short_of_all(), half.short_of_all()), (140 * GB, 0));
+        assert_eq!(Room { streams: true, ..short }.short_of_all(), 140 * GB);
+        assert_eq!((Room { free: None, ..short }.short_of_all(), Room { converted: true, ..short }.short_of_all()), (0, 0));
         // Unasked, nothing big is converted.
         let streams = Room::of(&dir.path().join("not/made/yet"), None);
         assert!(streams.streams && !streams.converted && streams.needed() == STREAMED);

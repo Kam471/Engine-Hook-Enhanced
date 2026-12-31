@@ -18,6 +18,20 @@ fn look(ui: &mut Ui, game: State, converted: bool) {
     ui.settle();
 }
 
+/// An app with a folder of its own: what it chooses is written there.
+fn own() -> (tempfile::TempDir, App) {
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().to_path_buf();
+    let app = App::of(Ok(enginehook_host::Config {
+        data_dir: program.join("data"),
+        game_data_dir: program.join("data"),
+        file: program.join(enginehook_host::layout::CONFIG),
+        program_dir: program,
+        ..enginehook_host::Config::default()
+    }));
+    (dir, app)
+}
+
 fn press(ui: &mut Ui, id: Id) -> Do {
     assert!(ui.scene().find(id).is_some_and(|t| t.enabled), "{id:?} cannot be pressed");
     ui.focus = Some(id);
@@ -40,7 +54,8 @@ fn only_a_player_without_settings_is_led() {
 
 #[test]
 fn the_steps_come_in_turn_and_each_waits_for_what_it_needs() {
-    let mut ui = Ui::new(App::for_test());
+    let (_dir, app) = own();
+    let mut ui = Ui::new(app);
     look(&mut ui, State::NotChosen, false);
     assert_eq!(ui.guide, Some(Step::Folder));
     let scene = ui.scene();
@@ -57,6 +72,9 @@ fn the_steps_come_in_turn_and_each_waits_for_what_it_needs() {
     assert_eq!(press(&mut ui, Id::Next), Do::Draw);
     assert_eq!((ui.guide, ui.focus), (Some(Step::Pc), Some(Id::Next)));
     assert!(ui.scene().find(Id::Back).is_some());
+    press(&mut ui, Id::Next);
+    assert_eq!((ui.guide, ui.focus), (Some(Step::Files), Some(Id::FullCopy)), "a choice first");
+    press(&mut ui, Id::SaveSpace);
     press(&mut ui, Id::Next);
     assert_eq!(ui.guide, Some(Step::Prepare));
     assert_eq!(press(&mut ui, Id::Next), Do::Start(Kind::Prepare));
@@ -75,11 +93,16 @@ fn the_steps_come_in_turn_and_each_waits_for_what_it_needs() {
 
 #[test]
 fn back_goes_a_step_at_a_time_and_one_press_leaves_the_guide() {
-    let mut ui = Ui::new(App::for_test());
+    let (_dir, app) = own();
+    let mut ui = Ui::new(app);
     look(&mut ui, State::NotChosen, false);
     look(&mut ui, State::Found("1.0"), false);
     press(&mut ui, Id::Next);
     press(&mut ui, Id::Next);
+    press(&mut ui, Id::SaveSpace);
+    press(&mut ui, Id::Next);
+    assert_eq!(press(&mut ui, Id::Back), Do::Draw);
+    assert_eq!(ui.guide, Some(Step::Files));
     assert_eq!(press(&mut ui, Id::Back), Do::Draw);
     assert_eq!(ui.guide, Some(Step::Pc));
     assert_eq!(ui.key(VK_ESCAPE, false), Some(Do::Draw));
@@ -92,9 +115,43 @@ fn back_goes_a_step_at_a_time_and_one_press_leaves_the_guide() {
     }
     assert_eq!(ui.key(VK_ESCAPE, false), Some(Do::Close), "Esc at the first step closes, as on the Play page");
     press(&mut ui, Id::SkipGuide);
-    assert!(ui.guide.is_none() && ui.scene().find(Id::Group(0)).is_some(), "the whole launcher");
+    assert!(ui.guide.is_none() && ui.page == Page::Settings && ui.scene().find(Id::Group(0)).is_some(), "the settings, and the whole launcher");
     look(&mut ui, State::Found("1.0"), false);
     assert!(ui.guide.is_none(), "it does not come back");
+}
+
+/// The full copy is recommended, but the player chooses: nothing is picked, and
+/// it goes on only then. Never a full copy where the drive has no room for it.
+#[test]
+fn how_the_files_are_kept_is_asked_before_anything_is_prepared() {
+    let key = super::super::pads::TEXTURES.key;
+    let room = |free: Option<u64>| Some(Room { streams: true, converted: false, stored: 0, free });
+    let at_files = |free: Option<u64>| {
+        let (dir, app) = own();
+        let mut ui = Ui::new(app);
+        look(&mut ui, State::Found("1.0"), false);
+        ui.app.room = room(free);
+        ui.guide = Some(Step::Files);
+        (dir, ui)
+    };
+    for (id, full, written) in [(Id::FullCopy, true, "all"), (Id::SaveSpace, false, "8")] {
+        let (_dir, mut ui) = at_files(Some(300 << 30));
+        assert!(ui.app.kept().is_none() && !ui.scene().find(Id::Next).unwrap().enabled, "nothing is picked for the player");
+        press(&mut ui, id);
+        // (The room is looked at once more after a choice: that is this PC's own.)
+        ui.app.room = room(Some(300 << 30));
+        assert_eq!((ui.app.pads.get(key).as_deref(), ui.app.kept(), ui.guide), (Some(written), Some(full), Some(Step::Files)));
+        press(&mut ui, Id::Next);
+        assert_eq!((ui.app.pads.get(key).as_deref(), ui.guide), (Some(written), Some(Step::Prepare)));
+    }
+    // No room for the full copy: only the other can be chosen.
+    let (_dir, mut ui) = at_files(Some(50 << 30));
+    let scene = ui.scene();
+    assert!(!scene.find(Id::FullCopy).unwrap().enabled && scene.find(Id::SaveSpace).unwrap().enabled);
+    assert!(scene.find(Id::Pick(Folder::GameData)).is_some(), "another drive may have it");
+    press(&mut ui, Id::SaveSpace);
+    press(&mut ui, Id::Next);
+    assert_eq!((ui.app.pads.get(key).as_deref(), ui.guide), (Some("8"), Some(Step::Prepare)));
 }
 
 #[test]
@@ -185,10 +242,10 @@ fn the_rail_counts_the_steps_and_marks_the_done_ones() {
         s.shapes.into_iter().filter_map(|x| if let super::super::scene::Shape::Text { text, .. } = x { Some(text) } else { None }).collect::<Vec<_>>()
     };
     let first = texts(Step::Folder);
-    for wanted in ["1", "2", "3", words::guide_step_folder(), words::guide_step_pc(), words::guide_step_prepare()] {
+    for wanted in ["1", "2", "3", "4", words::guide_step_folder(), words::guide_step_pc(), words::guide_step_files(), words::guide_step_prepare()] {
         assert!(first.iter().any(|t| t == wanted), "{wanted}: {first:?}");
     }
     let last = texts(Step::Prepare);
-    assert_eq!(last.iter().filter(|t| *t == "\u{2713}").count(), 2, "{last:?}");
-    assert!(last.iter().any(|t| t == "3"));
+    assert_eq!(last.iter().filter(|t| *t == "\u{2713}").count(), 3, "{last:?}");
+    assert!(last.iter().any(|t| t == "4"));
 }

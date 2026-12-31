@@ -436,6 +436,30 @@ impl App {
         crate::play::set_outside(key).or_else(|| self.pads.get(key))
     }
 
+    /// Whether the player's environment says how the game's files are kept.
+    pub fn way_locked(&self) -> bool {
+        crate::play::set_outside(pads::TEXTURES.key).is_some()
+    }
+
+    /// What the player chose for the game's files: all of them converted before
+    /// play, or little of the disk. `None`: nothing yet, or a full copy the drive
+    /// has no room for.
+    pub fn kept(&self) -> Option<bool> {
+        let full = self.way()?.trim().eq_ignore_ascii_case("all");
+        let fits = self.way_locked() || self.room.is_none_or(|room| room.short_of_all() == 0);
+        (!full || fits).then_some(full)
+    }
+
+    /// The player's choice on the first start. A size chosen before stays.
+    pub fn keep(&mut self, full: bool) {
+        if self.way_locked() || self.kept() == Some(full) {
+            return;
+        }
+        if let Err(e) = self.save_pad(pads::TEXTURES.key, Some(if full { "all" } else { "8" })) {
+            self.say(true, format!("{e:#}"));
+        }
+    }
+
     fn save_pad(&mut self, key: &str, value: Option<&str>) -> Result<()> {
         let config = self.config.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?;
         data_folder::check_place(config)?;

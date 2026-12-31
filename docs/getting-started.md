@@ -15,8 +15,8 @@ state of the project is new to you, read
   ray tracing, shader model 6.7 and Resizable BAR. Windows 10, and Windows 11 before
   24H2, also need Developer Mode on. Without one of these, EngineHook
   stops and names what is missing.
-- About 12 GB of free disk space; about 190 GB more only if you turn on
-  Launcher > Settings > Preparation > DirectStorage cache.
+- About 12 GB of free disk space; about 190 GB more for the full copy of the
+  game files (recommended; Launcher > Settings > Preparation > Game files).
 - A processor with AVX2 (Intel Haswell, AMD Zen or newer). This is required: without it
   EngineHook shows a message that says so and ends, before anything else. In a virtual
   machine AVX2 may have to be turned on in the machine's settings.

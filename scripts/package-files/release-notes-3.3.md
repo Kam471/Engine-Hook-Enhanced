@@ -2,6 +2,8 @@
 
 **This is a test version.** It moves the whole fork onto the newest original EngineHook (3.4.0) and keeps our own features. About 6,000 automatic tests pass, but when this was written nobody had played it yet. If 3.2 runs well for you, copy your saves before you try this one.
 
+**Zips replaced on 31 December, afternoon:** the first start now asks how to keep the game's files, and **Go to Settings** lets you set everything up before anything is prepared. If your 3.3 already runs, you do not need the new zip.
+
 Something wrong? Please write it under [Issues](https://github.com/codyrainy1/Engine-Hook-Enhanced/issues/new/choose) with your newest file from `data\logs`. Look into it first: it can hold your Windows name.
 
 ## Which zip do I need?
@@ -31,7 +33,7 @@ You also need Windows 11 64-bit, an NVIDIA RTX card with a recent driver, 32 GB 
 ## New install
 
 1. Download your zip and unpack the **whole** folder, not into the game's folder.
-2. Open `enginehook.exe`, choose the folder with `game_scarlett_master.exe` in it and press **Play**.
+2. Open `enginehook.exe`, choose the folder with `game_scarlett_master.exe` in it and follow the steps. It asks how to keep the game's files: **Full copy** (190 GB, recommended) or **Save space** (8 GB). Press **Go to Settings** if you want to set everything up first.
 3. For DLSS, Ray Reconstruction and frame generation, choose them in the launcher. It gets the files from the makers' own GitHub pages and checks them.
 
 The first start prepares the shaders. That takes a while and happens once.
@@ -84,9 +86,9 @@ Each of these has its own switch under **Fixes**.
 ### New in this fork
 
 **Game files**
-- **No 190 GB folder needed any more.** Launcher > Settings > Preparation > **DirectStorage cache**. Automatic keeps your 190 GB if you already have it; otherwise the game's own files are read while you play, and up to 8 GB is kept.
-  - *On, 190 GB:* least work for the processor in the game, but a lot of space and a long first start.
-  - *Off, 8 or 32 GB:* little space and a short first start, but more work for the processor, and textures can get sharp later when you drive fast.
+- **You choose how the game's files are kept** (the DirectStorage cache). The first start asks, and you can change it later under Launcher > Settings > Preparation > **Game files**. Switching deletes nothing.
+  - *Full copy, 190 GB (recommended):* least work for the processor in the game, but a lot of space and a long first start.
+  - *Save space, 8 or 32 GB:* little space and a shorter first start, but more work for the processor, and textures can get sharp later when you drive fast.
 
 **Launcher**
 - Gets the files for DLSS, frame generation and FSR itself when you choose them
@@ -129,10 +131,10 @@ Six of the automatic tests fail on the build PC every time, and one more now and
 
 | Zip | SHA-256 |
 |---|---|
-| `Engine-Hook-Enhanced-AVX2.zip` | `03a520c0e6f8d2e0ea66d80638890c9d753a09471bf7ec09194fbbac4b31fda4` |
-| `Engine-Hook-Enhanced-Zen3.zip` | `480319c62ac9fcdc6c086656ff69f008346e73793ff29f9de6744ba69c59e229` |
-| `Engine-Hook-Enhanced-Zen4.zip` | `a3641647a767f866a7ee0a164ecd68a66ea53b1f49d15ece7e27059f1dedf123` |
-| `Engine-Hook-Enhanced-Zen5.zip` | `0256287274806bfed9b5f3a88b8a4fb27969f6af903794d729baeb3de4053bff` |
+| `Engine-Hook-Enhanced-AVX2.zip` | `423906d8ea47359b50bc51fd966d935de7026ddd6b2fad959ac4eae9a7373c1c` |
+| `Engine-Hook-Enhanced-Zen3.zip` | `a63656c05135437815e65daca751b2482519ce86f7306094fe82dc8bd9f3405f` |
+| `Engine-Hook-Enhanced-Zen4.zip` | `7487578db435a98b66a4de6563a0ef78221d00ca353dd477dd77fee62370fa95` |
+| `Engine-Hook-Enhanced-Zen5.zip` | `5d3304172a97f69058f8cc999988dda46db5fdce40de46202f81fd01273cf01c` |
 
 NVIDIA's files and game files are not included. The mods folder holds programs of other people; `--no-mods` starts without them.
 
