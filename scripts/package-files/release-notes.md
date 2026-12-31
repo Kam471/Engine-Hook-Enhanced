@@ -1,4 +1,17 @@
-> **New build, 30 December (later afternoon): tree LOD and streaming fixes, sharper HUD with frame generation, and launcher updates.** Please download again; the SHA-256 values below are new.
+> **New build, 31 December: video memory.** Please download again; the SHA-256 values below are new.
+>
+> **This is a test build.** The memory work below has not been played in this form yet. One part of it was tried by its author on one RTX 3080 10 GB, in short sessions. If it runs worse for you, please say so under [Issues](https://github.com/codyrainy1/Engine-Hook-Enhanced/issues/new/choose) with your newest file from `data\logs`, your card and your DLSS mode.
+>
+> **The shaders are prepared once more** at the first start after this update. That takes a while and happens once.
+>
+> - **All cards, when their memory is full: textures come back after a change of scene.** Before, everything could stay at its lowest detail once the card was full. The game may now load back what it dropped, as far as that fits beside everything else. Textures are also packed closer together while you play, so that empty memory goes back to Windows. In very busy places some texture detail can be missing.
+> - **Cards with 8 GB and less:** 0.75 GB more for the game's textures; large images nobody uses at the moment move to the PC's memory while the card is nearly full; and texture detail goes down by itself for a while when almost nothing is left, and up again when there is room.
+> - **All cards:** when Windows refuses a piece of video memory, empty memory is given back and it is tried once more before the game stops.
+> - **Fixed: a stop at very tall compute work** (pull request by Kam471), as reported at the airport.
+> - **The log says more:** once a minute, what the card's memory is used for.
+> - Still the best help on a full card: a lower DLSS mode, less texture detail, Ray Reconstruction and frame generation off.
+>
+> **Build of 30 December (later afternoon): tree LOD and streaming fixes, sharper HUD with frame generation, and launcher updates.**
 >
 > - **Trees and streaming, ported from Tequila v1.0.0** (pull request by ittrrr): delayed imposter handoff, individual prop fades and large-tree overlap (`ENGINEHOOK_TREE_CHANGE=0` for stock); the imposter-to-3D crossfade is lengthened from 5 m to 10 m (`ENGINEHOOK_TREE_FADE=0` for stock, `15` for 15 m, or a number of metres above 15 up to 100); the flat-to-far tree fade is doubled (`ENGINEHOOK_TREE_FAR_FADE=0` for stock, `4` for 4x); a 15-frame streaming fade (`ENGINEHOOK_FADE_IN=0` for stock); and textures keep their detail at driving speed (`ENGINEHOOK_TEXTURES_AT_SPEED=soft|fine|game|off`). The Trees slider reaches further (1.5x / 2x) and uses more detailed meshes; `ENGINEHOOK_TREE_REACH` and `ENGINEHOOK_TREE_DISTANCE` override it. A tree patch that cannot be applied logs a warning and leaves the title's own code.
 > - **Sharper HUD with frame generation:** F10 > Display > **Sharper HUD**, on by default. Frame generation is told where the interface is and keeps it apart from the generated scene, so prompts and HUD stay sharp in the extra frames. Needs Frame generation on.
@@ -50,10 +63,10 @@ This is a pre-release: everything below is built and unit/logic-tested, but most
 
 | Zip | Processor | SHA-256 |
 |---|---|---|
-| `Engine-Hook-Enhanced-AVX2.zip` | Any AMD Ryzen, Intel from 2013 or newer | `b7aba23b5bce276311c1db568635e7c24a2ac8898da27b4b4d4490ce3153991a` |
-| `Engine-Hook-Enhanced-Zen3.zip` | AMD Zen 3 or newer | `1ab1a4e18a14cd40d787e2e542ee415ea736878fe32433362b6efe00b0106bdc` |
-| `Engine-Hook-Enhanced-Zen4.zip` | AMD Zen 4 or newer (ROG Ally Z1 Extreme) | `625030cfc30ecbbfa08723e6941408e4c217c039cd82847950fdd71b2d0305a0` |
-| `Engine-Hook-Enhanced-Zen5.zip` | AMD Zen 5 | `5374646fc408c96014aa06009c9204179e97fc6e88ccfe759467ded3f0017e4e` |
+| `Engine-Hook-Enhanced-AVX2.zip` | Any AMD Ryzen, Intel from 2013 or newer | `e8f641e63b8313dde14ee622d685e8121c781883164673105335288b8fc0a294` |
+| `Engine-Hook-Enhanced-Zen3.zip` | AMD Zen 3 or newer | `c6e8d5745b29504a09be55df105a09ca7b379292cf958e333073ac20c5897b19` |
+| `Engine-Hook-Enhanced-Zen4.zip` | AMD Zen 4 or newer (ROG Ally Z1 Extreme) | `37949e029d8db239cd2960bbd9af40e3b7fc30b79c98b23a098b429cbf43a523` |
+| `Engine-Hook-Enhanced-Zen5.zip` | AMD Zen 5 | `27b924b58980d6f8b798afdd6633cf16fc3ad62ff17eb34c0f35592b9c21e674` |
 
 Not sure? Take AVX2. A build for a newer processor than yours closes without a message.
 
@@ -72,7 +85,7 @@ You do not need to download or convert everything again.
 5. **Do not delete the `data` folder.** It holds the converted game data and your saves.
 6. Run `GET-FILES.cmd` if you want DLSS, then open `enginehook.exe` and press **Play**.
 
-The shaders may be prepared again once after the update; the converted game data stays. Coming from version 2.1, part of the game data is converted again.
+The shaders are prepared again once after the update; the converted game data stays. Coming from version 2.1, part of the game data is converted again.
 
 **You only have the unpacked game:** leave it where it is, unpack the zip somewhere else, open `enginehook.exe` and choose the folder with `game_scarlett_master.exe` in it. The first start still converts the game data: that can take 45 minutes or more and needs about 190 GB of free space on top of the game.
 
@@ -101,7 +114,8 @@ The shaders may be prepared again once after the update; the converted game data
 ### Memory, shadows and quality of life
 
 - **Automatic VRAM pressure reclaim:** when local video-memory use reaches 97% of the Windows budget (or exceeds it), the memory watcher on the reserve thread now asks the allocator to give back empty GPU-written pool blocks immediately — the same blocks the reset path releases — instead of waiting for an upscaler/frame reset. It retries at most every 5 s while pressure lasts. The overlay warning also ignores a sliver of less than 1% over budget, which previously showed as "7.0 of 7.0 GB". The streamed-texture detail setting remains available.
-- **VRAM governor:** off by default since update 2. `ENGINEHOOK_MEMORY_GOVERNOR=1` turns it on: it lowers the game's texture limit before Windows moves its memory to slow system RAM.
+- **VRAM governor:** on by itself on cards of 8 GB and less since 31 December, off on larger ones. `ENGINEHOOK_MEMORY_GOVERNOR=1` turns it on, `0` off: it lowers the game's texture limit before Windows moves its memory to slow system RAM, and gives the room back when things are steady.
+- **Unused images leave a full card of 8 GB or less** (31 December, after EH-Refined and Tequila): `ENGINEHOOK_COLD_TARGETS=0` turns it off. `ENGINEHOOK_SMALL_CARD=0` or `1` says whether the card counts as a small one.
 - **Tequila shadow tuning:** **off by default** so the game's own shadows are left alone. `ENGINEHOOK_SHADOW_FIX=1` turns on the full preset: no half-resolution fallback, High CSM 3072x12288, lambda 0.78 with density guard, full cascade 0, 1024 local shadow atlas, 2.5x local bubble, no Tier 3->2 demotion, 2.5x local tier boost. `LARP_*` names are accepted as fallbacks. The title's own 3.2 night-lamp shadow repairs (`repair-lamp-shadows`, `repair-lamp-filter`) always run.
 - **Keyboard and mouse button pictures:** drawn key pictures for every label (Ctrl, Alt, Tab, Caps, etc.) and mouse pictures without a key under them. Tests pass; not seen in the game.
 - **Start from another folder:** optional `start-from.txt` beside the program names another EngineHook folder on the same drive. Does nothing without that file. Logic tests pass.
@@ -125,4 +139,4 @@ The shaders may be prepared again once after the update; the converted game data
 
 ## Verification
 
-Built and unit-tested: **775 tests passed, 5 failed, 23 skipped** (they need the graphics card or a pad). The five failures are the known launcher tests: they expect the window from before the HDR page or stumble over a short Windows folder name, and are not faults of the program. The present-compose group crashed with an access violation on the build PC's software graphics card (the other compose tests passed), and the test that sends rays through all Max Ray Tracing passes could not run there either. Nothing of update 3 has been confirmed in a running game yet; new hooks skip themselves when the game's bytes or an audio endpoint do not match.
+Built and unit-tested on 31 December: **about 1,200 tests passed, 5 failed**, 36 were skipped (they need the graphics card or a pad). All tests of the new memory work passed, on Windows' software graphics and not on a real card. The five failures are the known launcher tests: they expect the window from before the HDR page or stumble over a short Windows folder name, and are not faults of the program. The present-compose group crashed with an access violation on the build PC's software graphics card, as before. All four programs start. Nothing of this build has been confirmed in a running game yet; new hooks skip themselves when the game's bytes or an audio endpoint do not match.

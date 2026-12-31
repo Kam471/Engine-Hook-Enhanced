@@ -17,12 +17,21 @@ set BAD=0
 %CARGO% test -p enginehook --features nvidia launcher || set /a BAD+=1
 %CARGO% test -p enginehook --features nvidia vicehook || set /a BAD+=1
 %CARGO% test -p enginehook --features nvidia shader_heap || set /a BAD+=1
+%CARGO% test -p enginehook --features nvidia developer_mode || set /a BAD+=1
 %CARGO% test -p enginehook-pads --lib || set /a BAD+=1
 %CARGO% test -p enginehook-game --lib prompts || set /a BAD+=1
 %CARGO% test -p enginehook-adapter --lib --features nvidia impulse || set /a BAD+=1
 %CARGO% test -p enginehook-d3d12 --lib --features nvidia governor || set /a BAD+=1
+%CARGO% test -p enginehook-d3d12 --lib --features nvidia present::compose || set /a BAD+=1
 %CARGO% test -p enginehook-d3d12 --lib --features nvidia grade || set /a BAD+=1
 %CARGO% test -p enginehook-shader-tuning --lib || set /a BAD+=1
 %CARGO% test -p enginehook-d3d12 --lib --features nvidia savings || set /a BAD+=1
+%CARGO% test -p enginehook-core --lib || set /a BAD+=1
+%CARGO% test -p enginehook-d3d12 --lib --features nvidia machine::memory || set /a BAD+=1
+%CARGO% test -p enginehook-d3d12 --lib --features nvidia machine::card || set /a BAD+=1
+%CARGO% test -p enginehook-d3d12 --lib --features nvidia resource::alloc || set /a BAD+=1
+%CARGO% test -p enginehook-adapter --lib --features nvidia dstorage::textures || set /a BAD+=1
+%CARGO% test -p enginehook-adapter --lib --features nvidia texture_detail || set /a BAD+=1
+%CARGO% test -p enginehook-adapter --lib --features nvidia bvh_memory || set /a BAD+=1
 echo TESTS DONE, groups with a failure: %BAD%
 exit /b 0
