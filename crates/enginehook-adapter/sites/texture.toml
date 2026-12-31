@@ -327,6 +327,20 @@ form = "linear-swizzle"
 
 [[site]]
 seam = "create/texture"
+name = "unread_half_size_pair_141edb000"
+rva = 0x1edb0e6
+bytes = "b98700880031d2"
+blake3 = "ca74e36d6be3f864de326dc5bca4c87a8b2f168380a37ec2bbb93637243dc7f8"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "unread-pair-skip"
+
+[[site]]
+seam = "create/texture"
 name = "query_record_reader_141491050"
 rva = 0x1491356
 bytes = "e8e515b403"

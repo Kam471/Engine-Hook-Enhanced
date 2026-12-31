@@ -8,7 +8,6 @@ use std::path::Path;
 use anyhow::Result;
 use enginehook_contract::refusal::Refusal;
 use enginehook_d3d12::pipeline::{self, ShaderSets};
-use enginehook_host::layout;
 
 /// What the settings row shows.
 #[derive(Clone, Debug, Default)]
@@ -40,14 +39,14 @@ fn why(refusal: Refusal) -> String {
 
 /// Reads the sizes; for a thread that may wait for the disk.
 pub(super) fn look(cache: &Path) -> Result<ShaderSets, String> {
-    pipeline::shader_sets(&cache.join(layout::CONVERTED)).map_err(why)
+    pipeline::shader_sets(cache).map_err(why)
 }
 
 /// Deletes the old sets and says how much they held, or why nothing went.
 /// The lock of a running game or preparation is held meanwhile.
 pub(super) fn delete(data: &Path, cache: &Path) -> Result<String, String> {
     let _held = crate::play::check_build().and_then(|()| crate::play::hold(data)).map_err(|e| format!("Nothing was deleted: {e:#}"))?;
-    let freed = pipeline::delete_old_shader_sets(&cache.join(layout::CONVERTED)).map_err(|r| match why(r) {
+    let freed = pipeline::delete_old_shader_sets(cache).map_err(|r| match why(r) {
         text if r.name() == "cache-io" => text,
         text => format!("Nothing was deleted: {text}"),
     })?;
@@ -63,7 +62,7 @@ impl OldShaders {
     pub fn text(&self) -> String {
         let sets = match &self.sets {
             _ if self.deleting => return "Deleting the old sets".to_owned(),
-            None => return "Looking at the cache".to_owned(),
+            None => return "Looking at the shaders".to_owned(),
             Some(Err(why)) => return why.clone(),
             Some(Ok(sets)) => sets,
         };
@@ -88,7 +87,7 @@ mod tests {
     #[test]
     fn the_row_says_what_is_in_use_and_what_is_old() {
         let mut row = OldShaders::default();
-        assert!(!row.has_old() && row.text() == "Looking at the cache");
+        assert!(!row.has_old() && row.text() == "Looking at the shaders");
         row.sets = Some(Ok(ShaderSets { current: 1 << 30, old: 3, old_list: true, old_bytes: 7 << 29 }));
         assert_eq!(row.text(), "In use: 1.0 GB. Old: 3.5 GB in 3 sets of other versions, kept until you delete them");
         row.confirm = true;

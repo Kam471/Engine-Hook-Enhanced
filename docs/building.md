@@ -25,9 +25,8 @@ The log names the build in its first line and in its `start:` line:
 
 ## Libraries
 
-The build needs four libraries of Microsoft and AMD: the D3D12 Agility SDK, the
-DXC shader compiler, DirectStorage and the FidelityFX SDK. With `--features amd` it
-also needs AMD GPU Services. Their versions, addresses, hashes and licences are in
+The build needs five libraries of Microsoft and AMD: the D3D12 Agility SDK, the
+DXC shader compiler, DirectStorage, the FidelityFX SDK and AMD GPU Services. Their versions, addresses, hashes and licences are in
 one list, `crates/enginehook-d3d12/build_vendor.rs`.
 
 What is missing from `vendor/` is downloaded, checked against its SHA-256 and
@@ -43,22 +42,18 @@ Add options with `--features`, to `cargo build` or `cargo build --release`.
 Several go after a comma:
 
 ```powershell
-cargo build                                        # standard, everyday build
-cargo build --release                              # standard, the product
-cargo build --release --features amd               # with AMD's AGS library
-cargo build --features nvidia                      # for NVIDIA cards, experimental
-cargo build --features intel                       # for Intel Arc B cards, experimental
-cargo build --features amd,telemetry               # with performance counters
-cargo build --features nvidia,telemetry-full       # with every draw and bind
+cargo build                                        # everyday build
+cargo build --release                              # the product, for every card
+cargo build --features telemetry                   # with performance counters
+cargo build --features telemetry-full              # with every draw and bind
+cargo build --features intel                       # runs on Intel Arc B cards too, experimental
 cargo build --features diagnostics                 # with the Direct3D debug layer
 ```
 
 | Feature | What it does |
 |---|---|
-| none | the standard build: plain Direct3D 12, for AMD cards |
-| `amd` | for AMD cards too, through AMD's AGS library and its shader instructions. See [Build flavours](#build-flavours) |
-| `nvidia` | for NVIDIA cards, experimental. Not together with `amd` |
-| `intel` | for Intel cards of the Arc B series and newer, experimental. Not together with `amd` or `nvidia` |
+| none | the program for every card. See [One program for every card](#one-program-for-every-card) |
+| `intel` | does not refuse Intel cards of the Arc B series and newer, experimental |
 | `telemetry` | performance counters. See [Architecture, "Measurement"](architecture.md#measurement) |
 | `telemetry-full` | also each draw and bind. It costs GPU time: no frame times from it |
 | `telemetry-memory` | also who holds the memory. It stalls frames |
@@ -67,64 +62,66 @@ cargo build --features diagnostics                 # with the Direct3D debug lay
 There are more, each for one investigation, described in `apps/enginehook/Cargo.toml`:
 `shader-capture`, `eager-variants`, `camera-bench` and the three `chunk-probe` ones.
 
-### Build flavours
+### One program for every card
 
-The GPU side is chosen when building, never at run time:
+The program finds at its start which card the game would run on, before anything else
+looks at it, and takes the facts of that kind of card
+(`crates/enginehook-d3d12/src/device/recognise.rs`). The launcher, the preparation and
+the game do the same.
 
-| Flavour | Command | Device | Translated shaders |
+| `flavour=` in the log | Card | Device | Translated shaders |
 |---|---|---|---|
-| standard | `cargo build --release` | `D3D12CreateDevice`; no AGS code, DLL or import | plain DXIL forms |
-| `amd` | `cargo build --release --features amd` | through AMD GPU Services; without its DLL the open stops with `ags-library-missing` | the AGS intrinsics where the device reports them |
-| NVIDIA, **experimental**: may not work correctly yet | `cargo build --release --features nvidia` | as standard, on NVIDIA cards only | plain DXIL forms for waves of 32 lanes |
-| Intel, **experimental**: never run on a card, and it does not reach the game yet | `cargo build --release --features intel` | as standard, on Intel cards only | plain DXIL forms for waves of 8 to 32 lanes |
+| `amd-ags` | AMD, on Windows | through AMD GPU Services (`amd_ags_x64.dll` beside the program) | the forms AMD's compiler is known to take |
+| `standard` | AMD under Wine, or on Windows with a driver that has no AGS | `D3D12CreateDevice`; under Wine the library is not even loaded | the same |
+| `nvidia (experimental, not tested)` | NVIDIA, **experimental**: may not work correctly yet | `D3D12CreateDevice` | plain DXIL forms for waves of 32 lanes |
+| `intel (experimental, not tested)` | Intel, only in a build with `--features intel` | `D3D12CreateDevice` | plain DXIL forms for waves of 8 to 32 lanes |
 
-- All are built in the same folder: the last one replaces the others. To keep
-  more than one, give each its own `CARGO_TARGET_DIR`.
-- More features go after a comma: `--features nvidia,telemetry`. `nvidia` with
-  `amd` does not build (`nvidia-with-amd`), nor does `intel` with either
-  (`intel-with-another-maker`).
-- The flavour is part of the translator fingerprint: each has its own set of
-  translated shaders and its own mark of what is prepared. The first start (or `prewarm`) of another
-  flavour translates and compiles everything once and leaves this one's
-  stores as they are.
-- `amd` and standard run on AMD GPUs only, the NVIDIA flavour on NVIDIA
-  GPUs only, the Intel flavour on Intel GPUs only. Any other adapter is refused
-  by name at the device open (`ags-device-not-amd`, `standard-device-not-amd`,
-  `nvidia-device-not-nvidia`, `intel-device-not-intel`).
-  The GPU facts are constants in `crates/enginehook-d3d12/src/gpu_build.rs`.
-- Only with `amd`: `prewarm --fresh-driver-cache` (refused as
-  `fresh-driver-cache-needs-amd`).
-- Code only the standard flavour has, in a file the translator fingerprint
-  reads, carries exactly `#[cfg(not(feature = "amd"))]`: the `amd`
-  flavour's fingerprint is taken without it (`build_strip.rs`,
-  `amd_ags_form`), so an edit there does not invalidate that one's caches.
-- **A maker in one place.** `gpu_build::NVIDIA`, `gpu_build::INTEL` and the
-  features `nvidia` and `intel` are written in `gpu_build.rs`, the manifests,
-  the device opening (`device.rs`, `device_standard.rs`, `device_start.rs`)
-  and the choice of the translator's `Driver`. Everywhere else the code asks
-  `gpu_build.rs` a named fact of the card (`STAND_IN_TARGETS`,
-  `MASK_IN_EVERY_STAGE`, `ROOT_DATA_VOLATILE`, `VIEW_SLOTS`, `COMPILE_STACK`),
-  a constant with its reason and source written once, there: another maker is
-  one more column of those facts. Code only one maker has is a module of its
-  own behind one call that every flavour makes (`card_probe.rs`,
-  `pipeline/make/first_bind.rs`, `pipeline/prepare/compile_stack.rs`). `tools/check_card.py`
-  refuses a maker named anywhere else (`card-maker`).
+- **With or without AGS** is a fact asked before the choice: `agsInitialize`, once. Its
+  answers 5 and 6 (the driver is older than AGS, or not AMD's) give `standard`, and the
+  start line then has `ags=none code=..`. Every other fault stops by name:
+  `ags-library-missing`, `ags-library-export`, `ags-initialize-failed`, and
+  `ags-device-create-failed` for a device AGS does not make. There is no second way.
+- **A card without a column** is refused at the start: `intel-not-supported`,
+  `card-not-supported`. A device on another card than the one found at the start, or
+  one that names another maker by then, is `device-not-the-settled-card`; a fact asked before the card was looked for is
+  `card-not-settled`.
+- **The stores have the kind's name in their identity**: each kind has its own set of
+  translated shaders and its own mark of what is prepared. A PC whose card changes
+  kind prepares once more and leaves the other sets as they are.
+- `prewarm --fresh-driver-cache` works where the device is made through AGS only
+  (elsewhere `fresh-driver-cache-needs-amd`).
+- **A maker in one place.** The facts are the columns `AMD_AGS`, `AMD_PLAIN`, `NVIDIA` and
+  `INTEL` of the table `Card` in `crates/enginehook-d3d12/src/gpu_build.rs`, each fact with
+  its reason and source written once. Everywhere else the code asks `gpu_build::card()` a
+  named fact (`stand_ins`, `mask_in_every_stage`, `root_data_volatile`, `view_slots`,
+  `compile_stack`), never whose card it is: another maker is one more column. What a frame
+  does many times takes the fact into its object when that is made. Code only one maker
+  has is a module of its own behind one call that every card makes (`card_probe.rs`,
+  `pipeline/make/first_bind.rs`, `pipeline/prepare/compile_stack.rs`). Only
+  `device/recognise.rs` chooses the column. `tools/check_card.py` refuses a column or a
+  feature of a maker named anywhere else, and a comparison of the kind's name
+  (`card-maker`).
+- **A test names its column** (`gpu_build::with_card`, `with_each_card`): one build tests
+  them all, and none depends on the PC's card.
+- **`--features amd-plain`** puts AMD's cards on the column `standard` on Windows too. It is
+  for trying that column on Windows and for
+  vkd3d-proton, never for a release.
 
-The log says once at the device open which build and GPU it is, and every stop
+The log says once at the device open which kind of card, build and GPU it is, and every stop
 repeats it as `STRICT STOP start`:
 `start: flavour=.. commit=.. build=.. options=.. windows=.. gpu=".." id=vendor:device driver version=.. lanes=min..max
 descriptors=view/sampler/rtv/dsv uses=..` (`uses`: what the title needs and no device open checks, 1 yes, 0 no;
 `points_cut` is no need: 1 is a device whose point samplers cut a place where the console's round it).
 `tight_buffers=width>size/alignment,..`: what the device takes for a tightly placed buffer of five widths, `none` without the tier.
-The NVIDIA flavour adds `formats_refused=..`: which uses of the title's target formats the card refuses, and the
+On an NVIDIA card it adds `formats_refused=..`: which uses of the title's target formats the card refuses, and the
 format made instead (`86:uav+load>28`), or `none`; and `card=..`: the card's tiers and heap sizes (`?` for no answer).
-The Intel flavour adds both too, `card=..` with the resource heap tier and whether the card has doubles.
-A few seconds later it writes `card probe`, the time of a small known piece of work.
+On an Intel card it adds both too. `card=..` has the resource heap tier and whether the card has doubles.
+On an NVIDIA card it writes a few seconds later `card probe`, the time of a small known piece of work.
 Under Wine the line also names Wine, its Direct3D 12 layer and the launch variables.
 
-#### The NVIDIA flavour (experimental)
+#### NVIDIA cards (experimental)
 
-This build is experimental and may not work correctly yet. It is written from what
+EngineHook on these cards is experimental and may not work correctly yet. It is written from what
 other projects saw on those cards, and has the fixes for them that Vodka found and
 that fit here. Logs from people who try it are welcome.
 
@@ -141,17 +138,20 @@ What the card and Windows need:
   editor run as administrator, with a profile for `enginehook.exe`. EngineHook
   does not touch driver settings; the log says the size it finds
   (`driver's heap of compiled programs`).
-- The driver's shader cache (NVIDIA settings, "Shader Cache Size") is best set to 10 GB or
-  more: other projects saw the default of about 2 GB fill up, and the pipelines compile again at each start.
+- The driver's shader cache (NVIDIA settings, "Shader Cache Size") is best left at "Driver Default",
+  which is [16 GB](https://x.com/nvidiacc/status/2022096208987304343) with today's drivers. An older driver has a
+  smaller one: there choose 10 GB or more. Other projects saw a cache of 2 GB fill up, and then the pipelines
+  compile again at each start. EngineHook does not read or change this size.
 
 What to send: the line that starts with `start:`, the whole
 `STRICT STOP` report if there is one, the log file, and a picture if something
 is drawn wrong. Lines with `the driver refused a pipeline` in the log name shaders the
 card's driver does not take; a crash report is as useful as a stop. Say if Resizable BAR is on and if the shader heap was set.
 
-#### The Intel flavour (experimental)
+#### Intel cards (experimental)
 
-This build is experimental. It has never run on an Intel card, and today it cannot
+Only a build with `--features intel` starts on them; the product says that it does not
+support the card and ends. This build is experimental. It has never run on an Intel card, and today it cannot
 reach the game: it stops with `descriptor-increment` when the game creates its
 device, because Intel's driver keeps a view in 64 bytes where the game counts 32
 . It exists so that a
@@ -216,6 +216,8 @@ there and what was skipped, with the reason.
 - `--fresh-driver-cache` starts an empty driver cache and compiles every pipeline
   again (this can take 15 minutes or more). This frees the space taken by old
   builds.
+- `enginehook repack` is a command of its own, without the game's path: it puts what an earlier version
+  converted into today's form, in place. It can be stopped at any time and run again.
 - The last lines say how many entries the driver's cache files hold. The list a
   release brings fills about 70,000 in one. Past 131,072 the driver takes 256 MB more
   RAM. That is only said, but after `--fresh-driver-cache` it ends as the error
@@ -260,12 +262,29 @@ in an environment variable. The first one that is set counts:
 | Folder | Order |
 |---|---|
 | data, everything the program writes | `ENGINEHOOK_HOME`, `data_dir`, `data/` beside the program |
-| cache | `ENGINEHOOK_CACHE_DIR`, `cache_dir`, `cache/` in the data folder |
+| game data: the converted game and what is prepared for this PC | `ENGINEHOOK_GAME_DATA_DIR`, `game_data_dir`, the data folder |
 | game, only read | the command's argument, `ENGINEHOOK_GAME_DIR`, `game_dir`, `game/` beside the program |
 
 The keys are under `[paths]`. A relative path starts at the folder of
 `enginehook.toml`. `ENGINEHOOK_CONFIG` names another settings file. The command
 `enginehook config` says what chose each folder and changes nothing.
+
+The game data folder holds `assets` (`textures`, `world`, `shaders`, `program`),
+`compiled` (`pipelines`, `pipeline-lists`) and `temp`. Earlier versions called it the cache:
+`cache/` in the data folder, `cache_dir` and `ENGINEHOOK_CACHE_DIR`. The first start of
+this version renames those folders in place, without a copy, and writes
+`game_data_dir` in `enginehook.toml`. The old names are still read, but never together
+with the new ones. A file `enginehook` stays where the old folder was: it keeps an
+earlier version from converting the whole game a second time. That version stops and
+cannot create its folder. Delete the file when you do not use one any more.
+
+| Refusal at that move | Meaning |
+|---|---|
+| `game-data-move-in-use` | a game or a preparation still uses the old folders |
+| `game-data-in-two-places` | the same store is in the old place and in the new one; nothing was moved |
+| `game-data-old-folder-is-a-link` | the old folder leads to another place: name that one with `game_data_dir` |
+| `game-data-not-moved` | a rename failed; the next start goes on from there |
+| `game-data-elsewhere` | the named folder's data went to the data folder, or the other way round |
 
 For a program in cargo's `target`, "beside the program" is the folder
 `EngineHook-play` beside the source code, because `cargo clean` deletes `target`.
@@ -280,14 +299,18 @@ repository. Make it anew for each release, last of all:
 
 1. Let the program that is to be released finish a preparation on the data folder of
    the test runs. Its answers say which listed pipelines are of this build.
-2. Close the game and, with the same `--features`:
+   Do it with every screen effect on (`effect_* = on`): a preparation without one makes other
+   shaders of the final image, and the list would come out without those pipelines. Step 2
+   refuses such a folder (`shipped-list-screen-effect-off`): turn the effects on and prepare again.
+2. Close the game and:
    ```powershell
-   cargo run --release -p enginehook-d3d12 --features amd --example pipeline_list -- `
-     make <BLAKE3 of the title's executable> pipelines.list <data folder>\cache\enginehook
+   cargo run --release -p enginehook-d3d12 --example pipeline_list -- `
+     make amd-ags <BLAKE3 of the title's executable> pipelines.list <game data folder>
    ```
-   More cache folders may follow: their lists are joined. They are only read.
-3. Read the counts it prints (`show <file>` prints those of a file) and put the file
-   beside `enginehook.exe` in every flavour's archive: one list serves them all.
+   `amd-ags` is the kind of card the folder was prepared on, as the `start:` line has it
+   (`standard` for one of a Linux PC). More game data folders may follow: their lists are joined. They are only read.
+3. Read the counts it prints (`show amd-ags <file>` prints those of a file) and put the file
+   beside `enginehook.exe` in the archive: one list serves every kind of card.
 
 An old list does no harm but helps less: a change of the shader translator, of the
 way linked mesh shaders are named, of the root signatures EngineHook derives or of the
@@ -297,9 +320,9 @@ taken.
 
 If the data folder cannot be written, the program stops and says so; it never
 uses another place instead. It also refuses a data folder inside the source code
-or a build folder, and a data or cache folder inside the game folder
+or a build folder, and a data or game data folder inside the game folder
 (`data-folder-in-game-folder`), where it writes nothing. To go on, move EngineHook's
-own files (`saves`, `cache`, `logs` and the settings) to another folder, leave the
+own files (`saves`, `settings`, `assets`, `compiled`, `logs`) to another folder, leave the
 game's, and name that folder; when the program itself is in the game folder, move
 the program out with them. The folder names are in `crates/enginehook-host/src/layout.rs`.
 
@@ -312,7 +335,9 @@ lists them. Each choice keeps a set of translated shaders of its own.
 The tunings of single shaders (`crates/enginehook-shader-tuning`) are named in the same
 table. A change of one translates only its own shaders again. Three are off unless asked for,
 because they gained nothing on the card: `sun-march`, `step-reads-cloud` and
-`step-reads-clear`, all for the march through the fog.
+`step-reads-clear`, all for the march through the fog. A fourth, `moving-light`, is off because
+it changes the picture: the fog in lights that move, with less of its pattern. The log says at the
+start which tunings run (`shader tunings in force`).
 
 `gpu_events = true` under `[diagnostics]` names the game's passes and EngineHook's own
 work for a GPU profiler ([GPU events](gpu-events.md)). `gpu_validation = true` there is

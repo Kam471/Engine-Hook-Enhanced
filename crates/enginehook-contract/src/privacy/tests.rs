@@ -16,7 +16,7 @@ fn computer() -> String {
 
 fn filter(name: &str) -> Filter {
     let mut known = Known::default();
-    known.root(&format!("{}\\AppData\\Local\\EngineHook\\cache", home(name)), CACHE);
+    known.root(&format!("{}\\AppData\\Local\\EngineHook\\cache", home(name)), GAME_DATA);
     known.root(&format!("{}\\AppData\\Local\\EngineHook", home(name)), DATA);
     known.root("D:\\My Games\\Six", GAME);
     known.root("C:\\Windows", WINDOWS);

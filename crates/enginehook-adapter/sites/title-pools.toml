@@ -1,0 +1,110 @@
+# Site table of the seam capacity/title-pools.
+
+format = 1
+
+[image]
+blake3 = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93"
+sha256 = "e95020b2fa4a721db3df59fdecf75621730ac559d8835252f6c3b658d5a08993"
+size = 120181760
+
+[[site]]
+seam = "capacity/title-pools"
+name = "points_count"
+rva = 0x5bb10e0
+bytes = "e85bde51ff"
+blake3 = "0d03198a09bbb709cf1128a20acf0c917bd1082721f7b2ec0b141a00920f89c2"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "pool-count"
+pool = "vehicle-points"
+lookup = 0x50cef40
+title_places = 1500
+places = 3000
+most = 10000
+
+[[site]]
+seam = "capacity/title-pools"
+name = "points_store"
+rva = 0x5bb112c
+bytes = "48893d4503d403"
+blake3 = "815bfae5cfe5862cbe74ba38568d5345ac874a49dc105acf5aa67ab259293211"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "pool-store"
+pool = "vehicle-points"
+places_at = 0xc
+used_at = 0x10
+
+[[site]]
+seam = "capacity/title-pools"
+name = "points_full"
+rva = 0x515566b
+bytes = "cc31ffe965fdffff"
+blake3 = "ea9d74414647bc06e738ea033c40cd81d1ccb807f5904b25c3f540908e36d6d6"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "pool-full"
+pool = "vehicle-points"
+
+[[site]]
+seam = "capacity/title-pools"
+name = "textures_count"
+rva = 0x5dc1020
+bytes = "e81bdf30ff"
+blake3 = "8916caa906e9a7b4c2dcbc0bd23f3a5b2f7329901b3573d7d2dcc23dc55cdfe0"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "pool-count"
+pool = "loaded-textures"
+lookup = 0x50cef40
+title_places = 40000
+places = 60000
+most = 61440
+
+[[site]]
+seam = "capacity/title-pools"
+name = "textures_store"
+rva = 0x5dc106b
+bytes = "48893d2e16b103"
+blake3 = "eec7cae7819ff161cd33d107eefa4633fd5046e3871fbdaab88d7df517f21a0f"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "pool-store"
+pool = "loaded-textures"
+places_at = 0xc
+used_at = 0x10
+
+[[site]]
+seam = "capacity/title-pools"
+name = "textures_full"
+rva = 0x3e425da
+bytes = "cc48c744242000000000"
+blake3 = "93faa2de60065552325259350263871b4106229cfe06be189301d3d5116dc50e"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "pool-full"
+pool = "loaded-textures"

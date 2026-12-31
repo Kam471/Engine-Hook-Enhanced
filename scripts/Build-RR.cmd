@@ -2,28 +2,28 @@
 setlocal
 cd /d "%~dp0enginehook source" || goto bad
 set CARGO="%USERPROFILE%\.cargo\bin\cargo.exe"
-%CARGO% test -p enginehook-d3d12 --lib --features nvidia streamline || goto bad
-%CARGO% test -p enginehook-d3d12 --lib --features nvidia console::list || echo WARNING: a console::list test failed, see above.
-%CARGO% test -p enginehook-adapter --lib --features nvidia haptics || goto bad
-%CARGO% test -p enginehook-adapter --lib --features nvidia max_ray_tracing || goto bad
-%CARGO% test -p enginehook-adapter --lib --features nvidia speed_limiter || goto bad
-%CARGO% test -p enginehook-d3d12 --lib --features nvidia overlay::panel || goto bad
+%CARGO% test -p enginehook-d3d12 --lib streamline || goto bad
+%CARGO% test -p enginehook-d3d12 --lib console::list || echo WARNING: a console::list test failed, see above.
+%CARGO% test -p enginehook-adapter --lib haptics || goto bad
+%CARGO% test -p enginehook-adapter --lib max_ray_tracing || goto bad
+%CARGO% test -p enginehook-adapter --lib speed_limiter || goto bad
+%CARGO% test -p enginehook-d3d12 --lib overlay::panel || goto bad
 %CARGO% test -p enginehook-settings --lib || goto bad
-%CARGO% test -p enginehook-d3d12 --lib --features nvidia neural || goto bad
+%CARGO% test -p enginehook-d3d12 --lib neural || goto bad
 %CARGO% test -p enginehook-cache --lib shared || goto bad
 %CARGO% test -p enginehook-text || goto bad
 rem Five of these compare with pages from before HDR or with short folder names of Windows: they fail without a fault.
-%CARGO% test -p enginehook --features nvidia launcher || echo WARNING: launcher tests failed, see above.
-%CARGO% test -p enginehook --features nvidia vicehook || goto bad
-%CARGO% test -p enginehook --features nvidia shader_heap || goto bad
+%CARGO% test -p enginehook launcher || echo WARNING: launcher tests failed, see above.
+%CARGO% test -p enginehook vicehook || goto bad
+%CARGO% test -p enginehook shader_heap || goto bad
 %CARGO% test -p enginehook-pads --lib || goto bad
 %CARGO% test -p enginehook-game --lib prompts || goto bad
-%CARGO% test -p enginehook-adapter --lib --features nvidia impulse || goto bad
-%CARGO% test -p enginehook-d3d12 --lib --features nvidia governor || goto bad
-%CARGO% test -p enginehook-d3d12 --lib --features nvidia grade || goto bad
+%CARGO% test -p enginehook-adapter --lib impulse || goto bad
+%CARGO% test -p enginehook-d3d12 --lib governor || goto bad
+%CARGO% test -p enginehook-d3d12 --lib grade || goto bad
 %CARGO% test -p enginehook-shader-tuning --lib || goto bad
-%CARGO% test -p enginehook-d3d12 --lib --features nvidia savings || goto bad
-%CARGO% build --release -p enginehook --features nvidia || goto bad
+%CARGO% test -p enginehook-d3d12 --lib savings || goto bad
+%CARGO% build --release -p enginehook || goto bad
 copy /y "target\release\enginehook.exe" "%~dp0EngineHook\enginehook-rr.exe" || goto bad
 call :dll sl.dlss_d.dll
 call :dll nvngx_dlssd.dll

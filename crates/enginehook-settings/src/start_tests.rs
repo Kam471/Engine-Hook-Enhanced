@@ -58,7 +58,8 @@ fn start_members_are_written_at_the_start_and_never_asked_live() {
         choices[index] = Some(1);
         let live = TitleRequest::of(&choices).stores.iter().any(|s| s.offset == knob.offset);
         let start = knobs::start_stores(&choices, |_| None).iter().any(|s| s.offset == knob.offset);
-        let adjustable = knob.state.adjustable();
+        // What this program does itself is asked of nobody.
+        let adjustable = knob.state.adjustable() && !knob.ours;
         assert_eq!((live, start), (adjustable && knob.applies != Applies::NextLaunch, adjustable && knob.applies == Applies::NextLaunch), "{}", knob.key);
         assert!(knob.own.is_none() || knob.applies == Applies::NextLaunch, "{}: only a start member has one", knob.key);
     }
@@ -85,15 +86,18 @@ fn a_card_that_cannot_do_it_puts_the_file_back_and_the_row_says_why() {
     assert!(hub::status_for_test().is_some_and(|s| s.contains(WHY) && s.contains(NAME)));
     assert!(!hub::title_unavailable(index, WHY, NAME), "nothing left to put back");
 
-    // In the menu, On goes back at once and the reason shows; Off is what the
-    // card does anyway.
+    // In the menu the row says why and takes nothing; Off is what the card
+    // does anyway.
     assert!(hub::key(vk::F10, false, false));
     hub::show_for_test(Field::Title(index));
-    hub::key(vk::LEFT, false, false);
-    assert_eq!(hub::settings().title[index], None);
-    assert_eq!(hub::status_for_test().as_deref(), Some(WHY));
-    hub::key(vk::RIGHT, false, false);
-    assert_eq!(hub::settings().title[index], Some(0));
+    let mut scene = Default::default();
+    hub::scene((1920, 1080), 1.0, &mut scene).expect("the open menu");
+    assert!(scene.shapes.iter().any(|s| matches!(s, crate::menu_view::Shape::Text { text, .. } if text == WHY)));
+    for key in [vk::LEFT, vk::RIGHT, vk::RETURN, vk::DELETE] {
+        hub::key(key, false, false);
+        assert_eq!(hub::settings().title[index], None);
+    }
+    assert_eq!(asked(&hub::start_stores()), Some(0));
     hub::key(vk::ESCAPE, false, false);
     let _ = std::fs::remove_file(&path);
     hub::reset_for_test(Settings { perf_overlay: PerfOverlay::Off, ..Settings::default() });
@@ -132,11 +136,13 @@ fn a_benchmark_lifts_the_limits_and_writes_no_file() {
         }
         hub::forget_for_test();
         hub::init(path.clone());
+        let there = std::fs::read_to_string(&path).ok();
+        assert_eq!(there.is_some(), text.is_some());
         hub::lift_frame_limits();
         let now = hub::settings();
         assert_eq!((now.fps_cap, now.present, hub::present_vsync()), (FpsCap::Uncapped, PresentMode::TearingVrr, false));
         assert_eq!(hub::frame_period_ns(), None, "the limiter holds nothing");
-        assert_eq!(std::fs::read_to_string(&path).ok().as_deref(), text, "the file as it was");
+        assert_eq!(std::fs::read_to_string(&path).ok(), there, "the file as it was");
     }
     let _ = std::fs::remove_file(&path);
     hub::forget_for_test();

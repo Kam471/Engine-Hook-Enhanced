@@ -21,8 +21,9 @@ fn the_trigger_motors_reach_the_host_and_a_pad_says_it_has_them() {
     let (hub, host) = fake();
     plug(&host, 0);
     hub.poll();
-    assert_eq!(hub.devices[0].info.rumble_motors, rumble_motors(enginehook_pads::settings::trigger_motors()));
-    assert_eq!((rumble_motors(true), rumble_motors(false)), (0xF, 0x3));
+    assert_eq!(hub.devices[0].info.rumble_motors, rumble_motors(enginehook_pads::settings::motors()));
+    let says = |grips, triggers| rumble_motors(enginehook_pads::motors::Allowed { grips, triggers });
+    assert_eq!((says(true, true), says(true, false), says(false, false)), (0xF, 0x3, 0));
     asks(hub, 0, [1.0, 0.0, 1.0, 0.5]);
     hub.poll();
     assert_eq!(written(&host), [(0, FULL)]);

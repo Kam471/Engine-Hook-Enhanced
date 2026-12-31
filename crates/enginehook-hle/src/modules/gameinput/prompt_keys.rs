@@ -13,7 +13,7 @@
 //! for the button that reloads and hits: an interaction on it has another key
 //! (`offered.rs`).
 
-use enginehook_keys::bindings::{ACTIONS, Action, Bindings, MOUSE_MOVES, Meant, NO_PICTURE};
+use enginehook_keys::bindings::{Action, Bindings, GAME_ACTIONS as ACTIONS, MOUSE_MOVES, Meant, NO_PICTURE};
 
 use super::*;
 

@@ -15,6 +15,7 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use enginehook_contract::commit_wait;
 use enginehook_contract::refusal::{Refusal, Value, hex};
 use enginehook_telemetry::count;
 use windows_sys::Win32::System::Memory::{MEM_COMMIT, PAGE_READWRITE, VirtualAlloc};
@@ -63,7 +64,7 @@ pub(super) fn accepts() -> Result<(), Refusal> {
 fn commit(base: usize, bytes: usize) -> Result<(), Refusal> {
     // SAFETY: a range inside the reservation the caller made; committing a
     // committed page again changes nothing.
-    let at = unsafe { VirtualAlloc(base as *const c_void, bytes, MEM_COMMIT, PAGE_READWRITE) };
+    let at = commit_wait::pages("a title heap", bytes, || unsafe { VirtualAlloc(base as *const c_void, bytes, MEM_COMMIT, PAGE_READWRITE) });
     if at.is_null() { Err(COMMIT_REFUSED) } else { Ok(()) }
 }
 

@@ -20,6 +20,9 @@ pub(crate) struct Play {
     #[command(flatten)]
     #[cfg(windows)]
     pub(crate) launcher: Launcher,
+    #[command(flatten)]
+    #[cfg(all(windows, feature = "telemetry"))]
+    pub(crate) held: crate::benchmark::trial::Held,
 }
 
 /// How the launcher reaches the process it starts. Not for a player.
@@ -68,7 +71,7 @@ pub(crate) fn hold(data_dir: &Path) -> Result<impl Sized + use<>> {
 /// Refuses the program `cargo test` makes. It is the same file as `cargo
 /// build`'s, but built with the tests' features: its shader sets are others,
 /// so it would translate every shader again beside the real ones. Asked
-/// before anything is written to the cache.
+/// before anything is written to the game data folder.
 pub(crate) fn check_build() -> Result<()> {
     let ours = !enginehook_d3d12::TEST_BUILD;
     anyhow::ensure!(ours, "test-build: this is the program that `cargo test` made, not one to play with. Run `cargo build`, then start it again");
@@ -92,6 +95,24 @@ fn same_folder(home: &Path) -> PathBuf {
         };
         missing.push(name.to_owned());
         there = parent;
+    }
+}
+
+/// Whether the game or its preparation runs from this data folder. Only asks:
+/// a game that starts meanwhile is not refused for it.
+#[cfg(windows)]
+pub(crate) fn is_running(data_dir: &Path) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, GetLastError};
+    use windows_sys::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
+    let name = lock_name(data_dir);
+    // SAFETY: a NUL-terminated name; the handle is closed at once.
+    unsafe {
+        let mutex = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, name.as_ptr());
+        if mutex.is_null() {
+            return GetLastError() == ERROR_ACCESS_DENIED;
+        }
+        CloseHandle(mutex);
+        true
     }
 }
 
@@ -120,7 +141,7 @@ fn lock_of(home: &Path) -> Result<(OwnedMutex, bool)> {
     if mutex.is_null() {
         anyhow::ensure!(
             error != ERROR_ACCESS_DENIED,
-            "the game or its preparation is already running from this data folder ({}), started by another Windows user or as administrator. Close it there first; a second one would share its saves and shader cache",
+            "the game or its preparation is already running from this data folder ({}), started by another Windows user or as administrator. Close it there first; a second one would share its saves and its shaders",
             home.display()
         );
         anyhow::bail!(
@@ -142,14 +163,14 @@ fn one_at_a_time_in(home: &Path, restart: bool) -> Result<OwnedMutex> {
     }
     if !restart {
         anyhow::bail!(
-            "the game or its preparation is already running from this data folder ({}). Close it first; a second one would share its saves and shader cache",
+            "the game or its preparation is already running from this data folder ({}). Close it first; a second one would share its saves and its shaders",
             home.display()
         );
     }
     let waited = unsafe { WaitForSingleObject(mutex.0, 60_000) };
     if waited != WAIT_OBJECT_0 && waited != WAIT_ABANDONED {
         anyhow::bail!(
-            "the run before this restart has not ended after a minute ({}). Close it first; a second one would share its saves and shader cache",
+            "the run before this restart has not ended after a minute ({}). Close it first; a second one would share its saves and its shaders",
             home.display()
         );
     }
@@ -176,7 +197,7 @@ pub(crate) fn one_at_a_time() -> Result<()> {
 
 pub fn pad_settings() {
     let Ok(config) = Config::load() else { return };
-    let text = std::fs::read_to_string(config.data_dir.join(enginehook_host::layout::LAUNCHER_SETTINGS)).unwrap_or_default();
+    let text = std::fs::read_to_string(config.settings_dir().join(enginehook_host::layout::LAUNCHER_SETTINGS)).unwrap_or_default();
     for (k, v) in parse_menu(&text).into_iter().rev() {
         if is_pad_setting(&k) && set_outside(&k).is_none() {
             unsafe { std::env::set_var(k, v) };

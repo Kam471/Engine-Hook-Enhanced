@@ -1,6 +1,6 @@
 //! Makes the shipped list from the lists of our own runs. Read only; no device.
 //!
-//! Which records go into it, of what a cache folder holds:
+//! Which records go into it, of what a game data folder holds:
 //!
 //! - what the last finished preparation of *this* build made, by its links in the
 //!   prepared log ([`enginehook_cache::pipeline_logs::Prepared::made`]). A record of an
@@ -25,10 +25,10 @@ use windows::Win32::Graphics::Direct3D12::D3D12_PIPELINE_STATE_FLAG_DYNAMIC_DEPT
 
 use super::super::list::{self, Id, Record};
 use super::super::{flavour, order, stored};
-use super::{Contents, Entry, NOT_PREPARED, OTHER_DEVICE, Title, format};
+use super::{Contents, EFFECT_OFF, Entry, NOT_PREPARED, OTHER_DEVICE, Title, format};
 use crate::pipeline::make::depth_bias;
-use crate::pipeline::prepare::{disk, old_sets};
-use crate::pipeline::stage::{stage_key, stage_store, translate};
+use crate::pipeline::prepare::{disk, old_sets, preparation};
+use crate::pipeline::{prepare::folders, stage::{stage_key, translate}};
 
 /// What a list holds, by kind.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -99,7 +99,7 @@ pub fn show(file: &[u8]) -> Result<String, Refusal> {
     Ok(Summary::of(&format::read(file)?).to_string())
 }
 
-/// The list of the title `title` from the cache folders `caches`, which are only
+/// The list of the title `title` from the game data folders `caches`, which are only
 /// read. The same bytes for the same lists on one PC, in whatever order.
 ///
 /// Refusals, with nothing made: `shipped-list-*` ([`super`]),
@@ -115,6 +115,11 @@ pub fn make(title: Title, caches: &[&Path]) -> Result<Made, Refusal> {
             Some(known) if known != device => return Err(OTHER_DEVICE),
             Some(_) => {}
             None => translate::set_host_device(device.0, device.1, device.2, device.3, device.4),
+        }
+        // In the logs, what such a preparation lacks looks like any other record that
+        // was not made.
+        if preparation::left_out(cache)?.ok_or(NOT_PREPARED)?.any() {
+            return Err(EFFECT_OFF);
         }
         for entry in taken(cache, disk::walk_tag(), &mut left, &mut roots)? {
             entries.entry(entry.record.id()).and_modify(|held| held.drawn |= entry.drawn).or_insert(entry);
@@ -166,7 +171,7 @@ fn prepared(folder: &Path) -> Result<Vec<Prepared>, Refusal> {
 /// What goes into the list from the folder `cache`, with the root signatures of its
 /// list. `walk`: the build whose preparation counts.
 fn taken(cache: &Path, walk: u64, left: &mut BTreeMap<&'static str, usize>, roots: &mut HashMap<u128, Record>) -> Result<Vec<Entry>, Refusal> {
-    let folder = stage_store::folder(cache);
+    let folder = folders::store(cache);
     let recipes = Recipes::read(&folder).map_err(|_| CACHE_IO)?;
     let used = Used::read(&folder).map_err(|_| CACHE_IO)?.wanted();
     let mut logs = prepared(&folder)?;

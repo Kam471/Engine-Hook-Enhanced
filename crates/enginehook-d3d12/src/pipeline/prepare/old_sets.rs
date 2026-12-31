@@ -13,7 +13,7 @@
 //! cut). A process without a device, as the launcher, does not know them, and
 //! without them it would name a set no run uses.
 //! So a run writes them down when it opens the store ([`note_device`]), one
-//! line per flavour of the program, and they are read here. Without the line,
+//! line per flavour of the card's facts, and they are read here. Without the line,
 //! or when there is no set of the resulting name, nothing is old and
 //! nothing is deleted.
 
@@ -21,10 +21,11 @@ use std::path::{Path, PathBuf};
 
 use enginehook_cache::{CACHE_IO, KindLock, Sealed, current_dir, measure_all, read_sealed, remove_all, sets, write_sealed};
 use enginehook_contract::refusal::Refusal;
+use enginehook_host::layout;
 
 use super::disk::{library_identity, stage_set, walk_key};
 use super::super::stage::translate::{self, Device};
-use super::super::{prepare::{marks, old_places}, stage::stage_store};
+use super::super::prepare::{folders, marks, old_places};
 
 /// The device facts the last run opened the store under.
 const FILE: &str = "shaders.device";
@@ -56,7 +57,7 @@ fn decode(line: &str) -> Option<(&str, Device)> {
 }
 
 fn text(root: &Path) -> Result<String, Refusal> {
-    Ok(match read_sealed(&root.join(FILE), TAG)? {
+    Ok(match read_sealed(&folders::shaders(root).join(FILE), TAG)? {
         Sealed::Payload(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
         Sealed::Missing | Sealed::Stale | Sealed::Corrupt => String::new(),
     })
@@ -71,14 +72,14 @@ fn note(root: &Path, flavour: &str, (vendor, ags, bits, radv, cut): Device) -> R
     let mut lines: Vec<String> = had.lines().filter(|l| decode(l).is_some_and(|(of, _)| of != flavour)).map(str::to_owned).collect();
     lines.push(format!("{flavour}\t{vendor}\t{}\t{bits}\t{}\t{}", u32::from(ags), u32::from(radv), u32::from(cut)));
     let now = lines.join("\n");
-    if now == had { Ok(()) } else { write_sealed(&root.join(FILE), TAG, now.as_bytes()) }
+    if now == had { Ok(()) } else { write_sealed(&folders::shaders(root).join(FILE), TAG, now.as_bytes()) }
 }
 
 /// Writes down the device facts this process's store is opened under. A
 /// failure is logged: only the launcher's button needs the file.
 pub(in crate::pipeline) fn note_device(root: &Path) {
     let Some(device) = translate::host_device() else { return };
-    if let Err(refusal) = note(root, crate::gpu_build::FLAVOUR, device) {
+    if let Err(refusal) = note(root, crate::gpu_build::stores(), device) {
         tracing::warn!(refusal = refusal.name(), "pipeline: the device of the shader set not written down");
     }
 }
@@ -95,15 +96,15 @@ fn know_device(root: &Path) -> Result<(), Refusal> {
 /// The device facts the last run of this flavour opened the store under `root`
 /// with. Refusals: `shader-sets-device-unknown`, `cache-io`.
 pub(in crate::pipeline) fn device_of(root: &Path) -> Result<Device, Refusal> {
-    noted(root, crate::gpu_build::FLAVOUR)
+    noted(root, crate::gpu_build::stores())
 }
 
 /// The pipelines' folder when it is this format's.
 pub(in crate::pipeline) fn libraries(root: &Path) -> Result<Option<PathBuf>, Refusal> {
-    current_dir(root, "pipelines", &library_identity())
+    current_dir(&folders::compiled(root), layout::PIPELINES, &library_identity())
 }
 
-/// What the sets of the cache folder `root` take. Changes nothing on disk.
+/// What the sets of the game data folder `root` take. Changes nothing on disk.
 ///
 /// Refusals: `shader-sets-device-unknown`, `cache-no-current-generation` (this
 /// build has no set yet), `cache-io`.
@@ -120,8 +121,8 @@ fn prepared(root: &Path) -> Result<old_places::Files, Refusal> {
 }
 
 fn sets_of(root: &Path, set: u128, walk_key: &str) -> Result<ShaderSets, Refusal> {
-    let held = sets::weigh(&stage_store::folder(root), set)?;
-    let earlier = measure_all(root, EARLIER)?;
+    let held = sets::weigh(&folders::store(root), set)?;
+    let earlier = measure_all(&folders::shaders(root), EARLIER)?;
     let mut sets = ShaderSets { current: held.current, old: held.old + earlier.generations, old_list: false, old_bytes: held.old_bytes + earlier.bytes };
     if let Some(dir) = libraries(root)? {
         let [own, old] = marks::sets(&dir, walk_key).map_err(|_| CACHE_IO)?;
@@ -152,8 +153,9 @@ fn delete_of(root: &Path, set: u128, walk_key: &str) -> Result<u64, Refusal> {
     // Before the lock: it would make the folder.
     sets_of(root, set, walk_key)?;
     // An earlier version that runs has this one; a run of this one the store's.
-    let lock = KindLock::take(root, EARLIER)?;
-    let mut gone = sets::delete_others(&stage_store::folder(root), set)?;
+    let shaders = folders::shaders(root);
+    let lock = KindLock::take(&shaders, EARLIER)?;
+    let mut gone = sets::delete_others(&folders::store(root), set)?;
     gone += remove_all(&lock)?.bytes;
     if let Some(dir) = libraries(root)? {
         gone += marks::remove_old(&dir, walk_key).map_err(|_| CACHE_IO)?;

@@ -1,6 +1,6 @@
 //! The PSO create's disk tier: where it lives and what invalidates it.
 //!
-//! [`install_disk_cache`] opens, once per process, under the cache root the
+//! [`install_disk_cache`] opens, once per process, under the game data folder the
 //! asset cache also uses:
 //!
 //! - `p2/`: the translated stages ([`super::super::stage::stage_store`]), keyed by the
@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use enginehook_cache::pipeline_logs::{Driver, Opened, Writer};
-use enginehook_cache::{Adopted, Identity, adopt_kind, prepare_kind};
+use enginehook_cache::{Adopted, CACHE_IDENTITY_LOST, CACHE_IDENTITY_UNREAD, Identity, adopt_kind, claim_kind, prepare_kind, wait_readable};
 use windows::Win32::Graphics::Direct3D12::ID3D12Device;
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLAGS, IDXGIAdapter1, IDXGIDevice, IDXGIFactory4};
 use windows::core::Interface;
@@ -40,12 +40,14 @@ use windows::core::Interface;
 use super::marks::Mark;
 use super::precreate::known::Known;
 use super::super::stage::stage_store::StageStore;
+use super::folders;
+use enginehook_host::layout;
 use crate::error::{hr, Error, Result, Step};
 
 /// The shader store and the folder it was opened under. Opened once per
 /// process, by the precompile ([`super::precompile`]) that runs before
 /// [`install_disk_cache`]. Both
-/// receive the same cache root; another root is a refusal, not a second store.
+/// receive the same game data folder; another root is a refusal, not a second store.
 struct Shaders {
     root: PathBuf,
     store: StageStore,
@@ -59,14 +61,14 @@ fn refused(shape: &'static str) -> Error {
     Error::Unsupported { step: Step::Pipeline, shape }
 }
 
-/// Opens the disk tier for `device` under `root` (the cache folder the asset
-/// cache uses), for a process that plays: its creates read the stages that are
+/// Opens the disk tier for `device` under `root` (the game data
+/// folder), for a process that plays: its creates read the stages that are
 /// stored, store what they translate and list what they make. No listed pipeline is made here
 /// ([`walk_listed`]). Called once, after the shader stage and before the title
 /// starts.
 ///
 /// Refusals at [`Step::Pipeline`]: `pipeline-cache-installed` for a second
-/// call, `pipeline-cache-io` when the cache folder cannot be
+/// call, `pipeline-cache-io` when the folder cannot be
 /// read, `pipeline-cache-root` when the precompile opened the shader store
 /// under another folder. A damaged or stale cache is not a refusal: it is discarded and refilled.
 pub fn install_disk_cache(device: &ID3D12Device, root: &Path) -> Result<()> {
@@ -106,9 +108,6 @@ fn open_tier(device: &ID3D12Device, root: &Path, left_out: super::super::Effects
     if MARK.get().is_some() {
         return Err(refused("pipeline-cache-installed"));
     }
-    // The native shader replacement table, decoded once before any create
-    // (`shader-replacement-table-malformed` stops the boot here).
-    super::super::stage::replace::load()?;
     shader_store(root)?;
     let dir = library_dir(root)?;
     let adapter = AdapterId::of(device)?;
@@ -117,6 +116,7 @@ fn open_tier(device: &ID3D12Device, root: &Path, left_out: super::super::Effects
     let mark = MARK.get().ok_or_else(|| refused("pipeline-cache-installed"))?;
     let finished = mark.finished();
     tracing::info!(file = ?mark.path().file_name().unwrap_or_default(), finished, "pipeline: prepared pipelines");
+    super::super::stage::savings::say();
     super::super::make::book::install(device);
     super::compiling::register_backlog();
     // The pre-create list outlives a translator change: its stage keys name
@@ -138,8 +138,8 @@ pub(in crate::pipeline) fn driver_of(adapter: &AdapterId) -> Driver {
     Driver {
         card: adapter.stem(),
         version: adapter.driver as u64,
-        // Another flavour has no application name, and so another cache.
-        generation: driver_cache_generation().filter(|_| crate::gpu_build::AGS).unwrap_or("none").to_owned(),
+        // Without AGS there is no application name, and so another cache.
+        generation: driver_cache_generation().filter(|_| crate::gpu_build::card().ags).unwrap_or("none").to_owned(),
     }
 }
 
@@ -147,7 +147,7 @@ pub(in crate::pipeline) fn driver_of(adapter: &AdapterId) -> Driver {
 /// Before this process opens them: a preparation has the program's one lock, so
 /// no game writes them, and no player waits for it.
 fn compact_logs(root: &Path, driver: &Driver) {
-    match enginehook_cache::pipeline_logs::compact(&super::super::stage::stage_store::folder(root), Some(driver)) {
+    match enginehook_cache::pipeline_logs::compact(&folders::store(root), Some(driver)) {
         Ok(0) => {}
         Ok(files) => tracing::info!(files, "pipeline: logs of the pipelines written anew without what no longer counts"),
         Err(refusal) => tracing::warn!(refusal = refusal.name(), "pipeline: logs of the pipelines not written anew; they go on as they are"),
@@ -180,18 +180,17 @@ pub fn shaders_version() -> String {
     stage_identity().producer_version.chars().take(8).collect()
 }
 
-/// The identity the stage store is kept under: what a stored stage depends on, and nothing
-/// else. A stage is the translator's output ([`super::super::stage::translator`]) in this
-/// crate's record encoding ([`super::super::stage::stages`]), for one build flavour and one
-/// choice of its passes ([`super::super::stage::savings`]). What `enginehook-shader-tuning`
-/// does to single programs is in the names of their entries
-/// ([`super::super::stage::own_rows`]). These sources are hashed without comments and layout
-/// (`build_strip.rs`). A rebuild that changes neither keeps the store; the whole-image hash
-/// made another store on every rebuild, so the boot re-translated every stage.
+/// The identity the stage store is kept under: what a stored stage depends on, and nothing else. A stage is
+/// the translator's output ([`super::super::stage::translator`]) in this crate's record encoding
+/// ([`super::super::stage::stages`]), for one flavour of the card's facts and one choice of its passes
+/// ([`super::super::stage::savings`]). What `enginehook-shader-tuning` does to single programs is in the
+/// names of their entries ([`super::super::stage::own_rows`]). These sources are hashed without comments
+/// and layout (`build_strip.rs`). A rebuild that changes neither keeps the store; the whole-image hash made
+/// another store on every rebuild, so the boot re-translated every stage.
 pub(in crate::pipeline) fn stage_identity() -> Identity {
     let mut h = xxhash_rust::xxh3::Xxh3::new();
     h.update(env!("ENGINEHOOK_TRANSLATOR_SOURCE_HASH").as_bytes());
-    h.update(crate::gpu_build::FLAVOUR.as_bytes());
+    h.update(crate::gpu_build::stores().as_bytes());
     h.update(env!("ENGINEHOOK_STAGES_SOURCE_HASH").as_bytes());
     h.update(super::super::stage::savings::choice().as_bytes());
     identity_of(format!("{:032x}", h.digest128()))
@@ -221,6 +220,12 @@ fn earlier_library(have: &Identity) -> bool {
         && have.producer_version.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// The identity of the code that derives the root signatures, for this card
+/// (`build.rs`, `SAME_OUTPUT`).
+fn root_source() -> &'static str {
+    if crate::gpu_build::card().ags { env!("ENGINEHOOK_ROOT_SOURCE_HASH_AGS") } else { env!("ENGINEHOOK_ROOT_SOURCE_HASH") }
+}
+
 /// What a finished walk covered: the stages the listed
 /// pipelines are made of, the rows of single programs among them, and the code
 /// that derives their root signature.
@@ -230,7 +235,7 @@ pub(in crate::pipeline) fn walk_key() -> String {
     let mut h = xxhash_rust::xxh3::Xxh3::new();
     h.update(stage_identity().producer_version.as_bytes());
     h.update(super::super::stage::own_rows::id().as_bytes());
-    h.update(env!("ENGINEHOOK_ROOT_SOURCE_HASH").as_bytes());
+    h.update(root_source().as_bytes());
     format!("{:032x}", h.digest128())
 }
 
@@ -242,25 +247,30 @@ pub(in crate::pipeline) fn walk_tag() -> u64 {
 
 /// The pipelines' folder under `root`, an earlier build's adopted. The driver
 /// cache keeps its name with it: the generation an earlier build derived from the old identity is
-/// written down before the identity goes.
+/// written down before the identity goes. The folder has had this one identity since
+/// then and its files prove themselves: lost manifests are written again.
 pub(in crate::pipeline) fn library_dir(root: &Path) -> Result<PathBuf> {
-    let io = || refused("pipeline-cache-io");
+    let io = |refusal: enginehook_contract::refusal::Refusal| match refusal {
+        lost if lost == CACHE_IDENTITY_LOST || lost == CACHE_IDENTITY_UNREAD => refused(lost.name()),
+        _ => refused("pipeline-cache-io"),
+    };
+    wait_readable(&folders::compiled(root), layout::PIPELINES, &library_identity());
+    claim_kind(&folders::compiled(root), layout::PIPELINES, &library_identity(), &|_| true).map_err(io)?;
     let seeded = std::cell::Cell::new(true);
-    let dir = root.join("pipelines");
-    let adopts = |have: &Identity| {
+    let adopts = |dir: &Path, have: &Identity| {
         earlier_library(have) && {
-            seeded.set(super::epoch::seed(&dir, &have.producer_version[..8]));
+            seeded.set(super::epoch::seed(dir, &have.producer_version[..8]));
             seeded.get()
         }
     };
-    let adopted = adopt_kind(root, "pipelines", &library_identity(), &adopts).map_err(|_| io())?;
+    let adopted = adopt_kind(&folders::compiled(root), layout::PIPELINES, &library_identity(), &adopts).map_err(io)?;
     if !seeded.get() {
-        return Err(io());
+        return Err(refused("pipeline-cache-io"));
     }
     if let Adopted::From(_) = adopted {
         tracing::info!("pipeline: folder of an earlier build kept, and its driver cache with it");
     }
-    prepare_kind(root, "pipelines", &library_identity()).map_err(|_| io())
+    prepare_kind(&folders::compiled(root), layout::PIPELINES, &library_identity()).map_err(io)
 }
 
 /// The generation of the driver's own shader cache, once
@@ -278,7 +288,7 @@ fn generation() -> std::sync::MutexGuard<'static, Option<&'static str>> {
 /// (they compile again anyway) and when the user asks (`fresh_driver_cache`: `enginehook
 /// prewarm --fresh-driver-cache`); a walk starts one too ([`reread_driver_cache`]).
 ///
-/// The standard flavour's device has no application name to change, so there
+/// A device made without AGS has no application name to change, so there
 /// the user's request is refused.
 ///
 /// Refusals at [`Step::Pipeline`]: `pipeline-cache-io`,
@@ -287,7 +297,7 @@ pub fn prepare_driver_cache(root: &Path, fresh_driver_cache: bool) -> Result<()>
     if generation().is_some() {
         return Ok(());
     }
-    if fresh_driver_cache && !crate::gpu_build::AGS {
+    if fresh_driver_cache && !crate::gpu_build::card().ags {
         return Err(refused("fresh-driver-cache-needs-amd"));
     }
     let dir = library_dir(root)?;
@@ -368,7 +378,7 @@ pub(in crate::pipeline) fn identity_of(producer_version: String) -> Identity {
 /// Opens this translator's set of the shader store under `root` (another
 /// build's stays beside it) with its immediate sampler slots booked.
 pub(in crate::pipeline) fn open_shaders(root: &Path) -> Result<StageStore> {
-    let store = StageStore::open(root, stage_set()).map_err(|_| refused("pipeline-cache-io"))?;
+    let store = StageStore::open(&folders::shaders(root), stage_set()).map_err(|_| refused("pipeline-cache-io"))?;
     super::old_sets::note_device(root);
     Ok(store)
 }

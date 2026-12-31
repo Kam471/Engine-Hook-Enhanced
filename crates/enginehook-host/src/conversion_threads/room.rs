@@ -5,8 +5,10 @@
 //! pipelines made, and the player's other programs come and go. So the walk
 //! starts with what fits now, and every compile that ends reads the free memory
 //! again: one more at a time while there is room for a large one, the ended one
-//! not replaced when the rest of the PC runs short. One always runs.
+//! not replaced when the rest of the PC runs short. One always runs. The user's
+//! number, while there is one, stands in place of the memory's.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
 
 use super::MIB;
@@ -33,9 +35,19 @@ pub struct Room {
     ended: Condvar,
     /// The pass's threads.
     threads: usize,
-    /// Reads the free memory; `None`: the user chose the number, or the OS
-    /// does not say, and every thread runs.
-    free: Option<fn() -> Option<u64>>,
+    /// Reads the free memory; an OS that does not say it lets every thread run.
+    free: fn() -> Option<u64>,
+    /// The user's number.
+    chosen: fn() -> Option<usize>,
+}
+
+/// The compiles the memory lets run at a time, while that is less than there
+/// are threads for; 0: it holds nothing back.
+static HELD: AtomicUsize = AtomicUsize::new(0);
+
+/// How many compiles run at a time because the free memory lets no more.
+pub fn held_by_memory() -> Option<usize> {
+    Some(HELD.load(Ordering::Relaxed)).filter(|n| *n > 0)
 }
 
 /// The compiles that fit in `free` bytes at the start, at least one.
@@ -59,20 +71,27 @@ impl State {
 impl Room {
     /// For a pass of `threads` threads on this PC.
     pub fn new(threads: usize) -> Self {
-        let free = super::chosen().is_none().then_some(super::available as fn() -> Option<u64>);
-        Self::with(threads, free)
+        Self::with(threads, super::available, super::chosen)
     }
 
-    fn with(threads: usize, free: Option<fn() -> Option<u64>>) -> Self {
-        let allowed = free.and_then(|free| free()).map_or(threads.max(1), |free| first(free, threads));
-        Self { state: Mutex::new(State { allowed, running: 0, most: 0 }), ended: Condvar::new(), threads, free }
+    fn with(threads: usize, free: fn() -> Option<u64>, chosen: fn() -> Option<usize>) -> Self {
+        let allowed = free().map_or(threads.max(1), |free| first(free, threads));
+        let room = Self { state: Mutex::new(State { allowed, running: 0, most: 0 }), ended: Condvar::new(), threads, free, chosen };
+        room.tell(allowed);
+        room
+    }
+
+    /// Whether the memory is what holds compiles back, for who shows it.
+    fn tell(&self, allowed: usize) {
+        let held = (self.chosen)().is_none() && allowed < self.threads;
+        HELD.store(if held { allowed } else { 0 }, Ordering::Relaxed);
     }
 
     /// Runs `compile` once there is room for it.
     pub fn run<T>(&self, compile: impl FnOnce() -> T) -> T {
         {
             let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-            let mut state = self.ended.wait_while(state, |s| s.running >= s.allowed).unwrap_or_else(PoisonError::into_inner);
+            let mut state = self.ended.wait_while(state, |s| s.running >= (self.chosen)().unwrap_or(s.allowed)).unwrap_or_else(PoisonError::into_inner);
             state.running += 1;
             state.most = state.most.max(state.running);
         }
@@ -92,9 +111,20 @@ struct Running<'r>(&'r Room);
 
 impl Drop for Running<'_> {
     fn drop(&mut self) {
-        let free = self.0.free.and_then(|free| free());
-        self.0.state.lock().unwrap_or_else(PoisonError::into_inner).ended(free, self.0.threads);
+        let free = (self.0.free)();
+        let allowed = {
+            let mut state = self.0.state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.ended(free, self.0.threads);
+            state.allowed
+        };
+        self.0.tell(allowed);
         self.0.ended.notify_all();
+    }
+}
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        HELD.store(0, Ordering::Relaxed);
     }
 }
 
@@ -154,19 +184,37 @@ mod tests {
 
     #[test]
     fn a_pc_without_memory_compiles_one_at_a_time_and_ends() {
-        assert_eq!(most(&Room::with(8, Some(|| Some(0)))), 1);
+        assert_eq!(most(&Room::with(8, || Some(0), || None)), 1);
+    }
+
+    #[test]
+    fn the_users_number_stands_in_place_of_the_memorys() {
+        assert!(most(&Room::with(8, || Some(0), || Some(3))) <= 3);
+        // It can change while compiles wait.
+        static NUMBER: AtomicUsize = AtomicUsize::new(1);
+        let room = Room::with(8, || Some(0), || Some(NUMBER.load(Ordering::Relaxed)));
+        assert_eq!(most(&room), 1);
+        NUMBER.store(8, Ordering::Relaxed);
+        let both = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let (both, room) = (&both, &room);
+            // Neither ends before the other runs.
+            for _ in 0..2 {
+                scope.spawn(move || room.run(|| both.wait()));
+            }
+        });
+        assert_eq!(room.figures().1, 2);
     }
 
     #[test]
     fn without_a_reading_every_thread_may_run() {
-        assert_eq!(Room::with(8, None).figures().0, 8);
-        assert_eq!(Room::with(8, Some(|| None)).figures().0, 8);
-        assert!(most(&Room::with(8, Some(|| Some(64 * GIB)))) <= 8);
+        assert_eq!(Room::with(8, || None, || None).figures().0, 8);
+        assert!(most(&Room::with(8, || Some(64 * GIB), || None)) <= 8);
     }
 
     #[test]
     fn a_compile_that_panics_gives_its_place_back() {
-        let room = Room::with(1, None);
+        let room = Room::with(1, || None, || None);
         let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| room.run(|| panic!("a compile that panics"))));
         assert!(ended.is_err());
         assert_eq!(room.run(|| 7), 7);

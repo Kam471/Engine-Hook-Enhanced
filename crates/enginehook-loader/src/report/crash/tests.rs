@@ -665,3 +665,15 @@ fn the_stack_overflow_line_fits_its_buffer() {
     assert!(line.ends_with("at 0xffffffffffffffff\n"), "{line}");
     assert!(line.starts_with("EngineHook: first-chance exception 0xc00000fd"));
 }
+
+#[test]
+fn a_crash_record_names_the_mods_with_code_and_those_on_the_stack() {
+    assert_eq!(code_mods_line(None), "", "nothing without them");
+    note_code_mod("Trainer.asi");
+    note_code_mod("other.dll");
+    assert_eq!(code_mods_line(None), "  mods with their own code: Trainer.asi, other.dll\n");
+    let stack = ["title+0x10 va=0x140000010".to_owned(), "trainer.asi+0x1200".to_owned()];
+    assert_eq!(code_mods_line(Some(&stack)), "  mods with their own code: Trainer.asi, other.dll; on this stack: Trainer.asi\n");
+    assert!(code_mods_line(Some(&stack[..1])).ends_with("on this stack: none\n"));
+    CODE_MODS.lock().unwrap().clear();
+}

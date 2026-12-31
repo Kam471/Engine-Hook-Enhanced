@@ -97,7 +97,7 @@ pub(crate) fn in_words(refusal: Refusal) -> &'static str {
     use enginehook_d3d12::upscale::{ffx, model};
     if refusal == ffx::UPSCALER_MISSING || refusal == ffx::LOADER_MISSING {
         "FSR 4 file missing"
-    } else if refusal == ffx::NO_PROVIDER || refusal == ffx::PROVIDER_NOT_4 {
+    } else if refusal == model::CARD_UNSUPPORTED || refusal == ffx::NO_PROVIDER || refusal == ffx::PROVIDER_NOT_4 {
         "the card has no FSR 4"
     } else if refusal == crate::fsr4::dlss::MISSING {
         "no DLSS on this PC"

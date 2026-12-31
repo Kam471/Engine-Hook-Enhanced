@@ -10,6 +10,7 @@ pub(super) mod disk;
 pub(super) mod driver_files;
 pub(super) mod driver_held;
 pub(super) mod epoch;
+pub(super) mod folders;
 pub(super) mod marks;
 pub(super) mod old_places;
 pub(super) mod old_sets;

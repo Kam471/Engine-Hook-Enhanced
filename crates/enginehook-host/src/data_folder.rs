@@ -44,8 +44,8 @@ pub struct InGame {
 /// folder with the game in it. Only reads.
 pub fn in_game(config: &Config, game: &Path) -> Result<Option<InGame>> {
     for (folder, what, ours) in [
-        (Folder::Data, "data", [layout::SAVES, layout::CACHE, layout::LOGS]),
-        (Folder::Cache, "cache", [layout::CONVERTED, layout::IMAGES, layout::TEMP]),
+        (Folder::Data, "data", &[layout::SAVES, layout::SETTINGS, layout::ASSETS, layout::COMPILED, layout::TEMP, layout::OLD_CACHE, layout::LOGS][..]),
+        (Folder::GameData, "game data", &[layout::ASSETS, layout::COMPILED, layout::TEMP, layout::OLD_CONVERTED, layout::OLD_IMAGES]),
     ] {
         let dir = config.folder(folder);
         if !policy::in_game_folder(&dir, game)? {
@@ -62,7 +62,7 @@ pub fn in_game(config: &Config, game: &Path) -> Result<Option<InGame>> {
             }
             _ => text += &format!("Choose another one in the launcher, or with `{}` under [paths] in {}.", folder.key(), layout::CONFIG),
         }
-        let there: Vec<&str> = ours.into_iter().filter(|name| dir.join(name).exists()).collect();
+        let there: Vec<&str> = ours.iter().copied().filter(|name| dir.join(name).exists()).collect();
         if !there.is_empty() {
             text += &format!(" Then move what EngineHook made ({}) into the new {what} folder yourself, and leave the game's own files: nothing was moved or deleted.", there.join(", "));
         }

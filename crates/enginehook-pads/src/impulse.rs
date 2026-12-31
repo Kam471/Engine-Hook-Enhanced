@@ -61,7 +61,7 @@ fn on(text: Option<&str>) -> bool {
 
 pub fn enabled() -> bool {
     static ON: LazyLock<bool> = LazyLock::new(|| on(asked(["ENGINEHOOK_IMPULSE_TRIGGERS", "LARP_IMPULSE_TRIGGERS"]).as_deref()));
-    *ON && crate::settings::trigger_motors()
+    *ON && crate::settings::motors().triggers
 }
 
 fn gain_of(text: Option<&str>) -> f32 {

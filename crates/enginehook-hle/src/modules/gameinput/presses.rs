@@ -404,7 +404,16 @@ pub(super) fn press(action: Action, place: Place, aiming: bool, layout: Layout) 
         | Action::PitchForward
         | Action::PitchBack
         | Action::RollLeft
-        | Action::RollRight => nothing,
+        | Action::RollRight
+        // The program's own.
+        | Action::SettingsMenu
+        | Action::PerformanceDisplay
+        | Action::FullScreen
+        | Action::ReleaseMouse
+        | Action::VehicleCamera
+        | Action::MouseSlower
+        | Action::MouseFaster
+        | Action::RecordFrames => nothing,
     }
 }
 

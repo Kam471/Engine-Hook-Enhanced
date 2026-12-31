@@ -1,8 +1,8 @@
 //! Console shader programs to a clean program, and that to HLSL or DXIL.
 //!
-//! `read` knows the console, `clean` is the program as data, `improve` makes a clean program better, `write` knows
-//! where it goes. They meet in `clean` only; `pass` runs their passes, and `edit`, `rules`, `range`, `functions`,
-//! `numbers`, `uniform` and `uses` are tools on a clean program that any of them may use.
+//! `read` knows the console, `clean` is the program as data, `improve` makes a clean program better, `write` knows where it goes.
+//! They meet in `clean` only; `pass` runs their passes, and `edit`, `triangle`, `rules`, `range`, `functions`, `numbers`, `uniform`
+//! and `uses` are tools on a clean program that any of them may use.
 //!
 //! The library is a function of its arguments: it opens no file, starts no
 //! thread, keeps nothing between two calls and prints nothing.
@@ -63,6 +63,7 @@ mod swizzles;
 #[path = "../tests/common/tables.rs"]
 mod tables;
 mod together;
+pub mod triangle;
 mod uniform;
 mod uses;
 pub mod write;

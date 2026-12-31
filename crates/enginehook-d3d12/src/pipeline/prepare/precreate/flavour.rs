@@ -1,12 +1,13 @@
-//! The one pre-create list, read by every build flavour in its own form.
+//! The one pre-create list, read by every flavour (`crate::gpu_build`) in its
+//! own form.
 //!
 //! A record names its shader stages by the console source, which no flavour
 //! changes, and its root signature by the host blob, which they do change
 //! (`crate::pipeline::make::derived_root`, `mask_param`):
 //!
-//! | build | what its root signatures have |
+//! | flavour | what its root signatures have |
 //! |---|---|
-//! | `amd` | the AGS table after the view words, when it fits |
+//! | `amd-ags` | the AGS table after the view words, when it fits |
 //! | `nvidia` | every root view volatile, the mask constant seen by all stages |
 //!
 //! So a list recorded by one flavour named root signatures no create of
@@ -21,7 +22,7 @@
 //! carries another flavour's mark. An `nvidia` signature has lost the title's
 //! own promises, so no other flavour can read it.
 //!
-//! An earlier build of any flavour gave the appended tables of views constant
+//! An earlier version of any flavour gave the appended tables of views constant
 //! views alone (`crate::pipeline::make::table_cbv_param`); this one's stages find every
 //! class of view there. Such a signature is read with all three ranges, at the
 //! same cost in DWORDs.
@@ -41,7 +42,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::core::Interface;
 
 use super::list::{self, Id, List, Record, Root};
-use crate::gpu_build::{AGS, ROOT_DATA_VOLATILE};
+use crate::gpu_build;
 use crate::pipeline::serialize_versioned_root_signature;
 use crate::pipeline::make::table_cbv_param::{cost, widened};
 
@@ -60,8 +61,11 @@ pub(super) struct Form {
     pub(super) nvidia: bool,
 }
 
-/// This build's.
-pub(super) const OWN: Form = Form { ags: AGS, nvidia: ROOT_DATA_VOLATILE };
+/// This card's.
+pub(super) fn own_form() -> Form {
+    let card = gpu_build::card();
+    Form { ags: card.ags, nvidia: card.root_data_volatile }
+}
 
 fn is_ags(p: &D3D12_ROOT_PARAMETER1) -> bool {
     if p.ParameterType != D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE {
@@ -211,7 +215,7 @@ pub(in crate::pipeline) struct Roots {
 impl Roots {
     /// Of `records`, for this build.
     pub(super) fn of<'r>(records: impl IntoIterator<Item = &'r Record>) -> Self {
-        Self::in_form(records, OWN)
+        Self::in_form(records, own_form())
     }
 
     pub(super) fn in_form<'r>(records: impl IntoIterator<Item = &'r Record>, want: Form) -> Self {

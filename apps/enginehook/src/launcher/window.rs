@@ -54,6 +54,10 @@ const PROGRESS: u32 = wm::WM_APP + 4;
 const DELETED: u32 = wm::WM_APP + 5;
 /// The driver's cache is counted: what a clean one frees, in MB.
 const COUNTED: u32 = wm::WM_APP + 6;
+/// The mods folder is read.
+const MODS_READ: u32 = wm::WM_APP + 7;
+/// More of the files of a card's maker is here, or they did not come.
+const FETCHED: u32 = wm::WM_APP + 8;
 /// The timer of a wait's animation, and the time of its frame: about 30 a
 /// second.
 const ANIMATION: usize = 1;
@@ -505,13 +509,18 @@ impl Window {
         let now = (self.clock)();
         let pace = if in_front {
             // The player's settings of the game say which pads are read.
-            let choice = |key: &str| self.ui.app.pads.get(key).as_deref() != Some("0");
-            let pads = self.pads.read(choice("ENGINEHOOK_DUALSENSE"), choice("ENGINEHOOK_GENERIC_PADS"));
+            let choice = |key: &str| crate::play::set_outside(key).or_else(|| self.ui.app.pads.get(key));
+            let sony = enginehook_pads::settings::Mode::of(choice("ENGINEHOOK_DUALSENSE").as_deref());
+            let others = choice("ENGINEHOOK_GENERIC_PADS").as_deref() != Some("0");
+            let pads = self.pads.read(sony, others);
             let (presses, family) = self.reader.step(now, &pads);
             // A pad another program translates looks like any other: the
             // player's choice of button pictures says what it is.
-            let shapes = self.ui.app.pads.get("ENGINEHOOK_PROMPTS").as_deref() == Some("playstation");
-            let family = if shapes { Family::Shapes } else { family.unwrap_or(Family::Letters) };
+            let family = match self.ui.app.pads.shapes() {
+                Some(true) => Family::Shapes,
+                Some(false) => Family::Letters,
+                None => family.unwrap_or(Family::Letters),
+            };
             out.extend(presses.into_iter().map(|press| self.ui.pad(press, family)));
             self.reader.pace(now)
         } else {
@@ -580,7 +589,11 @@ impl Window {
     /// alive (the child that prepares, the look at the disks), stops it when
     /// nothing does. The places that move come back.
     fn animate(&mut self) -> Vec<Rect> {
-        let alive = self.ui.app.preparing.as_ref().map_or(self.looking, |s| s.working());
+        let alive = match (&self.ui.app.download, &self.ui.app.preparing) {
+            (Some(download), _) => download.failure().is_none(),
+            (None, Some(session)) => session.working(),
+            (None, None) => self.looking || self.ui.app.mods.reading(),
+        };
         self.ui.phase = (alive && (self.motion)()).then_some(self.frame);
         let moving = if self.ui.phase.is_some() { self.ui.scene().moving } else { Vec::new() };
         let moves = !moving.is_empty();
@@ -614,6 +627,13 @@ impl Window {
     /// fades in from the picture that shows, where Windows lets things move;
     /// everything else is drawn at once.
     fn draw(&mut self) {
+        if self.ui.page == super::scene::Page::Mods {
+            let hwnd = self.hwnd as usize;
+            // SAFETY: a message to a window that may be gone: then it fails.
+            self.ui.app.read_mods(move || unsafe {
+                wm::PostMessageW(hwnd as HWND, MODS_READ, 0, 0);
+            });
+        }
         let quick = std::mem::take(&mut self.ui.quick);
         let place = Some(self.ui.place());
         let moved = std::mem::replace(&mut self.shown_place, place) != place;
@@ -640,6 +660,7 @@ impl Window {
 
     /// Looks at the disks on a thread of its own.
     fn start_look(&mut self) {
+        self.ui.app.mods.look_again();
         if self.looking {
             self.again = true;
             return;
@@ -655,15 +676,22 @@ impl Window {
         self.looking = spawned.is_ok();
     }
 
-    /// Counts the driver's cache on a thread of its own: Play does not wait
-    /// for it, and a start ends it.
+    /// Counts what is left to pack again, once, and the driver's cache on a thread
+    /// of its own: Play does not wait for it, and a start ends it.
     fn count_driver_cache(&self) {
         let Ok(config) = &self.ui.app.config else { return };
-        let (cache, hwnd) = (config.cache_dir.clone(), self.hwnd as usize);
+        let (cache, hwnd) = (config.game_data_dir.clone(), self.hwnd as usize);
         super::driver_cache::allow();
+        let app = &self.ui.app;
+        let files = app.repack.left.is_none() && app.room.is_some_and(|room| room.converted);
         // Without the thread nothing is offered.
         let _ = std::thread::Builder::new().name("launcher-count".into()).spawn(move || {
-            let frees = super::driver_cache::look(&cache) >> 20;
+            if files {
+                super::repack::look(&cache);
+            }
+            // Only a card the program runs on has such a cache.
+            let known = enginehook_adapter::device::recognise().is_ok();
+            let frees = if known { super::driver_cache::look(&cache) >> 20 } else { 0 };
             // SAFETY: a message to a window that may be gone: then it fails.
             unsafe { wm::PostMessageW(hwnd as HWND, COUNTED, frees as WPARAM, 0) };
         });
@@ -682,6 +710,18 @@ impl Window {
         if let Err(e) = spawned {
             self.ui.app.old_shaders_deleted(Err(format!("Nothing was deleted: {e}")));
         }
+    }
+
+    /// Starts the download that waits, if one does. The page shows it.
+    fn begin_download(&mut self) {
+        let hwnd = self.hwnd as usize;
+        let Some(download) = self.ui.app.download.as_mut().filter(|download| download.waits()) else { return };
+        // SAFETY: a message to a window that may be gone: then it fails.
+        download.begin(move || unsafe {
+            wm::PostMessageW(hwnd as HWND, FETCHED, 0, 0);
+        });
+        // What had the focus is not on this page.
+        self.ui.focus = None;
     }
 
     fn looked(&mut self) {
@@ -760,7 +800,7 @@ fn perform(cell: &RefCell<Window>, what: Do) {
             let title = match folder {
                 Folder::Game => words::browse_title_game(),
                 Folder::Data => words::browse_title_data(),
-                Folder::Cache => words::browse_title_cache(),
+                Folder::GameData => words::browse_title_game_data(),
             };
             if let Some(picked) = dialogs::pick_folder(hwnd, title, &from) {
                 let mut w = cell.borrow_mut();
@@ -770,7 +810,11 @@ fn perform(cell: &RefCell<Window>, what: Do) {
             }
         }
         Do::OpenFolder(wanted) => {
-            let opened = data_folder::open().and_then(|c| if wanted == Wanted::Logs { c.logs() } else { Ok(c.data_dir) });
+            let opened = data_folder::open().and_then(|c| match wanted {
+                Wanted::Logs => c.logs(),
+                Wanted::Data => Ok(c.data_dir),
+                Wanted::Mods => super::mods::folder(&c.data_dir),
+            });
             match opened {
                 Ok(folder) => dialogs::open_folder(hwnd, &folder),
                 Err(e) => cell.borrow_mut().ui.app.notice = Some(super::app::Notice::new(true, format!("{e:#}"))),
@@ -797,7 +841,9 @@ fn perform(cell: &RefCell<Window>, what: Do) {
                     wm::PostMessageW(window as HWND, PROGRESS, 0, 0);
                 };
                 let mut w = cell.borrow_mut();
-                w.ui.app.start(&program, kind, news);
+                if !w.ui.app.waits_for_files(kind) {
+                    w.ui.app.start(&program, kind, news);
+                }
                 w.ui.focus = None;
             }
         }
@@ -809,7 +855,9 @@ fn perform(cell: &RefCell<Window>, what: Do) {
             return;
         }
     }
-    cell.borrow_mut().draw();
+    let mut w = cell.borrow_mut();
+    w.begin_download();
+    w.draw();
 }
 
 /// Looks at what the preparing child left; `true`: the window is gone.
@@ -856,8 +904,14 @@ fn takes(cell: &RefCell<Window>, msg: &wm::MSG) -> bool {
         return true;
     }
     let waits = cell.borrow().ui.waits_for_key();
+    // The key is held down: Windows sends it again and again.
+    let held = msg.lParam & (1 << 30) != 0;
     // Alt and F10 come as system keys.
     if waits && matches!(msg.message, wm::WM_KEYDOWN | wm::WM_SYSKEYDOWN) {
+        // The press that made the row wait is not its answer.
+        if held {
+            return true;
+        }
         let what = cell.borrow_mut().ui.take_key(super::keys::of_message(msg.wParam as u16, msg.lParam));
         perform(cell, what);
         return true;
@@ -875,7 +929,8 @@ fn takes(cell: &RefCell<Window>, msg: &wm::MSG) -> bool {
     if msg.hwnd == edit {
         w.ui.focus = Some(Id::GamePath);
     }
-    let done = w.ui.key(msg.wParam as u16, shift);
+    let key = msg.wParam as u16;
+    let done = if held { w.ui.key_held(key, shift) } else { w.ui.key(key, shift) };
     drop(w);
     done.map(|what| perform(cell, what)).is_some()
 }
@@ -916,7 +971,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
 /// The window's messages; the state is free when this is called.
 fn handle(cell: &RefCell<Window>, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
     let hwnd = cell.borrow().hwnd;
-    let preparing = cell.borrow().ui.app.preparing.is_some();
+    let (preparing, busy) = {
+        let w = cell.borrow();
+        (w.ui.app.preparing.is_some(), w.ui.app.busy())
+    };
     if cell.borrow().ui.waits_for_key()
         && let Some(key) = mouse_key(msg, wparam)
     {
@@ -958,9 +1016,9 @@ fn handle(cell: &RefCell<Window>, msg: u32, wparam: WPARAM, lparam: LPARAM) -> O
             }
             return Some(0);
         }
-        // Nothing is read or changed under a preparation.
-        TAKE_PATH | RELOAD | wm::WM_DISPLAYCHANGE if preparing => return Some(0),
-        wm::WM_DROPFILES if preparing => {
+        // Nothing is read or changed under a preparation or a download.
+        TAKE_PATH | RELOAD | wm::WM_DISPLAYCHANGE if busy => return Some(0),
+        wm::WM_DROPFILES if busy => {
             dropped(wparam as HDROP);
             return Some(0);
         }
@@ -1020,8 +1078,27 @@ fn handle(cell: &RefCell<Window>, msg: u32, wparam: WPARAM, lparam: LPARAM) -> O
             }
             Do::Look
         }
+        FETCHED => {
+            let mut w = cell.borrow_mut();
+            // The counts change many times a second: no fade for them.
+            w.ui.quick = w.ui.app.download.as_ref().is_some_and(|download| !download.all_here());
+            match w.ui.app.follow_download() {
+                Some(kind) => Do::Start(kind),
+                None => Do::Draw,
+            }
+        }
         COUNTED => {
-            cell.borrow_mut().ui.app.driver_cache.frees = (wparam as u64) << 20;
+            let mut w = cell.borrow_mut();
+            w.ui.app.driver_cache.frees = (wparam as u64) << 20;
+            w.ui.app.repack.counted();
+            Do::Draw
+        }
+        MODS_READ => {
+            let mut w = cell.borrow_mut();
+            w.ui.app.mods.take();
+            // A mod may be gone: the list is shorter then.
+            w.ui.wheel(0);
+            w.ui.quick = true;
             Do::Draw
         }
         TAKE_PATH => {
@@ -1067,8 +1144,11 @@ fn handle(cell: &RefCell<Window>, msg: u32, wparam: WPARAM, lparam: LPARAM) -> O
         }
         wm::WM_DROPFILES => {
             let path = dropped(wparam as HDROP);
-            if path.is_some() {
-                cell.borrow_mut().take_path(path);
+            let mut w = cell.borrow_mut();
+            if !w.ui.drop_is_the_game() {
+                w.draw();
+            } else if path.is_some() {
+                w.take_path(path);
             }
             return Some(0);
         }

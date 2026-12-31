@@ -108,18 +108,19 @@ fn put(folder: &Path, name: &str, text: &str) {
 fn a_run_starts_without_a_save_and_the_players_files_stay() {
     let data = tempfile::tempdir().unwrap();
     let player = data.path();
-    let ini = enginehook_settings::file::FILE_NAME;
+    let ini = &format!("settings/{}", enginehook_settings::file::FILE_NAME);
+    let keys = &format!("settings/{}", layout::KEYS);
     put(player, ini, "fps_cap = 60\n");
     put(player, "saves/1/storage/save", "mine");
     let folders = Folders::of(player);
     put(&folders.run, "saves/1/storage/save", "the last run's");
     put(&folders.run, ini, "fps_cap = 30\n");
-    put(&folders.run, layout::KEYS, "the last run's");
+    put(&folders.run, keys, "the last run's");
     put(&folders.logs(), "a.log", "kept");
     folders.make_ready(player).unwrap();
     let read = |path: std::path::PathBuf| std::fs::read_to_string(path).unwrap();
     assert_eq!(read(folders.run.join(ini)), "fps_cap = 60\n");
-    assert!(!folders.run.join("saves").exists() && !folders.run.join(layout::KEYS).exists());
+    assert!(!folders.run.join("saves").exists() && !folders.run.join(keys).exists());
     assert_eq!(read(folders.logs().join("a.log")), "kept");
     assert_eq!(read(player.join("saves/1/storage/save")), "mine");
     assert_eq!(read(player.join(ini)), "fps_cap = 60\n");

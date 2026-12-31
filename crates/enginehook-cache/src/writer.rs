@@ -16,6 +16,7 @@ use crate::checksum::checksum;
 use crate::index::{self, Entry, Index};
 use crate::journal::{self, Journal};
 use crate::key::Key;
+use crate::owner::Owner;
 use crate::pack::{Packs, WRITE_CHUNK};
 use crate::refusals::{
     CACHE_FLUSH_ON_WRITER, CACHE_FLUSH_TIMEOUT, CACHE_IO, CACHE_KEY_RANGE, CACHE_WRITER_BACKLOG, CACHE_WRITER_STOPPED,
@@ -116,6 +117,7 @@ impl State {
                 raw_len: p.raw_len,
                 kind: p.kind,
                 checksum: checksum(&p.stored),
+                owner: Owner::NONE,
             };
             self.staged.push((p.key, entry));
         });

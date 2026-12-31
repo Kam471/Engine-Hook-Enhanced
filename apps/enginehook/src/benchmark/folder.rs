@@ -44,8 +44,10 @@ impl Folders {
             let gone = if entry.file_type()?.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
             gone.with_context(|| format!("removing the last run's {}", path.display()))?;
         }
+        let (theirs, ours) = (player.join(layout::SETTINGS), self.run.join(layout::SETTINGS));
+        std::fs::create_dir_all(&ours).with_context(|| format!("creating {}", ours.display()))?;
         for name in COPIED {
-            match std::fs::copy(player.join(name), self.run.join(name)) {
+            match std::fs::copy(theirs.join(name), ours.join(name)) {
                 Ok(_) => {}
                 // The game then decides it, as at a player's first start.
                 Err(e) if e.kind() == ErrorKind::NotFound => {}

@@ -17,6 +17,7 @@ use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
     CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE, CM_Register_Notification, CR_SUCCESS, HCMNOTIFICATION,
 };
 use windows_sys::Win32::Devices::HumanInterfaceDevice::GUID_DEVINTERFACE_HID;
+use windows_sys::core::GUID;
 
 /// How often pads are looked for while a look may find more without a notice.
 const SCAN: Duration = Duration::from_secs(2);
@@ -51,17 +52,42 @@ fn changed() {
     CHANGED.notify_all();
 }
 
-/// Windows calls this on one of its own threads when a HID interface comes or
+/// Windows calls this on one of its own threads when an interface comes or
 /// goes. It only counts: the look happens on the waiting thread.
 unsafe extern "system" fn notice(
     _: HCMNOTIFICATION,
-    _: *const core::ffi::c_void,
+    first: *const core::ffi::c_void,
     _: CM_NOTIFY_ACTION,
     _: *const CM_NOTIFY_EVENT_DATA,
     _: u32,
 ) -> u32 {
+    if !first.is_null() {
+        // SAFETY: what `notices` gave with the registration, a `fn()`.
+        let first = unsafe { std::mem::transmute::<*const core::ffi::c_void, fn()>(first) };
+        first();
+    }
     changed();
     0
+}
+
+/// Has the pads looked for whenever a device interface of `class` comes or
+/// goes, after `first` was called; `false`: Windows gives no such notice.
+/// Kept for the life of the process.
+pub(crate) fn notices(class: GUID, first: fn()) -> bool {
+    register(class, first as *const core::ffi::c_void) == CR_SUCCESS
+}
+
+fn register(class: GUID, first: *const core::ffi::c_void) -> u32 {
+    let mut filter = CM_NOTIFY_FILTER {
+        cbSize: size_of::<CM_NOTIFY_FILTER>() as u32,
+        FilterType: CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE,
+        ..Default::default()
+    };
+    filter.u.DeviceInterface = CM_NOTIFY_FILTER_0_0 { ClassGuid: class };
+    let mut handle: HCMNOTIFICATION = std::ptr::null_mut();
+    // SAFETY: a filter of the documented size; `first` is null or a `fn()`,
+    // and both functions are there as long as the process.
+    unsafe { CM_Register_Notification(&filter, first, Some(notice), &mut handle) }
 }
 
 /// Whether Windows tells of HID devices coming and going. Asked for once and
@@ -69,15 +95,7 @@ unsafe extern "system" fn notice(
 fn noticed() -> bool {
     static ASKED: OnceLock<bool> = OnceLock::new();
     *ASKED.get_or_init(|| {
-        let mut filter = CM_NOTIFY_FILTER {
-            cbSize: size_of::<CM_NOTIFY_FILTER>() as u32,
-            FilterType: CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE,
-            ..Default::default()
-        };
-        filter.u.DeviceInterface = CM_NOTIFY_FILTER_0_0 { ClassGuid: GUID_DEVINTERFACE_HID };
-        let mut handle: HCMNOTIFICATION = std::ptr::null_mut();
-        let answer =
-            unsafe { CM_Register_Notification(&filter, std::ptr::null(), Some(notice), &mut handle) };
+        let answer = register(GUID_DEVINTERFACE_HID, std::ptr::null());
         if answer != CR_SUCCESS {
             tracing::info!(answer, "no notice of HID devices coming and going: pads are looked for every two seconds");
         }

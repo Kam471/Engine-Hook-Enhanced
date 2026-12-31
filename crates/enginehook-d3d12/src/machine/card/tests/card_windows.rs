@@ -47,6 +47,12 @@ fn the_places_split_the_allocations_by_choice() {
     );
 }
 
+#[test]
+fn what_was_moved_out_is_the_sum_of_the_classes() {
+    assert_eq!(Card::default().moved_all(), None, "not told is no 0");
+    assert_eq!(Card { moved: Some([1, 0, 20, 300, 0]), ..Card::default() }.moved_all(), Some(321));
+}
+
 /// The kernel's counters of the adapters of this PC: what Task Manager reads.
 /// No device is made and no work is given to a card.
 #[test]
@@ -62,7 +68,9 @@ fn the_kernel_answers_for_an_adapter() {
         let start = std::time::Instant::now();
         let card = read(desc.AdapterLuid);
         let took = start.elapsed();
-        let said = card.as_ref().map_or("no answer".into(), |c| format!("{} {}", text(c, Some(0)), places(c)));
+        let said = card.as_ref().map_or("no answer".into(), |c| {
+            format!("{} {}; card's own memory: moved out {:?}, all programs {}, free {}", text(c, Some(0)), places(c), c.moved, c.all, c.free())
+        });
         eprintln!("vendor={:04x} device={:04x} {took:?} {said}", desc.VendorId, desc.DeviceId);
     }
     assert_eq!(read(LUID { LowPart: 1, HighPart: -1 }), None, "no such adapter");

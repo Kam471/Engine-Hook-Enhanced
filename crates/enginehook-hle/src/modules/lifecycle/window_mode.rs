@@ -1,5 +1,5 @@
-//! Windowed <-> borderless fullscreen for the title's top-level window (F11,
-//! Alt+Enter). Borderless only: the window becomes a frameless popup over the
+//! Windowed <-> borderless fullscreen for the title's top-level window (the
+//! player's `FullScreen` keys). Borderless only: the window becomes a frameless popup over the
 //! monitor it is on, so the flip-model chain keeps tearing + VRR (no
 //! exclusive mode). The chain follows the new client through the lane's
 //! `WM_SIZE` watch and the compose puts the title's picture on it, unstretched;
@@ -7,10 +7,12 @@
 //! size is not touched.
 //!
 //! The state is pure ([`Modes::toggle`]); [`toggle`] applies its step with
-//! Win32 and is the one way in and out: the keys and the launcher's "Start in
-//! full screen" call it.
+//! Win32 and is the one way in and out: the keys, the launcher's "Window
+//! mode" and the settings menu's button call it, the button by a message to
+//! the window ([`offer`]).
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::UI::WindowsAndMessaging as wm;
@@ -21,9 +23,6 @@ pub(super) type Rect = (i32, i32, i32, i32);
 fn rect_of(r: RECT) -> Rect {
     (r.left, r.top, r.right, r.bottom)
 }
-
-/// F11.
-pub(super) const VK_F11: usize = 0x7A;
 
 /// The windowed shape saved on entry and given back on leave.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,10 +87,38 @@ pub(super) fn borderless_style(style: u32, ex: u32) -> (u32, u32) {
     )
 }
 
-/// F11 key-down or key-up (a held key's repeats included); the caller acts on
-/// the first key-down only and swallows the rest.
-pub(super) fn is_f11(message: u32, wparam: usize) -> bool {
-    matches!(message, wm::WM_KEYDOWN | wm::WM_KEYUP | wm::WM_SYSKEYDOWN | wm::WM_SYSKEYUP) && wparam == VK_F11
+/// The title's window and the message that asks it to change; 0 until [`offer`].
+static WINDOW: AtomicUsize = AtomicUsize::new(0);
+static ASKS: AtomicU32 = AtomicU32::new(0);
+
+/// Gives the settings menu its button for `hwnd`, the title's window. The menu
+/// calls with its lock held and from any thread, so [`ask`] only posts a
+/// message that no one else has, and the window's thread does the change.
+pub(super) fn offer(hwnd: HWND) {
+    let name: Vec<u16> = "EngineHook window mode\0".encode_utf16().collect();
+    let message = unsafe { wm::RegisterWindowMessageW(name.as_ptr()) };
+    if message == 0 {
+        tracing::warn!("window mode: no message of our own; the settings menu's button does nothing");
+        return;
+    }
+    WINDOW.store(hwnd as usize, Ordering::Relaxed);
+    ASKS.store(message, Ordering::Release);
+    enginehook_settings::hub::on_window_mode(ask);
+}
+
+fn ask() {
+    let message = ASKS.load(Ordering::Acquire);
+    unsafe { wm::PostMessageW(WINDOW.load(Ordering::Relaxed) as HWND, message, 0, 0) };
+}
+
+/// Does what [`ask`] asked for, if `message` is that.
+pub(super) fn asked(hwnd: HWND, message: u32) -> bool {
+    // Messages by name start here; 0 is none of them.
+    let ours = message >= 0xC000 && message == ASKS.load(Ordering::Acquire) && hwnd as usize == WINDOW.load(Ordering::Relaxed);
+    if ours {
+        toggle(hwnd);
+    }
+    ours
 }
 
 /// F7, F8 and F11 go to the player's mods, which have uses of their own for
@@ -101,6 +128,11 @@ static KEYS_TO_MODS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 /// This run's F7, F8 and F11 are the mods' (boot).
 pub fn keys_to_mods() {
     KEYS_TO_MODS.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// F7, F8 and F11.
+pub(super) fn wanted_by_the_mods(key: u8) -> bool {
+    matches!(key, 0x76 | 0x77 | 0x7A)
 }
 
 /// Whether such a key, pressed now, is the mods'.
@@ -161,6 +193,7 @@ pub(super) fn toggle(hwnd: HWND) {
     // The window procedure runs inside `apply`.
     drop(modes);
     unsafe { apply(hwnd, step) };
+    enginehook_settings::hub::window_covers(matches!(step, Step::Enter { .. }));
 }
 
 /// The monitor changed its size or its place (`WM_DISPLAYCHANGE`): a window in

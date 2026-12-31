@@ -1,12 +1,13 @@
 //! Site rows of seam `content/texture-stream` (`sites/texture-stream.toml`):
 //! decode, install and offline audit.
 //!
-//! Six `call-redirect` rows (slot construct, its view, downgrade readiness,
-//! block completion, finalise, the flush's clamp view) are patched together
-//! or not at all; the `fact` rows
+//! Seven `call-redirect` rows (slot construct, its view, downgrade readiness,
+//! block completion, finalise, the flush's clamp view, the job's append) are
+//! patched together or not at all; the `fact` rows
 //! patch nothing and carry the engine addresses the native block completion
 //! reads or calls, decoded once from each instruction's rip-relative
-//! displacement and checked against `target_rva`.
+//! displacement and checked against `target_rva`; the `field` row patches
+//! nothing either and carries a job field's offset, the displacement itself.
 
 use enginehook_contract::refusal::Refusal;
 use enginehook_seam::install::{self, Names};
@@ -46,6 +47,8 @@ pub enum Role {
     Finalise,
     /// The flush's downgrade clamp view.
     FlushView,
+    /// The list walk's append to the frame's job.
+    Append,
 }
 
 /// An engine address a `fact` row carries.
@@ -67,10 +70,13 @@ pub enum Fact {
     PageLocks,
     LockAcquire,
     LockRelease,
+    /// The number of the title's frame, from the drain's test of a job.
+    Frame,
 }
 
-pub const ROLES: [Role; 6] = [Role::SlotCreate, Role::SlotConstruct, Role::Ready, Role::Block, Role::Finalise, Role::FlushView];
-pub const FACTS: [Fact; 14] = [
+pub const ROLES: [Role; 7] =
+    [Role::SlotCreate, Role::SlotConstruct, Role::Ready, Role::Block, Role::Finalise, Role::FlushView, Role::Append];
+pub const FACTS: [Fact; 15] = [
     Fact::LayoutTable,
     Fact::SlotTable,
     Fact::PendingHead,
@@ -85,26 +91,34 @@ pub const FACTS: [Fact; 14] = [
     Fact::PageLocks,
     Fact::LockAcquire,
     Fact::LockRelease,
+    Fact::Frame,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Patch(Role),
     Fact(Fact),
+    /// The offset in a job of the frame from which the drain may take it.
+    JobGate,
 }
 
 #[derive(Clone)]
 pub struct Row<'a> {
     pub rva: usize,
     pub bytes: &'a [u8],
+    /// The address the row names; for [`Kind::JobGate`] the offset.
     pub target_rva: usize,
     pub kind: Kind,
 }
 
+/// The disp32 at `disp_at` of an instruction.
+fn displacement(bytes: &[u8], disp_at: usize) -> Option<i32> {
+    Some(i32::from_le_bytes(bytes.get(disp_at..disp_at + 4)?.try_into().ok()?))
+}
+
 /// The address a rip-relative displacement at `disp_at` names.
 fn rip_target(rva: usize, bytes: &[u8], disp_at: usize) -> Option<usize> {
-    let disp: [u8; 4] = bytes.get(disp_at..disp_at + 4)?.try_into().ok()?;
-    usize::try_from(rva as i64 + bytes.len() as i64 + i64::from(i32::from_le_bytes(disp))).ok()
+    usize::try_from(rva as i64 + bytes.len() as i64 + i64::from(displacement(bytes, disp_at)?)).ok()
 }
 
 pub fn decode(entry: &SiteEntry) -> Result<Row<'_>, Refusal> {
@@ -126,6 +140,7 @@ pub fn decode(entry: &SiteEntry) -> Result<Row<'_>, Refusal> {
                 Some("block") => Role::Block,
                 Some("finalise") => Role::Finalise,
                 Some("flush-view") => Role::FlushView,
+                Some("append") => Role::Append,
                 _ => return Err(BAD_ROW),
             };
             if bytes.len() != 5 {
@@ -149,10 +164,15 @@ pub fn decode(entry: &SiteEntry) -> Result<Row<'_>, Refusal> {
                 Some("page-locks") => Fact::PageLocks,
                 Some("lock-acquire") => Fact::LockAcquire,
                 Some("lock-release") => Fact::LockRelease,
+                Some("frame") => Fact::Frame,
                 _ => return Err(BAD_ROW),
             };
             let disp_at = int("disp_at").ok_or(BAD_ROW)?;
             (Kind::Fact(fact), rip_target(rva, bytes, disp_at))
+        }
+        Some("field") if text("field") == Some("job-gate") => {
+            let disp_at = int("disp_at").ok_or(BAD_ROW)?;
+            (Kind::JobGate, displacement(bytes, disp_at).and_then(|at| usize::try_from(at).ok()))
         }
         _ => return Err(BAD_ROW),
     };
@@ -162,11 +182,12 @@ pub fn decode(entry: &SiteEntry) -> Result<Row<'_>, Refusal> {
     Ok(Row { rva, bytes, target_rva, kind })
 }
 
-/// Exactly one row per role and per fact: a missing decision or fact is a
+/// Exactly one row per role, per fact and for the job's field: a missing decision or fact is a
 /// missing seam.
 pub fn shape(rows: &[Row<'_>]) -> Result<(), Refusal> {
     let once = |kind: Kind| rows.iter().filter(|row| row.kind == kind).count() == 1;
-    let complete = rows.len() == ROLES.len() + FACTS.len()
+    let complete = rows.len() == ROLES.len() + FACTS.len() + 1
+        && once(Kind::JobGate)
         && ROLES.iter().all(|&role| once(Kind::Patch(role)))
         && FACTS.iter().all(|&fact| once(Kind::Fact(fact)));
     if complete { Ok(()) } else { Err(BAD_ROW) }
@@ -177,6 +198,7 @@ pub fn facts(rows: &[Row<'_>], image_base: usize, submit: usize) -> Result<Facts
     let at = |kind: Kind| {
         rows.iter().find(|row| row.kind == kind).map(|row| image_base + row.target_rva).ok_or(BAD_ROW)
     };
+    let gate = rows.iter().find(|row| row.kind == Kind::JobGate).map(|row| row.target_rva).ok_or(BAD_ROW)?;
     Ok(Facts {
         layout_table: at(Kind::Fact(Fact::LayoutTable))?,
         slot_table: at(Kind::Fact(Fact::SlotTable))?,
@@ -190,11 +212,14 @@ pub fn facts(rows: &[Row<'_>], image_base: usize, submit: usize) -> Result<Facts
         texture_update: at(Kind::Patch(Role::SlotCreate))?,
         slot_construct: at(Kind::Patch(Role::SlotConstruct))?,
         submit,
+        job_append: at(Kind::Patch(Role::Append))?,
         descriptor_init: at(Kind::Fact(Fact::DescriptorInit))?,
         resource_replace: at(Kind::Fact(Fact::ResourceReplace))?,
         page_locks: at(Kind::Fact(Fact::PageLocks))?,
         lock_acquire: at(Kind::Fact(Fact::LockAcquire))?,
         lock_release: at(Kind::Fact(Fact::LockRelease))?,
+        frame: at(Kind::Fact(Fact::Frame))?,
+        gate,
     })
 }
 
@@ -206,6 +231,7 @@ fn hook(role: Role) -> usize {
         Role::Block => block::block as *const () as usize,
         Role::Finalise => super::finalise::finalise as *const () as usize,
         Role::FlushView => super::slot_view::flush_view as *const () as usize,
+        Role::Append => super::admission::admit as *const () as usize,
     }
 }
 

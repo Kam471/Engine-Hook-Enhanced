@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use super::rows::{Begin, End, NEVER, State, Want, begin, end, posted, want};
+use super::rows::{Begin, End, NEVER, State, Want, begin, end, posted, tried, want};
 use super::{SYNC, TWICE, UNPOSTED};
 
 /// Where a thread that runs creates stands.
@@ -16,6 +16,8 @@ enum Run {
     Coming,
     /// In the title's create.
     In { may_wait: bool },
+    /// A draw, in a create only for a pipeline the process holds.
+    Tries,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -41,7 +43,7 @@ struct World {
 }
 
 fn runs_one(run: Run) -> bool {
-    matches!(run, Run::In { .. })
+    matches!(run, Run::In { .. } | Run::Tries)
 }
 
 /// Every state one step leads to.
@@ -68,7 +70,16 @@ fn next(w: World, history: bool) -> Vec<World> {
         if w.made || w.runs[at] != Run::Idle || (at == 0 && w.missed) {
             continue;
         }
-        to(&|n| match want(&mut n.row, 1).unwrap() {
+        to(&|n| match want(&mut n.row, 1, true).unwrap() {
+            Want::Try => {
+                assert!(!n.runs.into_iter().any(runs_one), "a second create: {w:?}");
+                n.runs[at] = Run::Tries;
+            }
+            // At worst it waits in vain.
+            Want::Wait => {
+                assert!(n.runs.contains(&Run::Tries), "a wait nobody ends: {w:?}");
+                n.left = true;
+            }
             Want::Coming => {
                 assert!(!w.was_off, "a put-off pipeline left a draw out: {w:?}");
                 n.left = true;
@@ -83,7 +94,7 @@ fn next(w: World, history: bool) -> Vec<World> {
     if w.portrait && !w.made {
         to(&|n| {
             n.portrait = false;
-            want(&mut n.row, 1).unwrap();
+            want(&mut n.row, 1, false).unwrap();
             n.runs[3] = Run::Coming;
         });
     }
@@ -106,6 +117,15 @@ fn next(w: World, history: bool) -> Vec<World> {
                     n.runs[at] = Run::In { may_wait };
                 }),
             },
+            // The process holds the pipeline, or not.
+            Run::Tries => {
+                for held in [true, false] {
+                    to(&|n| {
+                        tried(&mut n.row, !held).unwrap();
+                        (n.made, n.left, n.runs[at]) = (held, n.left || !held, Run::Idle);
+                    });
+                }
+            }
             Run::In { may_wait } => to(&|n| {
                 let not_yet = may_wait && history;
                 n.made = !not_yet;
@@ -153,8 +173,33 @@ fn what_cannot_be_stops_by_name() {
     }
     assert_eq!(end(&mut Some(State::Making { may_wait: false, wanted: true, owed: false }), true), Err(SYNC));
     assert_eq!(end(&mut None, false), Err(SYNC));
+    assert_eq!(tried(&mut Some(State::Deferred), false), Err(SYNC));
     let mut row = None;
-    assert_eq!(want(&mut row, 10), Ok(Want::Coming));
-    assert_eq!(want(&mut row, 10 + NEVER), Ok(Want::Coming), "the first ask counts");
-    assert_eq!(want(&mut row, 11 + NEVER), Err(UNPOSTED));
+    assert_eq!(want(&mut row, 10, false), Ok(Want::Coming));
+    assert_eq!(want(&mut row, 10 + NEVER, true), Ok(Want::Coming), "the first ask counts");
+    assert_eq!(want(&mut row, 11 + NEVER, true), Err(UNPOSTED));
+}
+
+#[test]
+fn a_pipeline_the_process_does_not_hold_goes_back_to_the_title() {
+    // Posted before the draw, or while it tried.
+    for before in [true, false] {
+        let mut row = None;
+        if before {
+            posted(&mut row).unwrap();
+        }
+        assert_eq!(want(&mut row, 10, true), Ok(Want::Try));
+        if !before {
+            posted(&mut row).unwrap();
+        }
+        assert_eq!(posted(&mut row), Err(TWICE));
+        tried(&mut row, true).unwrap();
+        assert_eq!(want(&mut row, 11, true), Ok(Want::Coming), "one try for each");
+        assert_eq!(begin(&mut row), Begin::Run { may_wait: false }, "a draw wants it: not put off");
+    }
+    // Not posted yet: the minute counts from the first draw.
+    let mut row = None;
+    want(&mut row, 10, true).unwrap();
+    tried(&mut row, true).unwrap();
+    assert_eq!(row, Some(State::Early { since: 10 }));
 }

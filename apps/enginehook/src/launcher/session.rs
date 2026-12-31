@@ -16,6 +16,7 @@ use windows_sys::Win32::System::Threading::TerminateProcess;
 
 use super::child::{self, During, Ended, Failure, Running};
 use crate::progress::Snapshot;
+use crate::progress::load::Load;
 use crate::progress::wire::{self, Lines, Message};
 
 /// What the child was started for.
@@ -29,6 +30,8 @@ pub(crate) enum Kind {
     Prepare,
     /// The preparation alone, with an empty driver cache first.
     Clean,
+    /// The converted files packed again; no preparation.
+    Repack,
 }
 
 impl Kind {
@@ -51,6 +54,7 @@ pub(crate) enum Outcome {
 #[derive(Default)]
 struct Shared {
     at: Option<Snapshot>,
+    load: Option<Load>,
     outcome: Option<Outcome>,
 }
 
@@ -82,8 +86,11 @@ impl Session {
         let session = Session { shared: Arc::default(), commands: Arc::new(Mutex::new(Some(commands))), asked: Arc::default(), skipped: AtomicBool::new(false), pid, process: Some(process) };
         let (shared, commands, asked) = (session.shared.clone(), session.commands.clone(), session.asked.clone());
         std::thread::Builder::new().name("launcher-child".into()).spawn(move || {
-            let outcome = follow(running, kind, progress, &commands, &asked, |at| {
-                locked(&shared).at = Some(at);
+            let outcome = follow(running, kind, progress, &commands, &asked, |news_of| {
+                match news_of {
+                    News::At(at) => locked(&shared).at = Some(at),
+                    News::Load(load) => locked(&shared).load = Some(load),
+                }
                 news();
             });
             locked(&shared).outcome = Some(outcome);
@@ -94,6 +101,11 @@ impl Session {
 
     pub fn at(&self) -> Option<Snapshot> {
         locked(&self.shared).at.clone()
+    }
+
+    /// What its work uses of the PC.
+    pub fn load(&self) -> Option<Load> {
+        locked(&self.shared).load
     }
 
     /// The child has not ended and its preparation is not over.
@@ -121,6 +133,11 @@ impl Session {
         self.say(wire::Command::Skip);
     }
 
+    /// Tells the child how many processors its work may use.
+    pub fn processors(&self, processors: Option<u16>) {
+        self.say(wire::Command::Processors(processors));
+    }
+
     pub fn skipped(&self) -> bool {
         self.skipped.load(Relaxed)
     }
@@ -128,8 +145,15 @@ impl Session {
     /// One without a child, at one moment.
     #[cfg(test)]
     pub fn pretend(at: Option<Snapshot>, outcome: Option<Outcome>) -> Session {
-        let shared = Arc::new(Mutex::new(Shared { at, outcome }));
+        let shared = Arc::new(Mutex::new(Shared { at, load: None, outcome }));
         Session { shared, commands: Arc::default(), asked: Arc::default(), skipped: AtomicBool::new(false), pid: 0, process: None }
+    }
+
+    /// [`Session::pretend`] with figures.
+    #[cfg(test)]
+    pub fn using(self, load: Load) -> Session {
+        locked(&self.shared).load = Some(load);
+        self
     }
 
     pub fn pid(&self) -> u32 {
@@ -188,8 +212,14 @@ fn end_of_line(command: &mut Command, channel: String, title_args: &[&str]) {
     }
 }
 
+/// What a child says while it works.
+enum News {
+    At(Snapshot),
+    Load(Load),
+}
+
 /// Reads the child until its preparation is over and says how it ended.
-fn follow(running: Running, kind: Kind, progress: PipeReader, commands: &Mutex<Option<PipeWriter>>, asked: &AtomicBool, mut at: impl FnMut(Snapshot)) -> Outcome {
+fn follow(running: Running, kind: Kind, progress: PipeReader, commands: &Mutex<Option<PipeWriter>>, asked: &AtomicBool, mut news: impl FnMut(News)) -> Outcome {
     let mut lines = Lines::of(progress);
     let (mut greeted, mut worked) = (false, false);
     // `Some(true)`: it said that it is over; `Some(false)`: it is gone.
@@ -199,8 +229,9 @@ fn follow(running: Running, kind: Kind, progress: PipeReader, commands: &Mutex<O
             Ok(Some(Message::Hello)) => greeted = true,
             Ok(Some(Message::At(now))) if greeted => {
                 worked = true;
-                at(now);
+                news(News::At(now));
             }
+            Ok(Some(Message::Load(load))) if greeted => news(News::Load(load)),
             Ok(Some(Message::Done)) if greeted => break Ok(true),
             Ok(Some(_)) => break Err("launcher-channel-version: the program did not say its version".to_owned()),
             Ok(None) => break Ok(false),

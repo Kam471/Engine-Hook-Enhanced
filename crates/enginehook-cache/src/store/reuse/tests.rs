@@ -58,7 +58,7 @@ fn convert(root: &Path, steps: Option<usize>) -> bool {
     let all = (|| {
         for n in 0..COUNT {
             match s.get(key(n)) {
-                Some(e) if superseded(n) && e.kind == 1 => s.put_replace_wait(key(n), 2, 1, new(n))?,
+                Some(e) if superseded(n) && e.kind == 1 => s.put_replace_wait(crate::Owner::NONE, key(n), 2, 1, new(n))?,
                 Some(_) if dropped(n) => s.drop_wait(key(n))?,
                 _ => {}
             }
@@ -152,7 +152,7 @@ fn a_conversion_that_supersedes_little_only_appends() {
     let lax = Pace { worth: u64::MAX, ..pace(None) };
     let s = AssetStore::open_write_at(dir.path(), "pieces", &ident(), &|_| {}, lax).unwrap();
     for n in 0..100 {
-        s.put_replace_wait(key(n), 2, 1, new(n)).unwrap();
+        s.put_replace_wait(crate::Owner::NONE, key(n), 2, 1, new(n)).unwrap();
     }
     drop(s);
     let kind = dir.path().join("pieces");

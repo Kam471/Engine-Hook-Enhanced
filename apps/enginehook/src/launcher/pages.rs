@@ -7,17 +7,20 @@
 //! A new page is a [`Page`], a line in [`entries`] and its builder in
 //! [`animated`]; the other pages are not touched.
 
+use super::achievements;
 use super::app::App;
 use super::browse::{self, Browse};
 use super::canvas::{Fit, Font, Rect};
 use super::guide::{self, Step};
 use super::hints;
+use super::mods;
 use super::options::groups;
 use super::page_prepare::{self, Preparing};
 use super::palette as p;
 use super::scene::{Button, Hot, Id, Input, Page, Scene, Shape, Sign};
+use super::session::Session;
 use super::words;
-use super::{page_play, page_settings};
+use super::{page_download, page_play, page_settings};
 
 /// The rail's width, the bar's height and the pages' margin.
 pub(super) const RAIL: i32 = 232;
@@ -84,6 +87,8 @@ pub(super) struct View<'a> {
     pub open: Option<Open>,
     /// The row that waits for a key.
     pub waits: Option<usize>,
+    /// The row a size is typed in, and what is typed.
+    pub types: Option<(usize, &'a str)>,
     /// What is searched; empty: the group shows.
     pub find: String,
     /// The settings the title does nothing with are shown.
@@ -94,6 +99,8 @@ pub(super) struct View<'a> {
     pub guide: Option<Step>,
     /// The launcher's own list of folders, while it is open.
     pub browse: Option<&'a Browse>,
+    /// The page of the preparation says why it takes so long.
+    pub why: bool,
     pub hot: Hot,
 }
 
@@ -116,7 +123,7 @@ pub(super) enum Entry {
 
 /// The rail from top to bottom: the pages, then the settings by theme.
 pub(super) fn entries() -> Vec<Entry> {
-    let mut all = vec![Entry::Page(Page::Play, words::rail_play()), Entry::Heading(words::rail_settings()), Entry::Search];
+    let mut all = vec![Entry::Page(Page::Play, words::rail_play()), Entry::Page(Page::Mods, mods::words::rail()), Entry::Page(Page::Achievements, achievements::words::rail()), Entry::Heading(words::rail_settings()), Entry::Search];
     all.extend(groups(false).iter().enumerate().map(|(i, group)| Entry::Group(i, group.name)));
     all
 }
@@ -138,7 +145,7 @@ fn rail(app: &App, view: &View<'_>, s: &mut Scene) {
     let height = |entry: &Entry| match entry {
         Entry::Page(..) => 44,
         Entry::Heading(_) => 40,
-        Entry::Search | Entry::Group(..) => 38,
+        Entry::Search | Entry::Group(..) => 35,
     };
     let finds = !view.find.trim().is_empty();
     let chosen = |entry: &Entry| match entry {
@@ -171,10 +178,14 @@ fn hints_of(app: &App, view: &View<'_>, s: &Scene) -> Vec<(Sign, &'static str)> 
     let mut out = Vec::new();
     let focus = view.hot.focus;
     let pad = matches!(view.hot.input, Input::Pad(_));
-    if app.preparing.is_some() {
+    if app.download.is_some() {
+        out.extend([(Sign::Accept, words::hint_choose()), (Sign::Back, words::hint_back())]);
+    } else if app.preparing.is_some() {
         out.push((Sign::Accept, words::hint_choose()));
     } else if view.open.is_some() {
         out.extend([(Sign::Move, words::hint_move()), (Sign::Accept, words::hint_choose()), (Sign::Back, words::hint_close())]);
+    } else if view.types.is_some() {
+        out.extend([(Sign::Accept, words::hint_take()), (Sign::Back, words::hint_leave())]);
     } else if view.waits.is_some() {
         out.push((Sign::Back, words::hint_leave()));
     } else if view.browse.is_some() {
@@ -184,10 +195,12 @@ fn hints_of(app: &App, view: &View<'_>, s: &Scene) -> Vec<(Sign, &'static str)> 
             Some(Id::Row(row)) => {
                 let item = page_settings::listed(app, view.group, &view.find, view.unsupported).and_then(|g| g.items.get(row).copied());
                 if let Some(item) = item {
-                    out.extend(page_settings::hints(app, item));
+                    out.extend(page_settings::hints(app, item, pad));
                 }
                 out.push((Sign::Back, words::hint_themes()));
             }
+            Some(Id::Mods(press)) => out.extend(mods::page::hints(&app.mods, press)),
+            Some(Id::Achievements(press)) => out.extend(achievements::page::hints(press)),
             Some(Id::Tab(_) | Id::Group(_)) => out.extend([(Sign::Move, words::hint_move()), (Sign::Accept, words::hint_open())]),
             Some(id) if s.find(id).is_some() => {
                 out.extend([(Sign::Move, words::hint_move()), (Sign::Accept, words::hint_choose())]);
@@ -205,6 +218,14 @@ fn hints_of(app: &App, view: &View<'_>, s: &Scene) -> Vec<(Sign, &'static str)> 
     out
 }
 
+/// The page of the preparation that `session` does.
+pub(super) fn prepare(app: &App, session: &Session, why: bool, s: &mut Scene, area: Rect) {
+    let at = session.at();
+    let chosen = app.settings_or_default().conversion_threads;
+    let view = Preparing { at: at.as_ref(), stopping: session.stopping(), skipped: session.skipped(), load: session.load(), chosen, why };
+    page_prepare::build(&view, s, area);
+}
+
 /// A page at a frame of its waits' animation ([`Scene::phase`]).
 pub(super) fn animated(app: &App, view: &View<'_>, phase: Option<u32>) -> Scene {
     let mut s = Scene::new(view.hot);
@@ -212,24 +233,28 @@ pub(super) fn animated(app: &App, view: &View<'_>, phase: Option<u32>) -> Scene 
     let frame = view.frame;
     let page = frame.page();
     head(&mut s, frame);
-    if let Some(step) = view.guide {
+    if app.download.is_some() {
+        // Nothing else can be done until it is over: no way to another page.
+    } else if let Some(step) = view.guide {
         guide::rail(step, app, &mut s, frame);
     } else if app.preparing.is_none() && view.browse.is_none() {
         // Nothing can be changed under a preparation, and the list of folders
         // is left by its own buttons: no way to another page.
         rail(app, view, &mut s);
     }
-    if let Some(browse) = view.browse.filter(|_| app.preparing.is_none()) {
+    if let Some(download) = &app.download {
+        page_download::build(download, &mut s, page);
+    } else if let Some(browse) = view.browse.filter(|_| app.preparing.is_none()) {
         browse::build(browse, &mut s, page);
     } else if let Some(step) = view.guide {
-        guide::build(step, app, &mut s, page);
+        guide::build(step, app, view.why, &mut s, page);
     } else if let Some(session) = &app.preparing {
-        let at = session.at();
-        let view = Preparing { at: at.as_ref(), stopping: session.stopping(), skipped: session.skipped() };
-        page_prepare::build(&view, &mut s, page);
+        prepare(app, session, view.why, &mut s, page);
     } else {
         match view.page {
             Page::Play => page_play::build(app, &mut s, page),
+            Page::Mods => mods::page::build(app, view.scroll, &mut s, page),
+            Page::Achievements => achievements::page::build(app, view.scroll, &mut s, page),
             Page::Settings => page_settings::build(app, view, &mut s, page),
         }
     }

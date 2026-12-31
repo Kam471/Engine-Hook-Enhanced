@@ -2,15 +2,13 @@ use enginehook_keys::controls::PadControl;
 use enginehook_formats::gfx::{self, Contour, Edge, Movie, Point, ShapeLook};
 
 use super::super::fixtures::{icon_movie, known_icons};
-use super::super::{Glyph, ICONS, Refusal, controls};
-use super::{
-    Redraw, Symbol, Twips, arrow, inset, options, playstation, polygon, redraw, ring,
-    rounded, rounded_box, symbol, tag_fill, touchpad, triangle_corners, turning,
-};
+use super::super::keys::outlines;
+use super::super::{BLACK, Glyph, ICONS, Refusal, WHITE, controls};
+use super::{GREY, picture, playstation, redrawn};
 
-const WHITE: [u8; 4] = [0xFF; 4];
 const LETTERS: [u8; 4] = [10, 20, 30, 0xFF];
 
+/// A shape of one rectangle in one colour.
 fn solid(id: u16, rgba: [u8; 4], [left, top, right, bottom]: [i32; 4]) -> gfx::ShapeBody {
     let point = |x, y| Point { x, y };
     let rectangle = Contour {
@@ -27,16 +25,13 @@ fn solid(id: u16, rgba: [u8; 4], [left, top, right, bottom]: [i32; 4]) -> gfx::S
     gfx::shape(id, rgba, &[rectangle]).unwrap()
 }
 
-fn number_of(wanted: PadControl) -> u16 {
-    let (number, _) = known_icons()
+/// The icon number that pictures `wanted` alone.
+fn number_of(wanted: PadControl) -> u32 {
+    known_icons()
         .into_iter()
         .find(|&(number, _)| controls(number) == Some(&[wanted][..]))
-        .unwrap();
-    u16::try_from(number).unwrap()
-}
-
-fn front(wanted: PadControl) -> u16 {
-    100 * number_of(wanted) + 2
+        .unwrap()
+        .0
 }
 
 fn is_trigger(number: u32) -> bool {
@@ -46,6 +41,9 @@ fn is_trigger(number: u32) -> bool {
     )
 }
 
+/// The fixture icons drawn like the title's: a frame filling the
+/// 1280-twip cell, a shape, then the letter. A trigger's last two shapes
+/// are its two letters, the left one first.
 pub(in super::super) fn title_like() -> Vec<u8> {
     let fixture = icon_movie(&known_icons());
     let movie = Movie::parse(&fixture).unwrap();
@@ -79,509 +77,193 @@ pub(in super::super) fn square(_: char) -> Option<Glyph> {
     })
 }
 
-fn looks(movie: &[u8]) -> Vec<(u16, Option<ShapeLook>)> {
-    let parsed = Movie::parse(movie).unwrap();
-    let mut ids: Vec<u16> = parsed.shape_counts().keys().copied().collect();
-    ids.sort_unstable();
-    ids.into_iter()
-        .map(|id| (id, parsed.shape_look(id)))
-        .collect()
-}
-
 fn look(movie: &[u8], id: u16) -> Option<ShapeLook> {
     Movie::parse(movie).unwrap().shape_look(id)
 }
 
-#[test]
-fn every_redrawn_icon_changes_and_the_sticks_directions_keep_theirs() {
-    let original = title_like();
-
-    let redrawn = playstation(&original, &square).unwrap();
-
-    for (number, shapes) in known_icons() {
-        let changed = shapes
-            .iter()
-            .filter(|&&shape| look(&original, shape) != look(&redrawn, shape))
-            .count();
-        match controls(number).and_then(redraw) {
-            Some(_) => assert!(changed > 0, "icon {number}"),
-            None => assert_eq!(changed, 0, "icon {number}"),
-        }
-    }
-    assert_eq!(
-        look(&redrawn, front(PadControl::A)).unwrap().rgba,
-        Some(LETTERS)
-    );
-}
-
-#[test]
-fn a_face_symbol_is_sized_against_the_disc_and_centred_in_the_frame() {
-    let redrawn = playstation(&title_like(), &square).unwrap();
-
-    let point = |x, y| Point { x, y };
-    for (button, bounds) in [
-        (PadControl::A, (point(202, 202), point(1078, 1078))),
-        (PadControl::X, (point(209, 209), point(1071, 1071))),
-        (PadControl::Y, (point(115, 63), point(1165, 1009))),
-    ] {
-        let drawn = look(&redrawn, front(button)).unwrap();
-        assert_eq!((drawn.low, drawn.high), bounds, "{button:?}");
-    }
-}
-
-fn extent(contours: &[Contour<Twips>]) -> (f64, f64) {
-    contours
-        .iter()
-        .flat_map(Contour::points)
-        .fold((f64::MAX, f64::MIN), |(low, high), [_, y]| {
-            (low.min(y), high.max(y))
-        })
-}
-
-#[test]
-fn each_symbol_has_its_stroke_and_keeps_its_hole_open() {
-    let disc = 1000.0;
-    let square = symbol(Symbol::Square, [500.0; 2], disc);
-    let (top, _) = extent(&square[1..]);
-    assert!((top - (500.0 - 310.0 + 100.0)).abs() < 1e-9);
-    let circle = symbol(Symbol::Circle, [500.0; 2], disc);
-    assert!((circle[0].start[0] - circle[1].start[0] - 105.0).abs() < 1e-9);
-    assert!((circle[0].start[0] - 500.0 - 357.5).abs() < 1e-9);
-    let cross = &symbol(Symbol::Cross, [500.0; 2], disc)[0];
-    let mut from = cross.start;
-    let mut shortest = f64::MAX;
-    for edge in &cross.edges {
-        let to = edge.points()[1];
-        shortest = shortest.min((to[0] - from[0]).hypot(to[1] - from[1]));
-        from = to;
-    }
-    assert!((shortest - 120.0).abs() < 1e-9, "{shortest}");
-    for face in [Symbol::Circle, Symbol::Square, Symbol::Triangle] {
-        let contours = symbol(face, [500.0; 2], disc);
-        let (outer, inner) = (extent(&contours[..1]), extent(&contours[1..]));
-        assert!((inner.1 - inner.0) / (outer.1 - outer.0) > 0.35, "{face:?}");
-    }
-}
-
-#[test]
-fn the_touchpad_is_a_wide_short_silhouette_narrower_at_the_bottom() {
-    let outline = touchpad([500.0; 2], 1000.0);
-
-    let corners: Vec<Twips> = outline.edges.iter().map(|edge| edge.points()[1]).collect();
-    assert_eq!(outline.start, [-100.0, 250.0]);
-    assert_eq!(
-        corners,
-        [
-            [1100.0, 250.0],
-            [1000.0, 750.0],
-            [0.0, 750.0],
-            [-100.0, 250.0]
-        ]
-    );
-    assert_eq!(outline.edges[2].points()[0], [500.0, 870.0]);
-}
-
-#[test]
-fn a_stick_click_reads_its_label_in_a_plain_disc() {
-    let click = front(PadControl::LeftStick);
-    let original = {
-        let movie = title_like();
-        let parsed = Movie::parse(&movie).unwrap();
-        parsed
-            .replace_shapes(&[solid(click - 2, WHITE, [100, 0, 1180, 1280])])
-            .unwrap()
-    };
-
-    let redrawn = playstation(&original, &square).unwrap();
-
-    let disc = look(&redrawn, click - 2).unwrap();
-    let label = look(&redrawn, click).unwrap();
-    let point = |x, y| Point { x, y };
-    assert_eq!((disc.low, disc.high), (point(0, 0), point(1280, 1280)));
-    assert_eq!(disc.rgba, Some(WHITE));
-    assert_eq!((label.low.x, label.high.x), (186, 1094));
-    assert!((label.low.y + label.high.y - 2 * 640).abs() <= 1);
-    let tabs = look(&redrawn, click - 1).unwrap();
-    assert_eq!((tabs.low, tabs.high), (point(0, 0), point(0, 0)));
-}
-
-#[test]
-fn a_shoulder_becomes_a_tag_reading_its_name() {
-    let redrawn = playstation(&title_like(), &square).unwrap();
-    let bumper = front(PadControl::LeftShoulder);
-
-    let tag = look(&redrawn, bumper - 2).unwrap();
-    let label = look(&redrawn, bumper).unwrap();
-
-    assert_eq!((tag.low.x, tag.high.x), (-320, 1600));
-    assert_eq!((tag.low.y, tag.high.y), (-217, 1497));
-    assert_eq!((tag.rgba, label.rgba), (Some(WHITE), Some(LETTERS)));
-    assert!(label.low.x > tag.low.x && label.high.x < tag.high.x);
-    assert!((label.low.y + label.high.y - 2 * 640).abs() <= 1);
-    let outline = look(&redrawn, bumper - 1).unwrap();
-    assert_eq!(outline.rgba, Some(LETTERS));
-    assert_eq!((outline.low, outline.high), (tag.low, tag.high));
-}
-
-fn four_shape_trigger(frame: [u8; 4], body: [u8; 4], letters: [u8; 4]) -> (Vec<u8>, u16) {
-    use PadControl as C;
-    let mut icons = known_icons();
-    let trigger = icons
-        .iter_mut()
-        .find(|(number, _)| controls(*number) == Some(&[C::LeftTrigger][..]))
-        .unwrap();
-    let first = trigger.1[0];
-    trigger.1 = vec![first, first + 1, first + 2, first + 3];
-    let fixture = icon_movie(&icons);
-    let bodies: Vec<_> = icons
-        .iter()
-        .flat_map(|(_, shapes)| {
-            let four = shapes.len() == 4;
-            let last = shapes.len() - 1;
-            shapes.iter().enumerate().map(move |(at, &shape)| match at {
-                0 if four => solid(shape, frame, [0, 0, 1280, 1280]),
-                0 => solid(shape, WHITE, [0, 0, 1280, 1280]),
-                _ if at == last && four => solid(shape, letters, [680, 320, 980, 960]),
-                _ if at == last => solid(shape, LETTERS, [680, 320, 980, 960]),
-                _ if at == last - 1 && four => solid(shape, letters, [300, 320, 600, 960]),
-                _ if four => solid(shape, body, [100, 100, 1180, 1180]),
-                _ => solid(shape, LETTERS, [1100, 200, 1180, 1080]),
+/// The points an outline runs through, its curves in eight steps.
+fn through(outline: &Contour) -> Vec<[f64; 2]> {
+    let place = |p: Point| [f64::from(p.x), f64::from(p.y)];
+    let mut points = vec![place(outline.start)];
+    for edge in &outline.edges {
+        let from = *points.last().unwrap();
+        let [control, to] = edge.points().map(place);
+        points.extend((1..=8).map(|step| {
+            let t = f64::from(step) / 8.0;
+            [0, 1].map(|axis| {
+                let near = from[axis] + (control[axis] - from[axis]) * t;
+                let far = control[axis] + (to[axis] - control[axis]) * t;
+                near + (far - near) * t
             })
-        })
-        .collect();
-    let movie = Movie::parse(&fixture)
-        .unwrap()
-        .replace_shapes(&bodies)
-        .unwrap();
-    (movie, first)
-}
-
-#[test]
-fn a_trigger_drawn_in_four_shapes_keeps_nothing_of_the_xbox_trigger() {
-    let (original, first) = four_shape_trigger(WHITE, LETTERS, LETTERS);
-
-    let redrawn = playstation(&original, &square).unwrap();
-
-    let (tag, piece) = (
-        look(&redrawn, first).unwrap(),
-        look(&redrawn, first + 1).unwrap(),
-    );
-    assert_eq!((tag.rgba, piece.rgba), (Some(LETTERS), Some(WHITE)));
-    assert!(piece.low.x > tag.low.x && piece.high.x < tag.high.x);
-    assert!(piece.low.y > tag.low.y && piece.high.y < tag.high.y);
-    let (left, right) = (
-        look(&redrawn, first + 2).unwrap(),
-        look(&redrawn, first + 3).unwrap(),
-    );
-    assert!(left.high.x < right.low.x);
-}
-
-#[test]
-fn a_trigger_with_a_black_outline_and_black_letters_is_a_white_tag() {
-    const BLACK: [u8; 4] = [0, 0, 0, 0xFF];
-    let (original, first) = four_shape_trigger(BLACK, WHITE, BLACK);
-
-    let redrawn = playstation(&original, &square).unwrap();
-
-    let (edge, fill, letter) = (
-        look(&redrawn, first).unwrap(),
-        look(&redrawn, first + 1).unwrap(),
-        look(&redrawn, first + 2).unwrap(),
-    );
-    assert_eq!(
-        (edge.rgba, fill.rgba, letter.rgba),
-        (Some(BLACK), Some(WHITE), Some(BLACK))
-    );
-    assert!(fill.low.x > edge.low.x && fill.high.x < edge.high.x);
-    assert!(letter.low.x > fill.low.x && letter.high.y < fill.high.y);
-}
-
-#[test]
-fn a_tag_is_never_filled_with_its_letters_colour() {
-    const BLACK: [u8; 4] = [0, 0, 0, 0xFF];
-    assert_eq!(tag_fill(BLACK, &[BLACK]), WHITE);
-    assert_eq!(tag_fill(WHITE, &[WHITE]), BLACK);
-    assert_eq!(tag_fill(BLACK, &[BLACK, WHITE]), WHITE);
-    assert_eq!(tag_fill(LETTERS, &[WHITE]), WHITE);
-    let grey = [0xC8, 0xC8, 0xC8, 0xFF];
-    assert_eq!(tag_fill(BLACK, &[grey]), grey);
-    assert_eq!(tag_fill(WHITE, &[grey]), BLACK);
-}
-
-#[test]
-fn a_trigger_puts_its_two_characters_on_its_tag() {
-    let redrawn = playstation(&title_like(), &square).unwrap();
-    let trigger = front(PadControl::LeftTrigger);
-
-    let tag = look(&redrawn, trigger - 2).unwrap();
-    let left = look(&redrawn, trigger - 1).unwrap();
-    let right = look(&redrawn, trigger).unwrap();
-
-    assert!(tag.low.x <= left.low.x && left.high.x < right.low.x);
-    assert!(right.high.x <= tag.high.x);
-    for drawn in [left, right] {
-        assert!((drawn.low.y + drawn.high.y - 2 * 640).abs() <= 1);
+        }));
     }
+    points
 }
 
-#[test]
-fn a_trigger_with_no_shape_to_spare_is_a_tag_its_letters_stand_out_on() {
-    let redrawn = playstation(&title_like(), &square).unwrap();
-    let trigger = front(PadControl::LeftTrigger);
-
-    let tag = look(&redrawn, trigger - 2).unwrap();
-
-    assert_eq!(tag.rgba, Some(WHITE));
-}
-
-#[test]
-fn the_touchpad_is_outlined_in_the_colour_of_views_lines() {
-    let redrawn = playstation(&title_like(), &square).unwrap();
-    let view = front(PadControl::View);
-
-    let silhouette = look(&redrawn, view - 2).unwrap();
-    let outline = look(&redrawn, view).unwrap();
-
-    assert_eq!((silhouette.rgba, outline.rgba), (Some(WHITE), Some(LETTERS)));
-    assert_eq!((outline.low, outline.high), (silhouette.low, silhouette.high));
-}
-
-fn through(contour: &Contour<Twips>) -> Vec<Twips> {
-    std::iter::once(contour.start)
-        .chain(contour.edges.iter().map(|edge| match *edge {
-            Edge::Line(to) | Edge::Curve { to, .. } => to,
-        }))
-        .collect()
-}
-
-#[test]
-fn a_ring_is_the_outline_with_the_shrunk_outline_as_its_hole() {
-    let outer = rounded_box([500.0; 2], [200.0, 100.0], 20.0);
-    let inner = rounded_box([500.0; 2], [180.0, 80.0], 2.0);
-    let band = ring(outer.clone(), &inner);
-
-    assert_eq!(band.len(), 2);
-    assert_eq!(band[0], outer);
-    let mut back = through(&inner);
-    back.reverse();
-    assert_eq!(through(&band[1]), back);
-    assert!(turning(&through(&band[0])) > 0.0);
-    assert!(turning(&through(&band[1])) < 0.0);
-}
-
-#[test]
-fn menu_becomes_the_options_button_with_no_disc() {
-    let redrawn = playstation(&title_like(), &square).unwrap();
-    let menu = front(PadControl::Menu);
-
-    let button = look(&redrawn, menu - 2).unwrap();
-
-    assert_eq!(button.rgba, Some(WHITE));
-    assert_eq!((button.low.x, button.high.x), (333, 947));
-    assert_eq!((button.low.y, button.high.y), (-67, 1347));
-    for gone in [menu - 1, menu] {
-        let gone = look(&redrawn, gone).unwrap();
-        assert_eq!(
-            (gone.low, gone.high),
-            (Point { x: 0, y: 0 }, Point { x: 0, y: 0 })
-        );
-    }
-    assert_eq!(options([0.0; 2], 1000.0).len(), 4);
-}
-
-#[test]
-fn the_pad_is_four_arrows_the_pressed_ones_bright() {
-    use PadControl as C;
-    let redrawn = playstation(&title_like(), &square).unwrap();
-    let up = front(C::Up);
-
-    let dim = look(&redrawn, up - 2).unwrap();
-    let bright = look(&redrawn, up).unwrap();
-
-    assert_eq!(bright.rgba, Some(WHITE));
-    assert_eq!(dim.rgba, Some([0x8A, 0x8A, 0x8A, 0xFF]));
-    assert!(bright.high.y < 640);
-    assert!(dim.high.y > 640 && dim.low.x < 640 && dim.high.x > 640);
-    for direction in [C::Up, C::Right, C::Down, C::Left] {
-        let arm = arrow([0.0; 2], 1000.0, direction);
-        assert_eq!(arm.edges.len(), 5, "{direction:?}");
-        let nearest = arm
-            .points()
-            .map(|[x, y]| x.hypot(y))
-            .fold(f64::MAX, f64::min);
-        assert!((nearest - 50.0).abs() < 1e-9, "{direction:?}");
-    }
-}
-
-#[test]
-fn an_icon_whose_letter_is_not_one_colour_keeps_its_picture() {
-    let mut gradient = title_like();
-    let id = front(PadControl::A);
-    let header = ((32u16 << 6) | 0x3F).to_le_bytes();
-    let tag = gradient
-        .windows(8)
-        .position(|bytes| bytes[..2] == header && bytes[6..] == id.to_le_bytes())
-        .unwrap();
-    let bounds = tag + 8;
-    let width = usize::from(gradient[bounds] >> 3);
-    let fill = bounds + (5 + 4 * width).div_ceil(8) + 1;
-    gradient[fill] = 0x10;
-    assert_eq!(look(&gradient, id).unwrap().rgba, None);
-
-    let redrawn = playstation(&gradient, &square).unwrap();
-
-    assert_eq!(look(&redrawn, id), look(&gradient, id));
-}
-
-#[test]
-fn lettering_without_glyphs_leaves_the_shoulders_alone() {
-    let original = title_like();
-
-    let redrawn = playstation(&original, &|_| None).unwrap();
-
-    let bumper = front(PadControl::LeftShoulder);
-    let cross = front(PadControl::A);
-    assert_eq!(look(&redrawn, bumper), look(&original, bumper));
-    assert_ne!(look(&redrawn, cross), look(&original, cross));
-}
-
-#[test]
-fn a_movie_that_is_not_the_icon_movie_or_has_no_letters_is_refused() {
-    assert_eq!(playstation(b"GFX", &square), Err(Refusal::NotIconMovie));
-    assert_eq!(
-        playstation(&icon_movie(&known_icons()), &square),
-        Err(Refusal::NothingDrawn)
-    );
-}
-
-#[test]
-fn every_symbol_is_filled_outside_and_hollow_inside() {
-    let corners = |contour: &Contour<Twips>| -> Vec<Twips> {
-        std::iter::once(contour.start)
-            .chain(contour.edges.iter().map(|edge| edge.points()[1]))
-            .collect()
-    };
-    let mut drawn: Vec<(String, Vec<Contour<Twips>>)> = [
-        Symbol::Cross,
-        Symbol::Circle,
-        Symbol::Square,
-        Symbol::Triangle,
-    ]
-    .into_iter()
-    .map(|face| (format!("{face:?}"), symbol(face, [640.0, 640.0], 640.0)))
-    .collect();
-    drawn.push(("touchpad".to_owned(), vec![touchpad([640.0; 2], 1280.0)]));
-    for (name, contours) in &drawn {
-        assert!(turning(&corners(&contours[0])) > 0.0, "{name}");
-        for hole in &contours[1..] {
-            assert!(turning(&corners(hole)) < 0.0, "{name}");
-        }
-        assert!(gfx::shape(1, WHITE, &rounded(contours)).is_some(), "{name}");
-    }
-    assert_eq!(symbol(Symbol::Cross, [0.0; 2], 6.0).len(), 1);
-}
-
-#[test]
-fn every_icon_becomes_a_symbol_a_label_or_keeps_its_picture() {
-    use PadControl as C;
-    for &(number, controls) in ICONS {
-        let expected = match controls {
-            [C::A] => Some(Redraw::Face(Symbol::Cross)),
-            [C::B] => Some(Redraw::Face(Symbol::Circle)),
-            [C::X] => Some(Redraw::Face(Symbol::Square)),
-            [C::Y] => Some(Redraw::Face(Symbol::Triangle)),
-            [C::LeftShoulder] => Some(Redraw::Bumper("L1")),
-            [C::RightShoulder] => Some(Redraw::Bumper("R1")),
-            [C::LeftTrigger] => Some(Redraw::Trigger("L2")),
-            [C::RightTrigger] => Some(Redraw::Trigger("R2")),
-            [C::LeftStick] => Some(Redraw::Stick("L3")),
-            [C::RightStick] => Some(Redraw::Stick("R3")),
-            [C::View] => Some(Redraw::Touchpad),
-            [C::Menu] => Some(Redraw::Options),
-            [C::Up | C::Down | C::Left | C::Right, ..] => Some(Redraw::Dpad(controls)),
-            _ => None,
-        };
-        assert_eq!(redraw(controls), expected, "icon {number}");
-    }
-    let redrawn: Vec<u32> = ICONS
+/// How many times a layer's outlines go clockwise round a point: 1 is
+/// filled and 0 is not; any other is outlines on top of each other.
+pub(in super::super) fn turns(layer: &[Contour], [x, y]: [f64; 2]) -> i32 {
+    layer
         .iter()
-        .filter(|(_, controls)| redraw(controls).is_some())
-        .map(|&(number, _)| number)
-        .collect();
-    let mut expected: Vec<u32> = (4..=11).collect();
-    expected.extend([16, 25]);
-    expected.extend(30..=39);
-    assert_eq!(redrawn, expected);
+        .map(|outline| {
+            through(outline)
+                .windows(2)
+                .map(|pair| {
+                    let [[ax, ay], [bx, by]] = [pair[0], pair[1]];
+                    let left = (bx - ax) * (y - ay) - (x - ax) * (by - ay);
+                    match (ay <= y, by <= y) {
+                        (true, false) if left > 0.0 => 1,
+                        (false, true) if left < 0.0 => -1,
+                        _ => 0,
+                    }
+                })
+                .sum::<i32>()
+        })
+        .sum()
+}
+
+/// The colour an icon shows at a point of its cell.
+fn colour(number: u32, x: f64, y: f64) -> Option<[u8; 4]> {
+    picture(number)
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|(_, outlines)| turns(outlines, [x, y]) != 0)
+        .map(|(rgba, _)| *rgba)
 }
 
 #[test]
-fn every_drawn_outline_is_closed_and_stays_in_the_cell() {
-    let in_cell = |point: Twips| point.iter().all(|&at| (0.0..=1280.0).contains(&at));
-    let outlines: Vec<Vec<Contour<Twips>>> = [
-        Symbol::Cross,
-        Symbol::Circle,
-        Symbol::Square,
-        Symbol::Triangle,
-    ]
-    .into_iter()
-    .map(|face| symbol(face, [640.0, 640.0], 640.0))
-    .collect();
-    for contours in &outlines {
-        assert!(contours.iter().flat_map(Contour::points).all(in_cell));
-        for contour in rounded(contours) {
-            assert_eq!(contour.edges.last().unwrap().points()[1], contour.start);
-        }
-    }
+fn every_known_icon_has_a_picture() {
     let original = title_like();
-    let redrawn = playstation(&original, &square).unwrap();
-    let mut larger: Vec<u16> = [
-        PadControl::View,
-        PadControl::Menu,
-        PadControl::LeftShoulder,
-        PadControl::RightShoulder,
-    ]
-    .map(|control| front(control) - 2)
-    .to_vec();
-    larger.push(front(PadControl::View));
-    larger.extend([PadControl::LeftShoulder, PadControl::RightShoulder].map(|control| front(control) - 1));
-    for ((_, before), (id, after)) in looks(&original).into_iter().zip(looks(&redrawn)) {
-        let after = after.unwrap();
-        let label = |shoulder| front(shoulder) == id;
-        let bumper = label(PadControl::LeftShoulder) || label(PadControl::RightShoulder);
-        if Some(after) != before && !larger.contains(&id) && !bumper {
-            assert!(after.low.x >= 0 && after.low.y >= 0, "{id}");
-            assert!(after.high.x <= 1280 && after.high.y <= 1280, "{id}");
+
+    let drawn = playstation(&original).unwrap();
+
+    for &(number, _) in ICONS {
+        assert!(picture(number).is_some(), "icon {number}");
+    }
+    for (number, shapes) in known_icons() {
+        let layers = picture(number).unwrap();
+        for (index, &shape) in shapes.iter().enumerate() {
+            let after = look(&drawn, shape).unwrap();
+            assert_ne!(Some(after), look(&original, shape), "icon {number}");
+            match layers.get(index) {
+                Some((rgba, _)) => assert_eq!(after.rgba, Some(*rgba), "icon {number}"),
+                // A shape left over shows nothing of the title's picture.
+                None => assert_eq!((after.low, after.high), (Point { x: 0, y: 0 }, Point { x: 0, y: 0 })),
+            }
+        }
+    }
+    assert!(picture(3).is_none());
+}
+
+#[test]
+fn every_layer_is_closed_in_the_cell_and_fills_each_point_once() {
+    for &(number, _) in ICONS {
+        for (rgba, outlines) in picture(number).unwrap() {
+            assert!(gfx::shape(1, rgba, &outlines).is_some(), "icon {number}");
+            for point in outlines.iter().flat_map(Contour::points) {
+                assert!((0..=1280).contains(&point.x), "icon {number}");
+                assert!((0..=1280).contains(&point.y), "icon {number}");
+            }
+            for x in (7..1280).step_by(33) {
+                for y in (7..1280).step_by(33) {
+                    let turns = turns(&outlines, [f64::from(x), f64::from(y)]);
+                    assert!((0..=1).contains(&turns), "icon {number} at {x} {y}: {turns}");
+                }
+            }
         }
     }
 }
 
 #[test]
-fn a_movie_with_too_few_icons_is_left_as_it_is() {
+fn a_buttons_symbol_is_cut_out_of_its_white_disc() {
+    use PadControl as C;
+    // The black edge, the white face, and nothing outside the disc.
+    for button in [C::A, C::B, C::X, C::Y] {
+        let number = number_of(button);
+        assert_eq!(colour(number, 640.0, 50.0), Some(BLACK), "{button:?}");
+        assert_eq!(colour(number, 640.0, 150.0), Some(WHITE), "{button:?}");
+        assert_eq!(colour(number, 60.0, 60.0), None, "{button:?}");
+    }
+    // The cross is black in the middle, the others are open there.
+    let middles = [C::A, C::B, C::X, C::Y].map(|button| colour(number_of(button), 640.0, 640.0));
+    assert_eq!(middles, [Some(BLACK), Some(WHITE), Some(WHITE), Some(WHITE)]);
+    // The left of the circle and of the square, and the triangle's base.
+    assert_eq!(colour(number_of(C::B), 305.0, 640.0), Some(BLACK));
+    assert_eq!(colour(number_of(C::X), 360.0, 640.0), Some(BLACK));
+    assert_eq!(colour(number_of(C::Y), 640.0, 900.0), Some(BLACK));
+    assert_eq!(colour(number_of(C::Y), 640.0, 1000.0), Some(WHITE));
+}
+
+#[test]
+fn the_direction_pads_pressed_arrows_are_white() {
+    let arrows = |number| {
+        [(640.0, 200.0), (1080.0, 640.0), (640.0, 1080.0), (200.0, 640.0)]
+            .map(|(x, y)| colour(number, x, y).unwrap())
+    };
+    // Up, right, down, left.
+    assert_eq!(arrows(4), [WHITE, GREY, GREY, GREY]);
+    assert_eq!(arrows(5), [GREY, GREY, WHITE, GREY]);
+    assert_eq!(arrows(6), [GREY, GREY, GREY, WHITE]);
+    assert_eq!(arrows(7), [GREY, WHITE, GREY, GREY]);
+    assert_eq!(arrows(8), [GREY; 4]);
+    assert_eq!(arrows(9), [WHITE; 4]);
+    assert_eq!(arrows(10), [WHITE, GREY, WHITE, GREY]);
+    assert_eq!(arrows(11), [GREY, WHITE, GREY, WHITE]);
+    // The title draws the whole pad in two shapes.
+    assert_eq!([8, 9].map(|number| picture(number).unwrap().len()), [2, 2]);
+}
+
+#[test]
+fn a_sticks_arrowheads_point_the_way_it_tilts() {
+    // Where the arrowheads up, right, down and left of the letter are.
+    let heads = |number| {
+        [(640.0, 250.0), (1030.0, 640.0), (640.0, 1030.0), (250.0, 640.0)]
+            .map(|(x, y)| colour(number, x, y) == Some(BLACK))
+    };
+    for (left, right, expected) in [
+        (12, 21, [true, false, false, false]),
+        (13, 22, [false, false, true, false]),
+        (14, 23, [false, false, false, true]),
+        (15, 24, [false, true, false, false]),
+        (17, 26, [false; 4]),
+        (18, 27, [true, false, true, false]),
+        (19, 28, [false, true, false, true]),
+    ] {
+        assert_eq!(heads(left), expected, "icon {left}");
+        assert_eq!(heads(right), expected, "icon {right}");
+    }
+    // A stick turned clockwise has its arrow's head on the left.
+    for (number, head, open) in [(20, 238.0, 400.0), (58, 1042.0, 880.0)] {
+        assert_eq!(colour(number, head, 600.0), Some(BLACK), "icon {number}");
+        assert_eq!(colour(number, open, 380.0), Some(WHITE), "icon {number}");
+    }
+}
+
+#[test]
+fn an_icon_with_too_few_shapes_keeps_its_picture() {
+    // Up alone is three colours, a button two.
+    assert!(redrawn(4, &[1, 2]).is_none());
+    assert!(redrawn(4, &[1, 2, 3]).is_some());
+    assert!(redrawn(30, &[1]).is_none());
+    assert_eq!(redrawn(30, &[1, 2, 3, 4, 5]).unwrap().len(), 5);
+}
+
+#[test]
+fn a_path_that_is_not_one_is_refused() {
+    assert!(outlines("M0 0L10 0L0 10L0 0Z").is_some());
+    assert_eq!(outlines("").unwrap().len(), 0);
+    for path in ["L10 0Z", "M0 0L10Z", "M0 0C1 1 2 2 3 3Z", "M0 0Lx 1Z", "M0 0M1 1Z", "Z"] {
+        assert!(outlines(path).is_none(), "{path}");
+    }
+}
+
+#[test]
+fn a_movie_that_is_not_the_icon_movie_is_refused() {
+    assert_eq!(playstation(b"GFX"), Err(Refusal::NotIconMovie));
+    // 19 known icons, the face buttons among them: some other movie.
     let mut icons = known_icons();
     icons.retain(|&(number, _)| number >= 21);
     icons.truncate(19);
-
-    assert_eq!(
-        playstation(&icon_movie(&icons), &square),
-        Err(Refusal::NotIconMovie)
-    );
-}
-
-#[test]
-fn the_triangle_is_drawn_in_evenly() {
-    let corners = triangle_corners([0.0, 0.0], 600.0);
-    let inner = inset(corners, 100.0);
-
-    let distance = |point: Twips, a: Twips, b: Twips| {
-        ((b[0] - a[0]) * (a[1] - point[1]) - (a[0] - point[0]) * (b[1] - a[1])).abs()
-            / (b[0] - a[0]).hypot(b[1] - a[1])
-    };
-    for index in 0..3 {
-        let (a, b) = (corners[index], corners[(index + 1) % 3]);
-        for corner in [inner[index], inner[(index + 1) % 3]] {
-            assert!((distance(corner, a, b) - 100.0).abs() < 1e-6);
-        }
-    }
-    let filled = polygon(&corners, true);
-    assert_eq!(filled.edges.last().unwrap().points()[1], filled.start);
+    assert_eq!(playstation(&icon_movie(&icons)), Err(Refusal::NotIconMovie));
 }

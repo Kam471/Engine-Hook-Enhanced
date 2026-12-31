@@ -1,18 +1,35 @@
 # Engine Hook Enhanced
 
-A fork of EngineHook 3.2. **Downloads** (AVX2, Zen 3, Zen 4, Zen 5) are on the
-[`v3.2-enhanced-1` release page](https://github.com/codyrainy1/Engine-Hook-Enhanced/releases/tag/v3.2-enhanced-1).
+A fork of EngineHook, on its source of 3.4.0. **Downloads** (AVX2, Zen 3, Zen 4, Zen 5) are on the
+[release page](https://github.com/codyrainy1/Engine-Hook-Enhanced/releases), with a table of which one your
+processor needs.
 What is added is in [FORKER-CHECKLIST.md](FORKER-CHECKLIST.md).
 
 ## Install
 
 1. Download the zip for your processor from the release page. Not sure? Take **AVX2**.
 2. Extract the **whole** zip, outside the game folder. Do not take only the exe.
-3. For DLSS, frame generation and Ray Reconstruction, run `GET-FILES.cmd`.
+3. For DLSS, frame generation and Ray Reconstruction, choose them in the launcher: it gets the
+   files from the makers' own GitHub pages and checks them. `GET-FILES.cmd` does the same by hand.
 4. Open `enginehook.exe`, choose the folder with `game_scarlett_master.exe` in it and press **Play**.
 
-The first start converts the game data. That can take 45 minutes or more and needs about
-190 GB of free space on top of the game. You can stop it: the next start goes on from there.
+The first start prepares the shaders. You can stop it: the next start goes on from there.
+The game's own files are read while you play, so there is no 190 GB folder any more. Keep the
+game on an SSD and about 12 GB free.
+
+### DirectStorage cache: on or off
+
+Launcher > Settings > Preparation > **DirectStorage cache**. It works from the next start, and
+switching deletes nothing.
+
+| | Good | Bad |
+|---|---|---|
+| **On, 190 GB** | The files are ready before you play: the least work for the processor in game | 190 GB on the drive, and a long first start |
+| **Off, keep 8 GB** | No 190 GB, and a short first start | Files are unpacked while you play: more work for the processor, and textures can get sharp later when you drive fast |
+| **Off, keep 32 GB** | As above, and less is unpacked twice | Up to 32 GB on the drive |
+
+**Automatic** is the default: on if you already have the converted data, otherwise off with 8 GB.
+The difference in fps has not been measured.
 
 ## Already have the game or an older EngineHook?
 
@@ -152,7 +169,10 @@ the mouse and the controller are read.
   and Vintage Vice City Pack) by default; `ENGINEHOOK_OWNED` replaces that list.
 - **A benchmark** in the launcher: the same camera flight over the city every time.
 - **A performance display** on F9: frame rate, what limits it, load, memory and the names of
-  your graphics card and processor. **F6** records the time of every frame into a file.
+  your graphics card and processor. With frame generation on it shows the real frames and the
+  displayed ones. **F6** opens Kerosene's menu, **F5** records the time of every frame into a file.
+- **The program's own keys are yours.** Another key, or none, for each of them: in the launcher
+  under Keys, or in `enginehook-keys.ini`.
 
 ## Stats
 
@@ -205,12 +225,12 @@ Our test PC. All results in this section come from it:
 | Graphics settings | Every graphics setting of the game is in the launcher and the F10 menu. Values other than the default are marked experimental, and the launcher asks before it starts the game with them |
 | Upscalers | AMD FSR 4 and the game's own upscaler both run. FSR 4 INT8 Lite is the default; a card that cannot run it starts with the game's own. You can add [your own upscaler](docs/upscaler.md), such as OptiScaler |
 | HDR | Unfinished and off, see [HDR and wide screens](docs/getting-started.md#hdr-and-wide-screens) |
-| Screens wider than 16:9 | On an ultrawide monitor, pick the size in the launcher under Output resolution. Title cards and videos are not adapted |
+| Screens wider than 16:9 | On an ultrawide monitor, pick the size in the launcher under Output resolution, or type any size under Custom resolution. Title cards and videos are not adapted |
 | Mods | The game's data files can be replaced from a folder of your own. Release zips bundle ViceHook, Kerosene and DLC/account plugins in `mods\`; use `--no-mods` or `ENGINEHOOK_VICEHOOK=0` to leave them out |
 | Sound, controllers, keyboard and mouse | Work, through a compatibility layer inherited from earlier projects |
 | Online play | Not supported. The game runs with a local offline user |
-| NVIDIA cards | Experimental: a [separate build](docs/building.md#the-nvidia-flavour-experimental) exists. It may not work correctly yet |
-| Intel cards | Not supported. There is an [experimental flavour](docs/building.md#the-intel-flavour-experimental) to build yourself, which does not reach the game yet |
+| NVIDIA cards | Experimental: the same program runs on them, and [may not work correctly yet](docs/building.md#nvidia-cards-experimental) |
+| Intel cards | Not supported: the program says so and ends. There is an [experimental build option](docs/building.md#intel-cards-experimental), which does not reach the game yet |
 | Linux | Works, through Proton: [how to build it](docs/building.md#linux) |
 
 ### Known problems
@@ -235,17 +255,17 @@ Our test PC. All results in this section come from it:
   EngineHook then uses wider instructions for finding hidden objects and for gathering the
   ray tracing scene. Without AVX-512 the same work is done with AVX2, and the picture is the
   same.
-- About 190 GB of free disk space for the converted game data, on top of the
-  game. An SSD is strongly recommended.
+- About 12 GB of free disk space on top of the game, or about 190 GB when you choose to
+  convert all game data first. The game itself should be on an SSD.
 - 32 GB of RAM.
 - A controller, or keyboard and mouse.
 - The build tools listed in [Getting started](docs/getting-started.md#1-what-you-need).
 
-A plain build uses Direct3D 12 alone. It can also be built with AMD's AGS library
-([Build flavours](docs/building.md#build-flavours)).
+There is one program for every card: it looks which card the PC has when it starts
+([One program for every card](docs/building.md#one-program-for-every-card)).
 
-The first start converts the game data before the game opens. This took about 45
-minutes with version 2.1. After an update from 3.0 or 3.1 the converted game data stays, and
+When you choose to convert all game data first, that happens before the game opens. It took
+about 45 minutes with version 2.1. After an update from 3.0 or 3.1 the converted game data stays, and
 only the shaders are prepared again. After one from 2.1, part of the game data is too.
 
 ## How it works

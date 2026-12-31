@@ -1,11 +1,11 @@
 //! The host format of a texture the GPU renders to or writes, where the
-//! build's card refuses the title's own.
+//! card refuses the title's own.
 //!
 //! The console renders to and writes `B5G5R5A1` (86), `B4G4R4A4` (115) and
 //! `R9G9B9E5` (67). D3D12 leaves those uses to the card: AMD's takes them,
 //! NVIDIA's answers the create of a 2560x1440 `B5G5R5A1` target with unordered
 //! access with no size at all (`alloc-invalid-resource-desc`, RTX 5070 Ti).
-//! There [`gpu_build::NVIDIA_STAND_INS`] names the wider format the texture is made in:
+//! There [`gpu_build::Card::stand_ins`] names the wider format the texture is made in:
 //! Vodka's three rows (`larp-gpu` `resource.rs`, `target_format`), which it
 //! runs the title with on those cards.
 //!
@@ -15,7 +15,7 @@
 //!   format: every card reads the three.
 //! - **sRGB with unordered access** ([`written`]): no card writes sRGB through
 //!   unordered access. Every project that runs the title on NVIDIA makes such a
-//!   texture typeless, so this flavour does. The texels, and every view (the
+//!   texture typeless, so it is so there ([`gpu_build::Card::srgb_written_typeless`]). The texels, and every view (the
 //!   title names a typed format in each, unordered access in the UNORM one),
 //!   stay the same.
 //! - **Views** ([`view`]): a view of such a texture in the title's format takes
@@ -30,18 +30,17 @@
 //!
 //! Intel's cards take the first two and refuse a render target of `R9G9B9E5`
 //! (what every Arc reports for the format: no render target, no blend, no
-//! typed load), so the Intel flavour has that one row ([`gpu_build::INTEL_STAND_INS`])
-//! and none of the sRGB rule.
+//! typed load), so its column has that one row and none of the sRGB rule.
 //!
-//! Which build this is for is decided when it is compiled ([`gpu_build`]): in
-//! the AMD flavours [`of`] is the identity and every check here is gone.
+//! AMD's cards have no rows: [`of`] is the identity there and a view or a copy
+//! asks nothing more.
 
 use enginehook_contract::refusal::Refusal;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
 
 use crate::descriptor::shape::Kind;
-use crate::gpu_build::{self, STAND_INS};
+use crate::gpu_build;
 
 /// A render-target or unordered-access view in a format the card refuses, of
 /// a texture that was not made in its stand-in.
@@ -73,8 +72,8 @@ const fn stand_in(rows: &[(u32, u32)], format: u32) -> u32 {
 /// The format a texture of the title's host format `format` is made in when
 /// the GPU renders to it or writes it through unordered access.
 #[inline]
-pub const fn of(format: u32) -> u32 {
-    stand_in(STAND_INS, format)
+pub fn of(format: u32) -> u32 {
+    stand_in(gpu_build::card().stand_ins, format)
 }
 
 /// (sRGB format, its typeless family).
@@ -83,18 +82,13 @@ const SRGB_FAMILIES: [(u32, u32); 3] = [(29, 27), (91, 90), (93, 92)];
 /// The format a texture with unordered access is made in, `host` being the
 /// answer of [`of`].
 #[inline]
-pub const fn written(host: u32) -> u32 {
-    if gpu_build::SRGB_WRITTEN_TYPELESS { stand_in(&SRGB_FAMILIES, host) } else { host }
+pub fn written(host: u32) -> u32 {
+    if gpu_build::card().srgb_written_typeless { stand_in(&SRGB_FAMILIES, host) } else { host }
 }
 
 /// The format a view in `format` of a texture in `resource` (`None`: a null
-/// view) is made in.
-#[inline]
-pub fn view(kind: Kind, resource: Option<i32>, format: i32) -> Result<i32, &'static str> {
-    if STAND_INS.is_empty() { Ok(format) } else { view_in(STAND_INS, kind, resource, format) }
-}
-
-fn view_in(rows: &[(u32, u32)], kind: Kind, resource: Option<i32>, format: i32) -> Result<i32, &'static str> {
+/// view) is made in, by the card's `rows`.
+pub(crate) fn view(rows: &[(u32, u32)], kind: Kind, resource: Option<i32>, format: i32) -> Result<i32, &'static str> {
     let host = stand_in(rows, format as u32) as i32;
     let writes = matches!(kind, Kind::Rtv | Kind::Uav);
     match resource {
@@ -114,7 +108,8 @@ fn view_in(rows: &[(u32, u32)], kind: Kind, resource: Option<i32>, format: i32) 
 /// none.
 #[inline]
 pub fn copies(a: impl FnOnce() -> i32, b: impl FnOnce() -> i32) -> Result<(), &'static str> {
-    if STAND_INS.is_empty() { Ok(()) } else { copies_in(STAND_INS, a(), b()) }
+    let rows = gpu_build::card().stand_ins;
+    if rows.is_empty() { Ok(()) } else { copies_in(rows, a(), b()) }
 }
 
 fn copies_in(rows: &[(u32, u32)], a: i32, b: i32) -> Result<(), &'static str> {
@@ -169,7 +164,7 @@ fn support(device: &ID3D12Device, format: i32) -> D3D12_FEATURE_DATA_FORMAT_SUPP
 
 /// Why `device` gave a texture of `desc` no size, when it is a use of the
 /// format the card refuses; `None` for any other cause. Only the failure path
-/// of a build with stand-ins asks.
+/// of a card with stand-ins asks.
 #[cold]
 pub(crate) fn refused_use(device: &ID3D12Device, desc: &D3D12_RESOURCE_DESC) -> Option<Refusal> {
     refused_in(desc, |format| support(device, format))
@@ -275,7 +270,7 @@ fn refused_formats(rows: &[(u32, u32)], support: impl Fn(i32) -> D3D12_FEATURE_D
 
 /// What `device` refuses of the formats the title needs ([`refused_formats`]).
 pub(crate) fn start_fact(device: &ID3D12Device) -> String {
-    refused_formats(STAND_INS, |format| support(device, format))
+    refused_formats(gpu_build::card().stand_ins, |format| support(device, format))
 }
 
 #[cfg(test)]

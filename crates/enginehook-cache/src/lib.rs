@@ -8,6 +8,7 @@
 #![deny(clippy::undocumented_unsafe_blocks)]
 
 pub mod blobs;
+pub mod blocks;
 mod checksum;
 mod codec;
 mod generation;
@@ -18,8 +19,10 @@ mod index;
 mod journal;
 mod key;
 pub mod log_file;
+pub mod lz4;
 mod manifest;
 mod merge;
+mod owner;
 mod pack;
 pub mod pipeline_logs;
 pub mod records;
@@ -41,15 +44,16 @@ pub use checksum::checksum;
 pub use codec::{Codec, decode};
 #[cfg(windows)]
 pub use gdeflate::{GDEFLATE_CODEC_ID, GDeflate, Level};
-pub use generation::{Evicted, Held, KindLock, current_dir, kind_dir, measure, measure_all, remove_all, remove_old};
+pub use generation::{Evicted, Held, KindLock, current_dir, kind_dir, measure, measure_all, remove_all, remove_old, remove_set_aside, rename_order, renames};
 pub use index::{Entry, Index, Place};
 pub use key::Key;
-pub use manifest::{Adopted, Identity, adopt_kind, prepare_kind, prepare_root};
+pub use manifest::{Adopted, Adopts, Identity, Unnamed, adopt_kind, adopted_dir, claim_kind, prepare_kind, prepare_root, wait_readable};
 pub use merge::{COUNTERS as MERGE_COUNTERS, MergeConfig};
+pub use owner::{Originals, Owner, Swept};
 pub use pack::{DEFAULT_ROLL_SIZE, Packs};
 pub use refusals::*;
-pub use store::{COUNTERS as STORE_COUNTERS, AssetStore, Compacted, Compaction, Dead, Migrate, Opening, Recheck, free_space};
-pub use sealed::{COUNTERS as SEALED_COUNTERS, Sealed, read_sealed, sealed_tag, write_sealed};
+pub use store::{COUNTERS as STORE_COUNTERS, AssetStore, Compacted, Compaction, Dead, Migrate, Opening, REWRITE_STOPPED, Recheck, Rewrite, Rewritten, Tally, free_space};
+pub use sealed::{COUNTERS as SEALED_COUNTERS, Sealed, peek_sealed, read_sealed, sealed_tag, write_sealed};
 pub use writer::{COUNTERS as WRITER_COUNTERS, WriterConfig};
 
 use writer::{Put, Writer};
@@ -75,7 +79,7 @@ impl Default for Config {
     }
 }
 
-/// One cache kind (`assets`, `shaders`) under the root the caller supplies.
+/// One kind (`textures`, `world`) under the root the caller supplies.
 pub struct Cache {
     dir: PathBuf,
     index: Arc<Index>,
@@ -120,20 +124,14 @@ impl Cache {
     /// `cache-in-use`), creates the folder on first use, finishes
     /// or undoes an interrupted pack merge, loads `index.bin` in one read and replays its journal,
     /// merges small sealed packs when that pays off ([`MergeConfig`]), opens
-    /// the packs and starts the writer. A damaged index rebuilds this
-    /// identity's folder from empty.
+    /// the packs and starts the writer. A damaged index is
+    /// `cache-index-corrupt`: whoever can make it again from the packs does so
+    /// before ([`blobs`]).
     pub fn open(root: &Path, kind: &str, identity: &Identity, cfg: Config) -> Result<Self, Refusal> {
         let lock = lock_kind(root, kind)?;
-        let mut dir = prepare_kind(root, kind, identity)?;
+        let dir = prepare_kind(root, kind, identity)?;
         merge::recover(&dir)?;
-        let index = match Index::load(&dir.join("index.bin")) {
-            Ok(i) => i,
-            Err(r) if r == CACHE_INDEX_CORRUPT => {
-                dir = manifest::reset_kind(root, kind, identity)?;
-                Index::empty()
-            }
-            Err(r) => return Err(r),
-        };
+        let index = Index::load(&dir.join("index.bin"))?;
         // Before any pack is opened: the merge renames the pack folder.
         let index = match merge::run(&dir, &index, &cfg.merge, None)? {
             Some(merged) => merged,

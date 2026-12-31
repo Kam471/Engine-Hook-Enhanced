@@ -60,7 +60,10 @@ pub const BLOB_NOT_FOUND: HRESULT = 0x8083_0008_u32 as i32;
 /// What a process that ends waits for: a save the title submitted is written
 /// on our worker, which ends with the process.
 pub(crate) fn finish_pending() {
-    if !worker::settle_all(std::time::Duration::from_secs(10)) {
+    let began = std::time::Instant::now();
+    if worker::settle_all(std::time::Duration::from_secs(10)) {
+        tracing::info!(waited_ms = began.elapsed().as_millis() as u64, "every game save the title handed over is on the disk; the process ends");
+    } else {
         tracing::warn!("the process ends with a game save not yet written; the save before it stays");
     }
 }

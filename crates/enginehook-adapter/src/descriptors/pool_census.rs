@@ -143,6 +143,9 @@ pub fn start() {
                 if let Some(blocks) = crate::title_capacity::blocks::line() {
                     enginehook_contract::elog!(perf, info, "{blocks}");
                 }
+                if let Some(jobs) = crate::title_capacity::jobs::line() {
+                    enginehook_contract::elog!(perf, info, "{jobs}");
+                }
                 before = now;
             }
         });

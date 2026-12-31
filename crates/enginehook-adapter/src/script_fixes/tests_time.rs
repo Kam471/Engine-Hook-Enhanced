@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::c_void;
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;
@@ -6,9 +7,9 @@ use enginehook_seam::sitetable::SiteTable;
 use enginehook_settings::fixes::Fix;
 use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree};
 
-use super::clock::{Clock, Rule};
+use super::clock::{Clock, Fields, PARTS, Rule};
 use super::rows::{BAD_ROWS, parse};
-use super::time::{self, BAD_BYTES, NEXT_OF_3, NEXT_OF_6, OTHER_CODES, SLOTS, Slot, fill, load_of_3, load_of_6, used};
+use super::time::{self, BAD_BYTES, IS_STEP, NEXT_OF_3, NEXT_OF_6, OTHER_CODES, SLOTS, Slot, field_of_3, fill, fit, load_of_3, load_of_6, used};
 use super::*;
 
 /// The slots and the ways on are the process's: one test at a time.
@@ -37,6 +38,32 @@ fn at_30_frames_a_second_every_shipped_slot_is_the_scripts_own_constant() {
             }
         }
     }
+}
+
+/// A slot gives a changed script its own constant at 30 frames a second only
+/// if it states the constant the title loads there. The title scrambles an
+/// operand by its place alone: one constant, one group of bytes.
+#[test]
+fn a_slot_states_the_constant_the_script_loads_there() {
+    let table: toml::Table = ROWS.parse().unwrap();
+    let list = |of: &toml::Value, key: &str| of[key].as_array().unwrap().clone();
+    let table = toml::Value::Table(table);
+    let constant: BTreeMap<i64, String> =
+        list(&table, "slot").iter().map(|slot| (slot["number"].as_integer().unwrap(), slot["constant"].to_string())).collect();
+    let mut pairs = BTreeSet::new();
+    for edit in list(&table, "row").iter().flat_map(|row| list(row, "edits")) {
+        let Some(slot) = edit.get("slot").and_then(toml::Value::as_integer) else { continue };
+        let from = edit["from"].as_str().unwrap().to_owned();
+        // The title's loads of a constant of 1 and of 4 bytes. The one row
+        // that turns another instruction into a load has its own words.
+        if from.starts_with("b93e") || from.starts_with("f6c2") {
+            pairs.insert((from, constant[&slot].clone()));
+        } else {
+            assert_eq!((from.as_str(), edit["at"].as_integer()), ("7a087a08fb3c", Some(0x978B)));
+        }
+    }
+    let (loads, constants): (BTreeSet<_>, BTreeSet<_>) = pairs.iter().cloned().unzip();
+    assert_eq!((loads.len(), constants.len()), (pairs.len(), pairs.len()));
 }
 
 #[test]
@@ -81,6 +108,21 @@ fn steps_shares_and_factors_add_up_to_the_same_in_a_second() {
         assert!((sum - 0.9).abs() < 1e-4, "{rate}: {sum}");
         assert!((left / 0.875f64.powi(30) - 1.0).abs() < 1e-3, "{rate}: {left}");
         assert!((speed / 0.8f64.powi(30) - 1.0).abs() < 1e-3, "{rate}: {speed}");
+    }
+}
+
+#[test]
+fn a_way_with_a_span_takes_as_long_at_every_rate() {
+    // As the camera does: every update goes the share of the way that is over
+    // of 6.5 s. After a second a tenth is left at 30 frames a second.
+    let left = |rate: f64| {
+        let span = f64::from(float(Rule::Span, 6500.0, &after(rate, 10)));
+        (1..=rate as usize).fold(1.0, |left, frame| left * (1.0 - frame as f64 * 1000.0 / rate / span))
+    };
+    let title = left(30.0);
+    assert_eq!(float(Rule::Span, 6500.0, &after(30.0, 10)), 6500.0);
+    for rate in [60.0, 120.0, 240.0] {
+        assert!((left(rate) - title).abs() < 0.02, "{rate}: {} and {title}", left(rate));
     }
 }
 
@@ -144,6 +186,67 @@ fn the_two_instructions_put_their_slot_on_the_stack() {
     assert_eq!(run(load_of_6), ([FULL, 0xAAAA_AAAA_8123_4567, FULL, FULL], 0), "32 bits; the title's code moves the end");
 }
 
+/// What [`field_of_3`] leaves on the stack for the number `k`.
+fn field(k: f32, operand: u8) -> f32 {
+    let object = [f32::NAN, f32::NAN, f32::NAN, k, f32::NAN];
+    let mut stack = [object.as_ptr() as u64, 0xAAAA_AAAA_AAAA_AAAA];
+    let top = (&raw mut stack[0]).wrapping_add(1);
+    let mut end = top;
+    interpret(field_of_3 as *const () as usize, 0xFFFF_FFFF_FFFF_FF00 | u64::from(operand), &mut end);
+    assert_eq!((end, stack[1]), (top, 0xAAAA_AAAA_AAAA_AAAA), "the stack keeps its size");
+    f32::from_bits(stack[0] as u32)
+}
+
+#[test]
+fn a_number_of_an_object_is_fitted_where_it_is_read() {
+    let _one = ONE.lock().unwrap();
+    // The third number of the object: at 12, less the 8 of the title's own.
+    const AT: u8 = 4;
+    for (rate, same) in [(30.0, true), (29.95, true), (15.0, false), (60.0, false), (120.0, false), (240.0, false), (1000.0, false)] {
+        let clock = after(rate, 3);
+        fit(&Fields::of(&clock));
+        for k in [0.0, 0.001, 0.005, 0.04, 0.05, 0.1, 0.175, 0.2, 0.5, 0.75, 0.9] {
+            let (share, step) = (field(k, AT), field(k, AT | IS_STEP));
+            if same {
+                assert_eq!((share.to_bits(), step.to_bits()), (k.to_bits(), k.to_bits()), "{k} at {rate}");
+            } else {
+                let exact = |rule: Rule| if k == 0.0 { 0.0 } else { float(rule, k, &clock) };
+                assert!((share - exact(Rule::Share)).abs() <= exact(Rule::Share) * 0.01, "{k} at {rate}: {share}");
+                assert!((step - exact(Rule::Step)).abs() <= k * 1e-6, "{k} at {rate}: {step}");
+            }
+        }
+        // No share: read as it is.
+        for k in [-1.0, 1.0, 2.0, f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
+            assert_eq!(field(k, AT).to_bits(), k.to_bits(), "{k} at {rate}");
+        }
+    }
+    fit(&Fields { step: 1.0, shares: [(1.0, 0.0); PARTS] });
+    assert_eq!(field(0.05, AT), 0.05);
+}
+
+#[test]
+fn an_edit_of_a_field_is_the_titles_load_and_ours() {
+    let row = |edit: &str| format!("[[row]]\nfix = \"fix_script_time\"\nscript = 1\ncode_len = 64\nfunction = 0\nfunction_len = 64\nblake3 = \"{}\"\nedits = [{edit}]\n", "0".repeat(64));
+    let share = "{ at = 0, from = \"4cfe15\", to = \"bcc915\", field = \"share\" }";
+    let step = "{ at = 0, from = \"4cfe3d\", to = \"bcc998\", field = \"step\" }";
+    for good in [share, step] {
+        let (rows, slots) = parse(&row(good)).expect("a load of a number");
+        assert!(rows[0].reads_fields() && rows[0].slots().next().is_none() && slots.is_empty());
+    }
+    for (what, edit) in [
+        ("another instruction of the title", share.replace("4cfe", "b93e")),
+        ("another of ours", share.replace("bcc9", "e85e")),
+        ("no rule", share.replace(", field = \"share\"", "")),
+        ("a rule for constants", share.replace("share", "count")),
+        ("a share that names another number", share.replace("bcc915", "bcc916")),
+        ("a step without its bit", step.replace("bcc998", "bcc93d")),
+        ("a slot too", share.replace("field", "slot = 0, field")),
+        ("another length", share.replace("15", "1500")),
+    ] {
+        assert_eq!(parse(&row(&edit)).err(), Some(BAD_ROWS), "{what}");
+    }
+}
+
 #[test]
 fn a_slot_and_its_edits_belong_together() {
     let row = |edits: &str| format!("[[row]]\nfix = \"fix_script_time\"\nscript = 1\ncode_len = 64\nfunction = 0\nfunction_len = 64\nblake3 = \"{}\"\nedits = [{edits}]\n", "0".repeat(64));
@@ -205,7 +308,7 @@ fn the_clock_goes_in_whole_or_not_at_all() {
         .iter()
         .filter_map(|site| Some((0x655_3900 + 8 * site.fields.get("code")?.as_int()? as usize, site.rva? as usize)))
         .collect();
-    assert_eq!(entries.len(), 2);
+    assert_eq!(entries.len(), 3);
     let call = table.entry("script_update").unwrap().rva.unwrap() as usize;
     let before = (read(call), read(0x299_4ACF));
     assert_eq!(install(base, &observed, fixes).err(), Some(OTHER_CODES), "a table with other pointers");
@@ -218,6 +321,7 @@ fn the_clock_goes_in_whole_or_not_at_all() {
     time::check(base, &observed).unwrap().install(slots.clone()).expect("installed");
     assert_eq!(read(entries[0].0), load_of_3 as *const () as usize);
     assert_eq!(read(entries[1].0), load_of_6 as *const () as usize);
+    assert_eq!(read(entries[2].0), field_of_3 as *const () as usize);
     assert_ne!(read(call), before.0);
     assert_eq!(NEXT_OF_3.load(Ordering::Relaxed), base + 0x3DE_263C);
     assert_eq!(NEXT_OF_6.load(Ordering::Relaxed), base + 0x3DE_6FB7);

@@ -160,9 +160,8 @@ pub(in crate::pipeline) fn translate_stage_at(
 }
 
 /// The checks and bookkeeping every answer of [`translate_stage_keyed`]
-/// takes, a held stage or a new one: the stage it names, its bytes, the
-/// native replacement listed for its key, and the immediate samplers it
-/// booked.
+/// takes, a held stage or a new one: the stage it names, its bytes, and
+/// the immediate samplers it booked.
 fn finish_stage(
     stage: ShaderStage,
     key: super::super::prepare::precreate::StageKey,
@@ -178,9 +177,6 @@ fn finish_stage(
     if host.dxil.is_empty() {
         return Err(named("shader-translate-no-dxil"));
     }
-    // A native replacement listed for this key answers in its place, once its
-    // interface is the translated stage's (`replace`); a mismatch stops here.
-    let host = super::replace::resolve(&key, host)?;
     // The immediate samplers this stage booked, written before the pipeline
     // naming them is returned (an empty list on almost every create).
     crate::descriptor::immediate::sync();
@@ -391,11 +387,6 @@ impl<'a> MeshStages<'a> {
         match mesh_stage.container {
             ShaderContainer::HostDxil => Ok((StageBytes::Plan(mesh_stage.bytes), None)),
             ShaderContainer::Console => {
-                if pixel.mesh_limit {
-                    // The base program's native replacement, if there were
-                    // one, has no limited form: never drawn without it.
-                    super::replace::refuse_listed(&stage_key::source_key(mesh_stage.bytes, PixelForm::default()))?;
-                }
                 let (host, key) = translate_stage_at(mesh_stage.stage, mesh_stage.bytes, pixel, console(inputs.mesh)?)?;
                 Ok((StageBytes::Host(host.dxil), Some(key)))
             }
@@ -449,17 +440,6 @@ impl<'a> MeshStages<'a> {
         let limit = pixel.mesh_limit;
         // The pixel stage's input signature is the link input: a console pixel
         // is translated once in linked form, a host-DXIL pixel is its own.
-        // The linked pair is re-emitted from the console programs: a stage
-        // with a native replacement has no linked form and stops by name
-        // rather than silently losing its replacement.
-        if mesh_stage.container == ShaderContainer::Console {
-            super::replace::refuse_listed(&console_source(inputs.mesh)?)?;
-        }
-        if let Some(stage) = pixel_stage.as_ref()
-            && stage.container == ShaderContainer::Console
-        {
-            super::replace::refuse_listed(&console_source(inputs.pixel.ok_or_else(|| refusal("shader-stage-identity-missing"))?)?)?;
-        }
         let (pixel, pixel_key) = match pixel_stage {
             Some(stage) => {
                 let (bytes, key) = StageBytes::pixel_keyed(stage, Some(inputs), inputs.pixel, pixel)?;
@@ -630,19 +610,12 @@ impl<'a> StageBytes<'a> {
 #[repr(C, align(8))]
 pub(in crate::pipeline) struct Sub<T>(pub(in crate::pipeline) D3D12_PIPELINE_STATE_SUBOBJECT_TYPE, pub(in crate::pipeline) T);
 
-/// The stage-store key of a console stage's identity; a host identity for a
-/// stage the plan marks as a console container is refused by name.
-/// The source identity of a console stage ([`stage_key::source_key`] in the
-/// stage's form): what the replacement table is keyed by.
-fn console_source(id: super::mesh_memo::StageId) -> Result<[u8; 32]> {
+/// The stage-store key of a console stage: its source identity under this
+/// host's settings ([`stage_key::host_key`]). A host identity for a stage the
+/// plan marks as a console container is refused by name.
+fn console(id: super::mesh_memo::StageId) -> Result<super::super::prepare::precreate::StageKey> {
     match id {
-        super::mesh_memo::StageId::Console(source) => Ok(source),
+        super::mesh_memo::StageId::Console(source) => Ok(stage_key::host_key(&source)),
         super::mesh_memo::StageId::Host(_) => Err(refusal("shader-stage-identity-missing")),
     }
-}
-
-/// The stage-store key of a console stage: its source identity under this
-/// host's settings ([`stage_key::host_key`]).
-fn console(id: super::mesh_memo::StageId) -> Result<super::super::prepare::precreate::StageKey> {
-    console_source(id).map(|source| stage_key::host_key(&source))
 }

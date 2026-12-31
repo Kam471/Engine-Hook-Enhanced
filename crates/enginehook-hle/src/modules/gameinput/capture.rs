@@ -339,7 +339,7 @@ pub fn toggle_user_mouse_capture(hwnd: windows_sys::Win32::Foundation::HWND) {
     let in_menu = crate::mousehook::is_menu_or_paused();
     let menu = in_menu || enginehook_settings::hub::menu_open();
     apply_effective_capture(hwnd, should_capture_mouse(true, next, true, menu), false);
-    tracing::info!(user_enabled = next, in_menu, "native mouse F8 toggle");
+    tracing::info!(user_enabled = next, in_menu, "native mouse toggled");
 }
 
 #[cfg(windows)]

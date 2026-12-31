@@ -23,7 +23,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use enginehook_cache::{Sealed, read_sealed, sealed_tag, write_sealed};
+use enginehook_cache::{Sealed, peek_sealed, read_sealed, sealed_tag, write_sealed};
 use enginehook_contract::refusal::Refusal;
 
 use super::played::PLAYED;
@@ -173,6 +173,18 @@ pub(in crate::pipeline) fn other_driver(dir: &Path, adapter: &str, tag: u64) -> 
         }
     }
     Ok(other)
+}
+
+/// What the finished walks of the build `walk_key` covered, one text for each adapter
+/// with a mark in `dir`. Whatever the driver, and nothing is taken away.
+pub(in crate::pipeline) fn covered(dir: &Path, walk_key: &str) -> io::Result<Vec<String>> {
+    let mut covered = Vec::new();
+    for (path, stem, _) in on_disk(dir, &[WALKED])? {
+        if path == own(dir, adapter_of(&stem), walk_key) && let Some(text) = peek_sealed(&path).map_err(named)? {
+            covered.push(String::from_utf8_lossy(&text).into_owned());
+        }
+    }
+    Ok(covered)
 }
 
 /// Writes down that `adapter` uses the cache in `dir` under the driver of

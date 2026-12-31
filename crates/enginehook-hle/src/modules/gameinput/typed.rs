@@ -3,8 +3,10 @@
 //! of Red Dead Redemption 2 for what GTA V does not have; what each action
 //! does in the title is in `presses.rs`.
 
-use enginehook_keys::bindings::{ACTIONS, ALT, Action, Bindings, Place, WHEEL_DOWN, WHEEL_UP, When};
+use enginehook_keys::bindings::{ALT, ALT_ENTER, Action, Bindings, GAME_ACTIONS as ACTIONS, Place, Read, WHEEL_DOWN, WHEEL_UP, When};
 pub(super) use enginehook_keys::bindings::{WHEEL_DOWN as WHEEL_DOWN_KEY, WHEEL_UP as WHEEL_UP_KEY};
+
+use enginehook_settings::hub::shortcuts;
 
 use super::*;
 
@@ -74,16 +76,21 @@ pub(super) struct Steer {
 /// Whether the key `bound` is among those held. A letter is its place on the
 /// keyboard, a plain Shift, Ctrl or Alt is either of the two.
 pub(super) fn key_down(keys: &[KeyState], bound: u8) -> bool {
-    // Alt+Tab and Alt+Enter are the window's, not the title's.
-    if matches!(bound, TAB | ENTER) && key_down(keys, ALT) {
+    // Alt+Tab is Windows' and Alt+Enter the window's, not the title's.
+    if (bound == TAB || bound == ENTER && alt_enter_is_ours()) && key_down(keys, ALT) {
         return false;
     }
     keys.iter().any(|k| pad_key(k) == bound || k.virtual_key != bound && same_key(bound, k.virtual_key))
 }
 
+/// Alt+Enter does something in the window, unless the player took it off.
+fn alt_enter_is_ours() -> bool {
+    shortcuts::action(ALT_ENTER).is_some()
+}
+
 /// Whether the held key `vk` is Enter with Alt, the window's own.
 pub(super) fn is_the_windows(held: &[(u8, u32)], vk: u8) -> bool {
-    vk == ENTER && held.iter().any(|&(other, _)| same_key(ALT, other))
+    vk == ENTER && alt_enter_is_ours() && held.iter().any(|&(other, _)| same_key(ALT, other))
 }
 
 pub(super) fn is_mouse_button(key: u8) -> bool {
@@ -359,14 +366,14 @@ pub(super) fn bindings() -> Bindings {
 }
 
 /// Reads the player's bindings from `path`, written with the defaults when
-/// it is not there, and reads them again whenever the file changes.
+/// it is not there, and reads them again whenever the file changes. The
+/// program's own keys in it count without keyboard and mouse in play too.
 pub fn follow_bindings(path: std::path::PathBuf) {
     use enginehook_keys::bindings::{bring_up_to_date, file_text, save};
-    if !typed_keys() {
-        return;
-    }
-    match bring_up_to_date(&path) {
-        Ok(true) => tracing::info!("the key bindings file had the first defaults: it has today's now, the old one is beside it"),
+    use enginehook_settings::file;
+    // The settings file is beside it, and named the frame log's key once.
+    match bring_up_to_date(&path, || file::frame_log_key(&path.with_file_name(file::FILE_NAME))) {
+        Ok(true) => tracing::info!("the key bindings file was an older one: it has today's lines now, the old one is beside it"),
         Ok(false) => {}
         Err(error) => tracing::warn!(%error, "the key bindings file could not be brought up to date"),
     }
@@ -401,11 +408,17 @@ fn take_bindings(path: &std::path::Path) -> bool {
             return false;
         }
     };
-    let (read, wrong) = Bindings::parse(&text);
-    *BINDINGS.write().unwrap_or_else(kept) = Some(read);
-    tracing::info!(wrong_lines = wrong.len(), "key bindings read");
-    for line in wrong.iter().take(8) {
+    let read = Read::of(&text);
+    if typed_keys() {
+        *BINDINGS.write().unwrap_or_else(kept) = Some(read.bindings);
+    }
+    shortcuts::use_keys(&read.bindings, printed_letters());
+    tracing::info!(wrong_lines = read.wrong.len(), "key bindings read");
+    for line in read.wrong.iter().take(8) {
         tracing::warn!("{}: {line}; its default is used", enginehook_host::layout::KEYS);
+    }
+    for lost in read.lost.iter().take(8) {
+        tracing::warn!("{}: {lost}", enginehook_host::layout::KEYS);
     }
     true
 }

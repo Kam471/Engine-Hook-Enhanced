@@ -54,7 +54,7 @@ fn a_store_answers_as_a_map_through_fills_and_passes() {
                 } else {
                     let mut bytes = vec![0; rng.len()];
                     bytes.iter_mut().for_each(|b| *b = rng.next(256) as u8);
-                    s.put_replace_wait(key(n), 1, 1, bytes.clone()).unwrap();
+                    s.put_replace_wait(crate::Owner::NONE, key(n), 1, 1, bytes.clone()).unwrap();
                     map.insert(n, bytes);
                 }
             }

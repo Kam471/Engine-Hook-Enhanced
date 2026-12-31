@@ -103,7 +103,7 @@ use windows::Win32::Graphics::Direct3D12::{
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
 
-pub use resident::Resident;
+pub use resident::{Resident, Standing, Ticket};
 
 use crate::resource::alloc::{Allocator, PlacedResource};
 use windows::core::Interface;

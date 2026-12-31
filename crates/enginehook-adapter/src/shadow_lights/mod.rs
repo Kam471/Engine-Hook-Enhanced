@@ -160,5 +160,8 @@ extern "system" fn draw_frame(
 ) -> u64 {
     let run = draw_target();
     let part = frame_part(NOW.get().1, a4 & 0xFF != 0);
+    if part != Part::Second {
+        crate::image_faults::drawn(a2 as u32, a6 as u32);
+    }
     shadow_lights::part(part, None, || run(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13))
 }

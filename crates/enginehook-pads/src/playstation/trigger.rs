@@ -14,10 +14,6 @@ const RESISTANCE: u8 = 0x21;
 const WEAPON: u8 = 0x25;
 const VIBRATION: u8 = 0x26;
 
-/// The hertz of a trigger that shakes as a trigger motor would: a low hum,
-/// near what such a motor gives.
-const MOTOR_HZ: u8 = 40;
-
 /// The pad's 11 bytes for `effect`.
 pub(super) fn encode(effect: Trigger) -> [u8; 11] {
     let mut bytes = [0u8; 11];
@@ -47,13 +43,6 @@ pub(super) fn encode(effect: Trigger) -> [u8; 11] {
     bytes
 }
 
-/// The effect that stands in for a trigger motor at `level`: nothing at 0,
-/// else a vibration over the whole travel, in the pad's eight strengths.
-pub(super) fn motor(level: u16) -> Trigger {
-    let strength = (u32::from(level) * 8).div_ceil(u32::from(u16::MAX)) as u8;
-    Trigger::Vibration { hz: MOTOR_HZ, zones: [strength; ZONES] }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -62,19 +51,12 @@ mod tests {
         u32::from_le_bytes(bytes[3..7].try_into().unwrap())
     }
 
-    /// The known example: vibration from zone 0, strength 8, is all ten zones
-    /// (0x03FF) with 7 in each three bits (0x3FFF_FFFF).
-    #[test]
-    fn a_trigger_motor_is_the_pads_vibration_effect() {
-        assert_eq!(encode(motor(0)), [0x05, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        assert_eq!(encode(motor(u16::MAX)), [0x26, 0xFF, 0x03, 0xFF, 0xFF, 0xFF, 0x3F, 0, 0, MOTOR_HZ, 0]);
-        // The weakest request still shakes, at the first strength.
-        assert_eq!(encode(motor(1)), [0x26, 0xFF, 0x03, 0, 0, 0, 0, 0, 0, MOTOR_HZ, 0]);
-        assert_eq!(strengths(&encode(motor(0x8000))), (0..10).map(|zone| 4u32 << (3 * zone)).sum::<u32>());
-    }
-
     #[test]
     fn each_effect_has_the_pads_bytes() {
+        // The known example: vibration from zone 0, strength 8, is all ten
+        // zones (0x03FF) with 7 in each three bits (0x3FFF_FFFF).
+        let all = Trigger::Vibration { hz: 40, zones: [8; ZONES] };
+        assert_eq!(encode(all), [0x26, 0xFF, 0x03, 0xFF, 0xFF, 0xFF, 0x3F, 0, 0, 40, 0]);
         // A weapon from zone 2 to 6 at full strength: bytes the open ports
         // tested on a pad.
         assert_eq!(encode(Trigger::Weapon { start: 2, end: 6, strength: 8 }), [0x25, 0x44, 0x00, 0x07, 0, 0, 0, 0, 0, 0, 0]);

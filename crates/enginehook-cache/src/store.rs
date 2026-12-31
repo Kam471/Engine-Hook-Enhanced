@@ -7,8 +7,8 @@
 //! names its generation),
 //! `store.manifest` (final, written once when the prewarm finishes) and
 //! `store.manifest.copy` (the same bytes: the manifest is the only record of
-//! where the payloads are, so a damaged one is replaced from it at open,
-//! [`load_final`]),
+//! where the payloads are, so a damaged or missing one is replaced from it at
+//! open, [`load_final`]),
 //! `store.checkpoint` (same format, replaced atomically every
 //! [`CHECKPOINT_BYTES`] or [`CHECKPOINT_EVERY`] while writing). A data file
 //! of another generation than the manifest's is a leftover of such a
@@ -39,6 +39,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -53,6 +54,7 @@ use crate::checksum::checksum;
 use crate::index::{Entry, Place};
 use crate::key::Key;
 use crate::manifest::{Identity, prepare_kind};
+use crate::owner::{Originals, Owner, Swept};
 use crate::pack::{read_some, write_some};
 use crate::refusals::{
     CACHE_DISK_FULL, CACHE_ENTRY_CORRUPT, CACHE_IO, CACHE_KEY_RANGE, CACHE_MANIFEST_RESTORED, CACHE_OLD_LAYOUT, CACHE_PLAY_ONLY, CACHE_STORE_CORRUPT,
@@ -64,6 +66,7 @@ pub(crate) mod compact;
 mod migrate;
 mod recheck;
 mod reuse;
+mod rewrite;
 mod room;
 pub(crate) mod shared;
 pub(crate) use room::refusal as refusal_of;
@@ -72,13 +75,14 @@ pub use migrate::Migrate;
 pub use recheck::Recheck;
 pub(crate) use reuse::Pace;
 use reuse::Spot;
+pub use rewrite::{REWRITE_STOPPED, Rewrite, Rewritten, Tally};
 pub use room::free_space;
 
 counters! {
     pub STORE_WRITE = "store/write";
     pub STORE_WRITE_BYTES = "store/write-bytes";
     pub STORE_CHECKPOINT = "store/checkpoint";
-    pub STORE_DISCARDED = "store/checkpoint-discarded";
+    pub STORE_CUT = "store/data-file-short";
 }
 
 pub const DATA: &str = "store.data";
@@ -102,14 +106,16 @@ struct Put {
     kind: u8,
     raw_len: u32,
     stored: Vec<u8>,
+    owner: Owner,
     /// Supersedes an entry of the loaded manifest ([`AssetStore::put_replace_wait`]).
     replace: bool,
 }
 
 enum Msg {
     Put(Put),
-    /// Leave an entry of the loaded manifest out of the next ones ([`AssetStore::drop_wait`]).
-    Drop(Key),
+    /// Leave entries of the loaded manifest out of the next ones
+    /// ([`AssetStore::drop_wait`], [`AssetStore::sweep`]).
+    Drop(Vec<Key>),
     /// Write the final manifest; the store then holds everything.
     Finish(SyncSender<Result<(), Refusal>>),
     Stop,
@@ -154,6 +160,9 @@ impl Base {
 
 struct Shared {
     base: Base,
+    /// By place in `base`: the owner a writing session claimed the entry for
+    /// ([`AssetStore::claim`]), else 0.
+    claims: Vec<AtomicU64>,
     /// Payloads the check after a dead writing session took out of `base`.
     damaged: usize,
     fresh: RwLock<HashMap<Key, Entry>>,
@@ -167,6 +176,7 @@ impl Shared {
     fn new(base: Base, damaged: usize) -> Self {
         Self {
             base,
+            claims: Vec::new(),
             damaged,
             fresh: RwLock::new(HashMap::new()),
             failed: Mutex::new(None),
@@ -219,9 +229,11 @@ fn load_as<T>(path: &Path, read: impl FnOnce(File, u64) -> Result<T, Refusal>) -
     read(file, len).map(Some)
 }
 
-/// The final manifest of `dir`. A damaged one is replaced from its copy,
-/// which names the same state ([`write_final`]); `cache-store-corrupt` when
-/// the copy is missing or damaged too. Call under the kind's lock.
+/// The final manifest of `dir`. A damaged or missing one is replaced from its
+/// copy, which names the same state: whoever takes the manifest away takes the
+/// copy first ([`write_final`], [`Writer::free_dead`]), so a copy alone is a
+/// manifest that was lost. `None` without either; `cache-store-corrupt` when
+/// one is damaged and the other is no help. Call under the kind's lock.
 fn load_final(dir: &Path) -> Result<Option<Table>, Refusal> {
     load_final_as(dir, |file, len| Table::read(file, len))
 }
@@ -229,11 +241,15 @@ fn load_final(dir: &Path) -> Result<Option<Table>, Refusal> {
 fn load_final_as<T>(dir: &Path, read: impl Fn(File, u64) -> Result<T, Refusal>) -> Result<Option<T>, Refusal> {
     let manifest = dir.join(MANIFEST);
     match load_as(&manifest, &read) {
-        Err(damaged) if damaged == CACHE_STORE_CORRUPT => {
-            let image = fs::read(dir.join(MANIFEST_COPY)).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { damaged } else { CACHE_IO })?;
+        lost if matches!(lost, Ok(None)) || lost.as_ref().is_err_and(|r| *r == CACHE_STORE_CORRUPT) => {
+            let image = match fs::read(dir.join(MANIFEST_COPY)) {
+                Ok(image) => image,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return lost,
+                Err(_) => return Err(CACHE_IO),
+            };
             let entries = Table::parse(&image)?.len();
             enginehook_contract::durable::replace(&manifest.with_extension("tmp"), &manifest, &[&image]).map_err(|_| CACHE_IO)?;
-            tracing::warn!(refusal = CACHE_MANIFEST_RESTORED.name(), entries, "cache: damaged store manifest replaced from its copy");
+            tracing::warn!(refusal = CACHE_MANIFEST_RESTORED.name(), entries, "cache: a damaged or missing store manifest was replaced from its copy");
             load_as(&manifest, &read)
         }
         other => other,
@@ -266,6 +282,45 @@ fn open_final<T>(dir: &Path, manifest: Option<T>, header: impl Fn(&T) -> Option<
         return Err(CACHE_STORE_LENGTH);
     }
     Ok(Some((t, head, Arc::new(file))))
+}
+
+/// The entries a writing session in `dir` goes on from: the final manifest's, or
+/// those of a later checkpoint; and the data length the final one names.
+fn resume(dir: &Path) -> Result<(Table, Option<u64>), Refusal> {
+    let mut table: Option<Table> = None;
+    let mut final_len = None;
+    for found in [load_final(dir), load(&dir.join(CHECKPOINT))] {
+        // A manifest damaged with its copy is not resumable; the
+        // checkpoint may be. A checkpoint of another data file than the
+        // final manifest's (an earlier program's compaction) is not.
+        let found = match found {
+            Ok(found) => found,
+            Err(damaged) if damaged == CACHE_STORE_CORRUPT => {
+                tracing::warn!(refusal = damaged.name(), folder = %dir.display(), "cache: a store manifest is damaged and has no usable copy");
+                None
+            }
+            // A file held by another program for a moment is no damage:
+            // starting empty would cut the payloads.
+            Err(io) => return Err(io),
+        };
+        if let Some(t) = &found
+            && t.is_final()
+        {
+            final_len = Some(t.data_len());
+        }
+        if let Some(t) = found
+            && table.as_ref().is_none_or(|have| t.generation() == have.generation() && t.data_len() > have.data_len())
+        {
+            table = Some(t);
+        }
+    }
+    Ok((table.unwrap_or_else(Table::empty), final_len))
+}
+
+/// The next open of the store in `dir` for writing reads every payload
+/// ([`recheck`]); play does not open it before.
+pub(crate) fn mark_unchecked(dir: &Path) -> Result<(), Refusal> {
+    recheck::mark(dir).map_err(|_| CACHE_IO)
 }
 
 /// What opening a store for writing tells its caller before it returns.
@@ -356,6 +411,26 @@ impl AssetStore {
         Ok(Self { dir: dir.to_path_buf(), data_path, shared, data, tx: None, handle: None, _lock: None })
     }
 
+    /// Opens the data in a folder nothing names, to find out whose it is: the
+    /// entries a conversion would go on from ([`Self::open_write`]), an
+    /// interrupted one's included. A payload past the end of a short data file
+    /// reads as a damaged one. The earlier layout is refused (`cache-old-layout`).
+    pub fn open_unnamed(found: &crate::Unnamed) -> Result<Self, Refusal> {
+        let dir = found.dir();
+        if old_layout(dir) {
+            return Err(CACHE_OLD_LAYOUT);
+        }
+        let (table, _) = resume(dir)?;
+        let data_path = dir.join(data_name(table.generation()));
+        let data = match File::open(&data_path) {
+            Ok(file) => Some(Arc::new(file)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => return Err(CACHE_IO),
+        };
+        let shared = Arc::new(Shared::new(Base::Whole(if data.is_some() { table } else { Table::empty() }), 0));
+        Ok(Self { dir: dir.to_path_buf(), data_path, shared, data, tx: None, handle: None, _lock: None })
+    }
+
     /// Every entry of the final manifest of a store opened with
     /// [`Self::open_inspect`]; one opened for play does not hold them
     /// (`cache-store-play-only`).
@@ -365,7 +440,8 @@ impl AssetStore {
 
     /// Opens for the prewarm: resumes from the newest valid manifest (final
     /// or checkpoint), cutting the data file to the length it names; with no
-    /// usable manifest, or a data file shorter than it names, starts empty. An
+    /// usable manifest starts empty. A data file shorter than it names keeps the
+    /// payloads before its end that still pass their checksum. An
     /// earlier-layout folder of the same identity is migrated into the store
     /// (its payloads copied verbatim, then its files removed); one of another
     /// identity is left as it is.
@@ -380,55 +456,38 @@ impl AssetStore {
         Self::open_write_at(root, kind, identity, on, Pace::default())
     }
 
+    /// Whether an open of the store for writing would start empty over the data of an
+    /// earlier one, because no manifest of it can be used.
+    pub fn lost(root: &Path, kind: &str, identity: &Identity) -> Result<bool, Refusal> {
+        let dir = crate::kind_dir(root, kind, identity)?;
+        if resume(&dir)?.0.len() != 0 {
+            return Ok(false);
+        }
+        let data = |e: fs::DirEntry| e.path().extension().is_some_and(|x| x == "data") && e.metadata().is_ok_and(|m| m.len() != 0);
+        match fs::read_dir(&dir) {
+            Ok(entries) => Ok(entries.flatten().any(data)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(_) => Err(CACHE_IO),
+        }
+    }
+
     pub(crate) fn open_write_at(root: &Path, kind: &str, identity: &Identity, on: &dyn Fn(Opening), pace: Pace) -> Result<Self, Refusal> {
         let lock = crate::lock_kind(root, kind)?;
         let dir = prepare_kind(root, kind, identity)?;
-        let mut table: Option<Table> = None;
-        let mut final_len = None;
-        for found in [load_final(&dir), load(&dir.join(CHECKPOINT))] {
-            // A manifest damaged with its copy is not resumable; the
-            // checkpoint may be. A checkpoint of another data file than the
-            // final manifest's (an earlier program's compaction) is not.
-            let found = match found {
-                Ok(found) => found,
-                Err(damaged) if damaged == CACHE_STORE_CORRUPT => {
-                    tracing::warn!(refusal = damaged.name(), kind, "cache: a store manifest is damaged and has no usable copy");
-                    None
-                }
-                // A file held by another program for a moment is no damage:
-                // starting empty would cut the payloads.
-                Err(io) => return Err(io),
-            };
-            if let Some(t) = &found
-                && t.is_final()
-            {
-                final_len = Some(t.data_len());
-            }
-            if let Some(t) = found
-                && table.as_ref().is_none_or(|have| t.generation() == have.generation() && t.data_len() > have.data_len())
-            {
-                table = Some(t);
-            }
-        }
-        let mut table = table.unwrap_or_else(Table::empty);
+        let (mut table, final_len) = resume(&dir)?;
         let open = |path: &Path| OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path).map_err(|_| CACHE_IO);
-        let mut data_path = dir.join(data_name(table.generation()));
+        let data_path = dir.join(data_name(table.generation()));
         shared::own(&data_path)?;
-        let mut file = open(&data_path)?;
+        let file = open(&data_path)?;
         let have = file.metadata().map_err(|_| CACHE_IO)?.len();
-        if have < table.data_len() {
-            count!(STORE_DISCARDED);
-            table = Table::empty();
-            final_len = None;
-            // Neither names bytes the folder holds; the next ones replace them.
-            for name in [MANIFEST, MANIFEST_COPY, CHECKPOINT] {
-                let _ = fs::remove_file(dir.join(name));
-            }
-            if data_path != dir.join(DATA) {
-                drop(file);
-                data_path = dir.join(data_name(table.generation()));
-                file = open(&data_path)?;
-            }
+        let mut damaged = 0;
+        let short = have < table.data_len();
+        if short {
+            count!(STORE_CUT);
+            // The manifests on the disk stay as they are: a session that ends before
+            // its own is found in the same state again.
+            recheck::mark(&dir).map_err(|_| CACHE_IO)?;
+            (table, damaged) = recheck::cut(table, have)?;
         }
         let generation = table.generation();
         // An earlier program's interrupted compaction left the other data file.
@@ -440,15 +499,17 @@ impl AssetStore {
         // The last writing session did not end: what it left is read before
         // anything is built on it.
         let mut marked = recheck::marked(&dir);
-        let mut damaged = 0;
         if marked {
-            (table, damaged) = recheck::settle(&file, table, &|e| on(Opening::Recheck(e)))?;
+            let wrong;
+            (table, wrong) = recheck::settle(&file, table, &|e| on(Opening::Recheck(e)))?;
+            damaged += wrong;
             if damaged == 0 {
                 recheck::unmark(&dir)?;
                 marked = false;
             }
         }
-        let shared = Arc::new(Shared::new(Base::Whole(table), damaged));
+        let claims = (0..table.len()).map(|_| AtomicU64::new(0)).collect();
+        let shared = Arc::new(Shared { claims, ..Shared::new(Base::Whole(table), damaged) });
         let file = Arc::new(file);
         let (tx, rx) = mpsc::sync_channel(256);
         let state = Writer {
@@ -458,6 +519,7 @@ impl AssetStore {
             generation,
             pace,
             final_len,
+            short,
             spot: Spot::new(start),
             buf: Vec::with_capacity(CHUNK + (CHUNK >> 3)),
             staged: Vec::new(),
@@ -560,20 +622,20 @@ impl AssetStore {
 
     /// Queues a payload, waiting for room. Only for the prewarm's workers.
     pub fn put_wait(&self, key: Key, kind: u8, raw_len: u32, stored: Vec<u8>) -> Result<(), Refusal> {
-        self.put(Put { key, kind, raw_len, stored, replace: false })
+        self.put(Put { key, kind, raw_len, stored, owner: Owner::NONE, replace: false })
     }
 
-    /// Queues a payload that supersedes the entry of `key` in the manifest
-    /// the store was opened with (a converter whose rule for that key
-    /// changed): the new entry answers `get` from now on and is the only one
+    /// Queues a payload made of the original `owner`. It supersedes an entry of
+    /// `key` in the manifest the store was opened with (a converter whose rule for
+    /// that key changed): the new entry answers `get` from now on and is the only one
     /// the next manifest lists. The old payload's bytes stay in the data file,
     /// unreferenced (counted as dead bytes in the manifest) until a later
     /// payload takes them ([`reuse`]) or the compaction after the conversion
     /// reclaims them ([`compact`]). A key already written in this run is not
     /// written again.
     /// Only for the prewarm's workers.
-    pub fn put_replace_wait(&self, key: Key, kind: u8, raw_len: u32, stored: Vec<u8>) -> Result<(), Refusal> {
-        self.put(Put { key, kind, raw_len, stored, replace: true })
+    pub fn put_replace_wait(&self, owner: Owner, key: Key, kind: u8, raw_len: u32, stored: Vec<u8>) -> Result<(), Refusal> {
+        self.put(Put { key, kind, raw_len, stored, owner, replace: true })
     }
 
     /// Queues the removal of `key`'s entry in the manifest the store was
@@ -587,7 +649,47 @@ impl AssetStore {
         if let Some(r) = *self.shared.failed.lock() {
             return Err(r);
         }
-        self.tx.as_ref().ok_or(CACHE_WRITER_STOPPED)?.send(Msg::Drop(key)).map_err(|_| CACHE_WRITER_STOPPED)
+        self.tx.as_ref().ok_or(CACHE_WRITER_STOPPED)?.send(Msg::Drop(vec![key])).map_err(|_| CACHE_WRITER_STOPPED)
+    }
+
+    /// The entry of `key` in the manifest the store was opened with, if it has one, is
+    /// asked for by the original `owner`. The first to claim it stays. Changes no
+    /// payload; the next manifest names the owner.
+    pub fn claim(&self, key: Key, owner: Owner) {
+        if let Base::Whole(table) = &self.shared.base
+            && let Some(claim) = table.position(key).and_then(|at| self.shared.claims.get(at))
+        {
+            let _ = claim.compare_exchange(0, owner.word(), Ordering::Relaxed, Ordering::Relaxed);
+        }
+    }
+
+    /// Whether the manifest the store was opened with has entries nothing is known
+    /// of: only a conversion that goes through every original can remove those of
+    /// no use.
+    pub fn unowned(&self) -> bool {
+        matches!(&self.shared.base, Base::Whole(table) if table.iter().any(|(_, e)| e.owner == Owner::NONE))
+    }
+
+    /// Queues the removal ([`Self::drop_wait`]) of the entries nobody claimed that
+    /// `originals` do not ask for. Only at the end of a conversion that went
+    /// through everything it had to, before [`Self::finish`].
+    pub fn sweep(&self, originals: &Originals) -> Result<Swept, Refusal> {
+        let (mut swept, mut gone) = (Swept::default(), Vec::new());
+        for ((key, entry), claim) in self.shared.base.whole()?.iter().zip(&self.shared.claims) {
+            if claim.load(Ordering::Relaxed) != 0 {
+                continue;
+            }
+            match originals.unclaimed(entry.owner) {
+                Some(owner) => claim.store(owner.word(), Ordering::Relaxed),
+                None => {
+                    swept.entries += 1;
+                    swept.bytes += u64::from(entry.stored_len);
+                    gone.push(key);
+                }
+            }
+        }
+        self.tx.as_ref().ok_or(CACHE_WRITER_STOPPED)?.send(Msg::Drop(gone)).map_err(|_| CACHE_WRITER_STOPPED)?;
+        Ok(swept)
     }
 
     /// The refusal the writer stopped at, if it did: nothing more is stored.
@@ -640,6 +742,9 @@ struct Writer {
     pace: Pace,
     /// The data length the final manifest in the folder names, if one is there.
     final_len: Option<u64>,
+    /// The final manifest names a longer data file than there was: the first
+    /// checkpoint takes its place, though it names fewer bytes.
+    short: bool,
     /// Where the next chunk lands, and the length of the data file.
     spot: Spot,
     buf: Vec<u8>,
@@ -715,6 +820,7 @@ impl Writer {
             raw_len: p.raw_len,
             kind: p.kind,
             checksum: checksum(&p.stored),
+            owner: p.owner,
         };
         self.buf.extend_from_slice(&p.stored);
         self.staged.push((p.key, entry));
@@ -774,7 +880,7 @@ impl Writer {
         }
         synced(|| self.file.sync_data())?;
         let mut all: Vec<(Key, Entry)> = self.shared.fresh.read().iter().map(|(k, e)| (*k, *e)).collect();
-        let mut image = Table::encode_without(self.shared.base.whole()?, &self.gone, &mut all, self.spot.end, final_, self.generation);
+        let mut image = Table::encode_without(self.shared.base.whole()?, &self.gone, &self.shared.claims, &mut all, self.spot.end, final_, self.generation);
         mark_stamped(&mut image);
         self.step()?;
         if final_ {
@@ -798,9 +904,28 @@ impl Writer {
         } else {
             count!(STORE_CHECKPOINT);
             self.checkpointed = true;
+            if self.short {
+                self.short = !self.forget_final();
+            }
             self.free_dead(&image);
         }
         Ok(())
+    }
+
+    /// Removes the final manifest and its copy: the checkpoint is the only one.
+    fn forget_final(&mut self) -> bool {
+        let mut gone = |name: &str| {
+            self.step().is_ok()
+                && match fs::remove_file(self.dir.join(name)) {
+                    Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+                    Ok(()) => true,
+                }
+        };
+        let gone = gone(MANIFEST_COPY) && gone(MANIFEST);
+        if gone {
+            self.final_len = None;
+        }
+        gone
     }
 
     /// Gives the writer the dead ranges of the checkpoint `image`, just made
@@ -817,17 +942,9 @@ impl Writer {
             if self.spot.end <= len {
                 return;
             }
-            let mut gone = |name: &str| {
-                self.step().is_ok()
-                    && match fs::remove_file(self.dir.join(name)) {
-                        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
-                        Ok(()) => true,
-                    }
-            };
-            if !gone(MANIFEST_COPY) || !gone(MANIFEST) {
+            if !self.forget_final() {
                 return;
             }
-            self.final_len = None;
         }
         self.spot.set_ranges(crate::table::places(image).collect(), self.pace.range);
     }
@@ -837,9 +954,7 @@ impl Writer {
             let wait = if self.staged.is_empty() { Duration::from_secs(1) } else { PUBLISH_DELAY };
             match rx.recv_timeout(wait) {
                 Ok(Msg::Put(p)) => self.add(p),
-                Ok(Msg::Drop(key)) => {
-                    self.gone.insert(key);
-                }
+                Ok(Msg::Drop(keys)) => self.gone.extend(keys),
                 Ok(Msg::Finish(ack)) => {
                     let _ = ack.send(self.manifest(true));
                 }

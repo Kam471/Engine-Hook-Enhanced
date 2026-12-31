@@ -10,7 +10,9 @@
 //! the present path draws the quads ([`layout::Quad`]) this crate lays out,
 //! and the title client's message handler hands keys to [`hub::key`].
 
+pub mod achievements;
 pub mod cap;
+pub mod distances;
 pub mod effects;
 pub mod file;
 pub mod first_person;
@@ -26,14 +28,16 @@ pub mod input;
 pub mod knobs;
 pub mod layout;
 pub mod locale;
+pub mod low_memory;
 pub mod menu;
 pub mod menu_view;
 pub mod model;
 pub mod nvidia;
 pub mod monitor;
+pub mod order;
 pub mod profiles;
 pub mod speed;
-pub mod texture_detail;
+pub mod share;
 pub mod untested;
 pub mod upscaling;
 pub mod wide;

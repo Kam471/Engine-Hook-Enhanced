@@ -33,6 +33,12 @@ pub fn is_held(mods_dir: &Path) -> bool {
     own(mods_dir).join(HELD).exists()
 }
 
+/// Whether the mark of a start is there: of the game that runs, or of one
+/// that did not end in order.
+pub fn is_marked(mods_dir: &Path) -> bool {
+    own(mods_dir).join(STARTING).exists()
+}
+
 /// The ids in use at the game that did not end in order.
 pub fn held_ids(mods_dir: &Path) -> Vec<String> {
     std::fs::read_to_string(own(mods_dir).join(HELD)).map(|t| t.lines().map(str::to_owned).filter(|l| !l.is_empty()).collect()).unwrap_or_default()

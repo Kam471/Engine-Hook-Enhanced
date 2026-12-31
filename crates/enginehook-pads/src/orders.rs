@@ -5,9 +5,9 @@
 //! orders ([`now`]) and hands them to the pads ([`crate::Pads::carry`]),
 //! which write only what changed, on the pad's own thread.
 
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
-use crate::PADS;
+use crate::{Can, PADS, settings};
 use crate::trigger::{Side, Trigger};
 
 /// The orders of one player's pad. Two that are equal need nothing written.
@@ -55,26 +55,6 @@ pub fn trigger(player: usize, side: Side, effect: Trigger) {
     }
 }
 
-/// One bit for each player whose pad's triggers can push back now.
-static FELT: AtomicU32 = AtomicU32::new(0);
-
-/// Says whether the triggers of the pad in `slot` can push back.
-pub(crate) fn felt(slot: usize, can: bool) {
-    let bit = 1u32 << slot.min(31);
-    if can {
-        FELT.fetch_or(bit, Ordering::Relaxed);
-    } else {
-        FELT.fetch_and(!bit, Ordering::Relaxed);
-    }
-}
-
-/// Whether a player's pad has triggers that push back (a DualSense, with its
-/// trigger effects not turned off).
-#[inline]
-pub fn any_felt() -> bool {
-    FELT.load(Ordering::Relaxed) != 0
-}
-
 /// The orders of `player`'s pad as they stand.
 pub fn now(player: usize) -> Orders {
     let light = LIGHT.get(player).map_or(0, |light| light.load(Ordering::Relaxed));
@@ -85,6 +65,21 @@ pub fn now(player: usize) -> Orders {
         light: (light & LIT != 0).then(|| [(light >> 16) as u8, (light >> 8) as u8, light as u8]),
         triggers: [effect(Side::Left), effect(Side::Right)],
     }
+}
+
+static SPEED_LIMITER: AtomicBool = AtomicBool::new(false);
+
+/// What the pad in the player's hands can do; `None`: the player uses the
+/// keyboard, or nothing yet. Said at every poll.
+pub fn in_use(pad: Option<Can>) {
+    let on = pad.is_some_and(|pad| pad.trigger_effects) && settings::trigger_effects() && settings::speed_limiter();
+    SPEED_LIMITER.store(on, Ordering::Relaxed);
+}
+
+/// Whether the right trigger's notch in vehicles, and the limiter that goes
+/// with it, are wanted now: one load.
+pub fn speed_limiter() -> bool {
+    SPEED_LIMITER.load(Ordering::Relaxed)
 }
 
 #[cfg(test)]
@@ -104,6 +99,18 @@ mod tests {
         assert_eq!(now(player), Orders::default());
         light(PADS, Some([1, 2, 3]));
         assert_eq!(now(PADS), Orders::default());
+    }
+
+    #[test]
+    fn the_limiter_goes_with_a_pad_in_hand_whose_triggers_push_back() {
+        assert!(!speed_limiter(), "nothing is in use yet");
+        in_use(Some(Can { trigger_effects: true, light: true, ..Can::default() }));
+        assert!(speed_limiter());
+        in_use(Some(Can { light: true, trigger_motors: true, ..Can::default() }));
+        assert!(!speed_limiter());
+        in_use(Some(Can { trigger_effects: true, ..Can::default() }));
+        in_use(None);
+        assert!(!speed_limiter());
     }
 
     #[test]

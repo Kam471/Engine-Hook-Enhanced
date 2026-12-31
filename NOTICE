@@ -16,7 +16,7 @@ are licensed GPL-3.0-or-later.
 Statement of changes (GPL version 3, section 5): EngineHook began on
 2026-12-18 from the source of Leila. The files listed in docs/provenance.tsv
 as `derived` or `rewritten` have been modified by the EngineHook project since
-that date; this copy carries the changes made up to 2026-12-29.
+that date; this copy carries the changes made up to 2026-12-31.
 
 Those parts keep their authors' copyright. docs/provenance.tsv lists, per
 source file, the upstream project and path it was derived from (status
@@ -94,9 +94,15 @@ without their code, with thanks to:
     blur near by (fine_hair.rs)                 LarpSandwich Native, MochaMishu
                                                 (GPL-3.0-or-later), after the
                                                 form in Cobalt 1.0.0
+    the sun's shadow edges without noise,
+    with DLSS (steady_sun.rs)                   Cobalt 1.0.0 (GPL-3.0-or-later):
+                                                the idea; other weights here
     console profile "PS5 Pro (Feroz)"
     (values in profiles_table.rs)               PS5 Pro Preset Loader, Feroz
                                                 (GPL-3.0-or-later)
+    half placed things, slow timers, many
+    doors, view edges                           Mandy (GPL-3.0)
+    phone photo flash                           Mandy (GPL-3.0)
     one writer for a shared descriptor table    qfv (GPL-3.0)
     a list of pipelines with a release          Shiraz, mothercore (GPL-3.0)
 
@@ -137,8 +143,18 @@ The check of the NVIDIA driver's program heap
 the interface ids and the structure sizes found by Darner and larp
 (GPL-3.0-or-later).
 
+The notch of the right trigger and the speed limiter in vehicles
+(crates/enginehook-adapter/src/speed_limiter) use facts published by StuartVoid
+(dualsense-ps5-compatibility), Chris346logo (dualsense-ps5-parity) and Darner,
+found in eh-rr and eh-enhanced (GPL-3.0), and read again in the title; no code of
+theirs is used.
+
 The FSR 4 model selection (provider support checks) follows the idea of
 Hookshot and OptiScaler; no code of theirs is used.
+
+That a mod dropped on the launcher's Mods page is not taken for the game's folder
+(apps/enginehook/src/launcher/mods) follows the idea of SavageCore's fork of
+EngineHook; no code of it is used.
 
 The camera flight (feature camera-bench, apps/enginehook/src/camera_bench.rs)
 speaks the port interface of VIrage (GPL-3.0-or-later), which comes from
@@ -195,6 +211,9 @@ Added to this copy on 2026-12-30 from Tequila v1.0.0 (GPL-3.0-or-later):
   DriveLab (MIT);
 - the pictures of keyboard keys and the mouse (crates/enginehook-game/src/prompts/
   keys.rs and keys/art.rs), drawn by Kole and AeroWeak;
+- the pictures of the PlayStation buttons, sticks and direction pad
+  (crates/enginehook-game/src/prompts/playstation.rs and playstation/art.rs),
+  drawn by Kole, the triangle by AeroWeak;
 - the names and ranges of the RenoDX controls (crates/enginehook-settings/src/hdr.rs),
   there from mqhaji/larp-more-better.
 
@@ -274,6 +293,13 @@ Darner v2026.12.28.01 (GPL-3.0-or-later):
   (crates/enginehook-adapter/src/streets/grain.rs): the grain after larp's
   screenfx.rs (larpcity) by way of Visix (six6336), the texture after Darner's
   engine/effects.rs, both GPL-3.0-or-later
+- The game's own files read while playing, instead of 190 GB converted first
+  (crates/enginehook-adapter/src/dstorage/on_demand.rs, its tern.rs;
+  dstorage/textures/cold.rs, and the parts of dstorage/textures/load.rs,
+  dstorage/title/wave.rs, dstorage/title/com/queue.rs, dstorage/texture_store/,
+  dstorage/piece_store/ and crates/enginehook-d3d12/src/texture/resident.rs that
+  serve it). Here it is a choice in the launcher, and a conversion that is there
+  stays in use
 - The smaller first start on a card with little memory, here 1080p on 8 GB
   (crates/enginehook-settings/src/first_start.rs), and the start in full screen
 
@@ -290,3 +316,33 @@ ACDevkit and the Kerosene contributors), xstore-durables.dll with durables.txt
 (add-on ids 9PN4LLBR8RCH and 9PLVSSH8849X), gta_plus_unlock.asi, rsg_account.asi
 and an empty scripts folder, as supplied in that package. Their licence texts
 and third-party notices are in mods\licenses\ and mods\licenses\Kerosene\.
+
+Taken into this copy on 2026-12-31 from the fork EngineHook Revamped 0.1.4
+(Volteone and contributors, GPL-3.0-or-later). It names as its own sources Darner
+v2026.12.28.01 and v2026.12.30.01 (GPL-3.0-or-later):
+
+    room of the object pools and the job pools
+    (title_capacity/pools.rs and its sites)     Darner (engine/object_room.rs,
+                                                engine/job_room.rs)
+    the wait before a view's slot is used again
+    (title_capacity/given_back.rs)              Darner (render/given_back.rs)
+    the reflections' own tile buffers
+    (title_fixes/reflections.rs)                Darner (engine/reflection_tiles.rs);
+                                                found by man4red in VODKA 0.9.0
+    a ray's place in the list of what rays hit
+    (enginehook-shader-tuning/src/ray_places.rs,
+    another form of it here)                    Darner (emit/thirds.rs)
+    the driver's lines from Windows' event list
+    (enginehook-loader/src/report/faults.rs)    Darner (system/faults.rs)
+    the launcher's downloads (launcher/
+    downloads.rs, page_download.rs, scripts/
+    get-files.ps1, for the files of this copy)  Darner (sdk_offer.rs and its scripts)
+    room of the title's main heap (cpu_heaps/
+    room.rs), short memory (machine/memory/
+    short.rs, resource/alloc/room.rs,
+    pipeline/prepare/sessions.rs, deferred.rs),
+    what is let go when the card is done
+    (idle.rs), real and displayed frames
+    (present/shown.rs), custom resolutions in
+    the launcher, one hotkey for the add-ons
+    (vicehook/hotkeys.rs)                       EngineHook Revamped

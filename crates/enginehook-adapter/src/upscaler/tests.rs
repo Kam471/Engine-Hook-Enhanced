@@ -126,7 +126,7 @@ fn a_menu_change_is_asked_at_the_frame_and_taken_only_in_the_size_callback() {
             press(key);
         }
         // The tab stays; the next step starts from the first one again.
-        for key in [vk::F10, vk::TAB, vk::TAB, vk::TAB, vk::F10] {
+        for key in [vk::F10, vk::TAB, vk::TAB, vk::TAB, vk::TAB, vk::TAB, vk::F10] {
             press(key);
         }
     };
@@ -135,7 +135,19 @@ fn a_menu_change_is_asked_at_the_frame_and_taken_only_in_the_size_callback() {
     // Before the title's boot ended the choice waits.
     assert_eq!(frame(), (1, 0));
     crate::title_settings::hooks::boot_for_test(true);
+    // Behind a loading picture that waits for nobody too, whichever of the
+    // two words stands for one; not behind one that waits.
+    let (words, unwaited) = &crate::title_settings::hooks::LOADING_FOR_TEST;
+    unwaited.store(1, Ordering::Relaxed);
+    for word in words {
+        word.store(0x1000, Ordering::Relaxed);
+        assert_eq!(frame(), (1, 0));
+        word.store(0, Ordering::Relaxed);
+    }
+    unwaited.store(0, Ordering::Relaxed);
+    words[0].store(0x1000, Ordering::Relaxed);
     assert_eq!(frame(), (1, 1), "the reset is asked before the frame");
+    words[0].store(0, Ordering::Relaxed);
     assert_eq!(frame(), (1, 1), "and again until it is taken");
     assert_eq!(scene_now(), 1.0, "nothing changes before the reset");
     reset_sizes();

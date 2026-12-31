@@ -10,6 +10,7 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
+use enginehook_contract::commit_wait;
 use enginehook_contract::refusal::{Refusal, Value, hex};
 use enginehook_telemetry::count;
 use windows_sys::Win32::System::Memory::{MEM_COMMIT, PAGE_READWRITE, VirtualAlloc};
@@ -113,7 +114,9 @@ impl Committed {
         for chunk in (first..=last).filter(|chunk| !self.holds(*chunk)) {
             let bytes = CHUNK.min(size - chunk * CHUNK);
             // SAFETY: a range inside the reservation this map tracks.
-            let at = unsafe { VirtualAlloc((base + chunk * CHUNK) as *const c_void, bytes, MEM_COMMIT, PAGE_READWRITE) };
+            let at = commit_wait::pages("the title's block arena", bytes, || unsafe {
+                VirtualAlloc((base + chunk * CHUNK) as *const c_void, bytes, MEM_COMMIT, PAGE_READWRITE)
+            });
             if at.is_null() {
                 return Err(COMMIT_REFUSED);
             }

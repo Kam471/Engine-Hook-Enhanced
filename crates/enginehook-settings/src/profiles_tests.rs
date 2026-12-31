@@ -21,7 +21,8 @@ fn every_table_row_names_a_setting_once_with_values_of_its_kind() {
             assert_eq!(value(profile, at), *bits, "{key}");
             let Some(bits) = *bits else { continue };
             let fits = match knob.kind {
-                Kind::Level | Kind::LevelToHigh => bits <= CUSTOM_LEVEL,
+                Kind::Level | Kind::Levels(_) => bits <= CUSTOM_LEVEL,
+                Kind::NotZero(_) => true,
                 Kind::Switch => bits <= 1,
                 // A row that cannot be set may have no choices to hold it.
                 Kind::Choices(_) => !knob.state.adjustable() || knob.kind.choice_of_bits(bits).is_some(),
@@ -37,7 +38,6 @@ fn the_four_consoles_are_complete() {
     // Every row is named by all four, but for these that only some name.
     let partial = [
         "water_tessellation",
-        "grass_distance",
         "motion_blur_strength",
         "rt_local",
         "rt_far_lights",
@@ -57,16 +57,20 @@ fn every_console_sets_every_row_it_can_and_nothing_else() {
         let left = settings.set_profile(profile);
         assert_eq!(settings.profile(), Some(profile));
         for (i, knob) in KNOBS.iter().enumerate() {
-            let named = value(profile, i);
+            // Soft shadows as the title ships them are no choice of the player's.
+            let named = value(profile, i).filter(|bits| knob.key != crate::knobs::SOFT_SHADOWS || Some(*bits) != shipped(i));
             let set = settings.title[i].and_then(|c| knob.kind.bits(c));
             if knob.state.adjustable() && !left.contains(&i) {
-                assert_eq!(set, named, "{profile:?} {}", knob.key);
+                // Another number only where it does the same.
+                let same = |bits: Option<u32>| bits.and_then(|bits| knob.kind.choice_of_bits(bits));
+                assert_eq!(same(set), same(named), "{profile:?} {}", knob.key);
+                assert!(set == named || matches!(knob.kind, Kind::Levels(_)), "{profile:?} {}", knob.key);
             } else {
                 assert_eq!(set, None, "{profile:?} {}", knob.key);
             }
             assert!(!(left.contains(&i) && matches!(knob.state, State::Elsewhere(..))), "{}: ours, not a failure", knob.key);
         }
-        assert!(profile == Profile::Ps5ProFeroz || left.contains(&index("volumetrics")), "named, and nothing reads it");
+        assert!(profile == Profile::Ps5ProFeroz || left.contains(&index("water_lighting")), "named, and nothing reads it");
         let rest = Settings { title: before.title, console_profile: None, ..settings.clone() };
         assert_eq!(rest, before, "resolution, frame cap and the rest stay");
         // What reaches the title is what the rows hold, by the same two ways.
@@ -124,7 +128,7 @@ fn a_member_the_title_saves_goes_back_to_what_it_ships() {
 #[test]
 fn every_start_member_the_title_saves_has_a_value_to_go_back_to() {
     let stores = knobs::start_stores(&Settings::default().title, shipped);
-    for knob in KNOBS.iter().filter(|k| k.applies == Applies::NextLaunch && k.state.adjustable() && !k.kind.is_level()) {
+    for knob in KNOBS.iter().filter(|k| k.applies == Applies::NextLaunch && k.state.adjustable() && !k.ours && !k.kind.is_level()) {
         assert!(stores.iter().any(|s| s.offset == knob.offset), "{}", knob.key);
     }
     let asked = |key: &str| stores.iter().find(|s| s.offset == KNOBS[index(key)].offset).map(|s| s.value);

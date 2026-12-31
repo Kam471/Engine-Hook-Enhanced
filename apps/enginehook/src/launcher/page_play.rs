@@ -11,7 +11,9 @@ use enginehook_settings::profiles::Profile;
 use super::app::App;
 use super::canvas::{Fit, Rect};
 use super::game_folder::State;
+use super::last_error::Way;
 use super::palette as p;
+use super::repack::Offer;
 use super::scene::{BODY, Button, HEAD, Id, SMALL, STRONG, Scene};
 use super::words;
 
@@ -42,7 +44,7 @@ pub(super) fn build(app: &App, s: &mut Scene, area: Rect) {
     // Converted, with nothing to offer: the line under Play has said it,
     // and the picture's card takes the room.
     let room = app.room.filter(|room| !room.converted || room.is_short());
-    if room.is_none() && app.room.is_some() && app.driver_cache.text().is_none() {
+    if room.is_none() && app.room.is_some() && app.driver_cache.text().is_none() && app.repack_offer().is_none() {
         return display_card(app, s, Rect::new(area.x, y, area.w, CARDS));
     }
     display_card(app, s, Rect::new(area.x, y, half, CARDS));
@@ -95,14 +97,23 @@ pub(super) fn message(app: &App) -> Option<Message> {
         });
         // Plain words first: what to do, for a stop the PC's setup causes,
         // else the reason the stop itself gives. The log's line stays, small.
+        let (text, code_mods) = super::last_error::code_mods_of(&text);
+        let text = text.to_owned();
+        let way = super::last_error::way_on(&text);
         let plain = super::last_error::setup_words(&text).map(str::to_owned).or_else(|| reason_of(&text));
         let (text, raw) = match plain {
             Some(plain) => (plain, Some(text)),
             None => (text, None),
         };
+        let text = code_mods.map_or_else(|| text.clone(), |theirs| format!("{text} {theirs}"));
         let mut buttons = vec![(Id::Dismiss, words::button_dismiss())];
         if f.log.is_some() {
             buttons.push((Id::OpenLog, words::button_open_log()));
+        }
+        match way {
+            Some(Way::TryAgain) if app.blocked().is_none() => buttons.push((Id::TryAgain, words::button_try_again())),
+            Some(Way::ChooseGame) if app.folder_locked(Folder::Game).is_none() => buttons.push((Id::Pick(Folder::Game), words::button_choose())),
+            _ => {}
         }
         return Some(Message { colour: p::ERROR, title: f.title(), text, raw, buttons });
     }
@@ -175,7 +186,7 @@ fn play_row(app: &App, s: &mut Scene, area: Rect) {
         (Some(why), _) => s.state(line, &why, p::WARNING),
         (None, None) => s.waiting(line, words::play_state_checking_drive(), p::DIM),
         (None, Some(room)) if room.is_short() => s.state(line, words::play_state_short(), p::WARNING),
-        (None, Some(room)) if room.converted => s.state(line, words::play_state_ready(), p::GOOD),
+        (None, Some(room)) if room.converted => s.state(line, words::play_state_ready(room.streams), p::GOOD),
         (None, Some(_)) => s.state(line, words::play_state_first(), p::DIM),
     }
 }
@@ -233,7 +244,7 @@ pub(super) fn folder_state(app: &App, s: &mut Scene, area: Rect) {
 fn summary(settings: &Settings) -> [String; 4] {
     let value = |f| value_text(settings, f);
     [
-        if settings.undecided.any() { words::summary_open().to_owned() } else { settings.scaling_summary() },
+        if settings.undecided.picture() { words::summary_open().to_owned() } else { settings.scaling_summary() },
         words::summary_frame_cap(value(Field::FpsCap)),
         words::summary_screen(value(Field::Present)),
         words::summary_quality(value(Field::Preset)),
@@ -286,11 +297,30 @@ fn files_card(app: &App, s: &mut Scene, area: Rect) {
     }
     if done && !room.is_short() {
         // The line under Play says that the files are converted.
-        return driver_cache(app, s, Rect::new(x, y, w, 80), app.blocked().is_none());
+        let free = app.blocked().is_none();
+        return match app.repack_offer() {
+            Some(offer) => repack(app, &offer, s, Rect::new(x, y, w, 116), free),
+            None => driver_cache(app, s, Rect::new(x, y, w, 80), free),
+        };
     }
     s.text(Rect::new(x, y, w, 54), room.text(), BODY, Fit::Wrap, p::DIM);
     if !done && !room.is_short() {
-        s.text(Rect::new(x, y + 58, w, 54), words::first_start_takes_long(), BODY, Fit::Wrap, p::DIM);
+        s.text(Rect::new(x, y + 58, w, 54), words::first_start_takes_long(room.streams), BODY, Fit::Wrap, p::DIM);
+    }
+}
+
+/// The offer to pack the converted files again: before that of the driver's cache.
+fn repack(app: &App, offer: &Offer, s: &mut Scene, area: Rect, free: bool) {
+    s.text(Rect::new(area.x, area.y, area.w, area.h - 34), offer.text.as_str(), SMALL, Fit::Wrap, p::DIM);
+    let button = |at: i32| Rect::new(area.x + at * 148, area.bottom() - 28, 140, 28);
+    if !offer.possible {
+        return;
+    }
+    if app.repack.confirm {
+        s.button(Id::RepackNow, button(0), words::repack_start(), Button::Plain, free, true);
+        s.button(Id::RepackNot, button(1), words::button_cancel(), Button::Plain, true, true);
+    } else {
+        s.button(Id::Repack, button(0), words::repack_button(), Button::Plain, free, true);
     }
 }
 

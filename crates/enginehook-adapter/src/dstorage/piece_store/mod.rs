@@ -6,6 +6,6 @@ pub mod convert;
 pub mod facts;
 pub mod gpu;
 pub mod loose;
-pub(super) mod lz4;
 pub mod pieces;
 pub mod rpf9_keys;
+pub mod settle;

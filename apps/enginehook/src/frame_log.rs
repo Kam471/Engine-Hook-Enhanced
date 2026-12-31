@@ -2,7 +2,7 @@
 //! and testers; the launcher does
 //! not offer it.
 //!
-//! The key is the settings' (`frame_log_key`), the recording is the
+//! The key is the keys file's (`RecordFrames`), the recording is the
 //! backend's ([`enginehook_d3d12::present::frame_log`]: a reader of the ring
 //! every build notes its frames in). Here: the file's place in the logs
 //! folder, its head (the benchmark result's own lines for the PC and the

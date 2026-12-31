@@ -132,6 +132,12 @@ unsafe fn try_rehydrate(list: This, count: u32, descs: *const u8) -> Result<(), 
         enginehook_d3d12::console::list::time_other(list, native, kind);
         let _event = enginehook_d3d12::measure::gpu_events::own::scope(native, &enginehook_d3d12::measure::gpu_events::own::STORED_STRUCTURES);
         let span = enginehook_d3d12::measure::gpu_time::span_begin(native, enginehook_d3d12::measure::gpu_time::SpanKind::AccelRehydrate);
+        #[cfg(feature = "telemetry")]
+        let watched = super::build_watch::sources(entries, geometries);
+        #[cfg(all(feature = "telemetry", feature = "diagnostics"))]
+        if let Some(owner) = crate::device::owner() {
+            super::build_watch::inputs::ask(owner.book(), list as usize, entries, &watched);
+        }
         allocator.start_again(recording, native);
         let (positions, indices) = decoder
             .record(device, native, geometries, &mut place)
@@ -209,6 +215,10 @@ unsafe fn try_rehydrate(list: This, count: u32, descs: *const u8) -> Result<(), 
         }
         // No barrier here; `start_again` records its own when the scratch comes
         // round.
+        #[cfg(feature = "telemetry")]
+        if let Some(owner) = crate::device::owner() {
+            super::build_watch::recorded(owner.book(), list as usize, true, entries, geometries, watched);
+        }
         decoder.finish(native);
         span.end(native);
         Ok(())

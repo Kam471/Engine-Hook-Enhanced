@@ -64,9 +64,17 @@ class Makers(unittest.TestCase):
 
     def test_a_maker_named_in_common_code_is_refused(self):
         for line in (
-            "if crate::gpu_build::NVIDIA || crate::gpu_build::INTEL {",
-            "let slots = if gpu_build::INTEL { 8 } else { 16 };",
-            "use crate::gpu_build::{AGS, NVIDIA};",
+            "if std::ptr::eq(card, &crate::gpu_build::NVIDIA) || other {",
+            "let slots = gpu_build::INTEL.view_slots;",
+            "use crate::gpu_build::{card, NVIDIA};",
+            "use crate::gpu_build::AMD_AGS;",
+            "gpu_build::settle(&gpu_build::AMD_PLAIN);",
+            'if gpu_build::card().name == "standard" {',
+            "if crate::gpu_build::card().vendor != 0x1002 {",
+            'let intel = gpu_build::card().name.starts_with("intel");',
+            "match gpu_build::card().vendor {",
+            '#[cfg(feature = "amd")]',
+            '#[cfg(feature = "amd-plain")]',
             '#[cfg(feature = "nvidia")]',
             '#[cfg(any(feature = "nvidia", feature = "intel"))]',
             '#[cfg(not(feature="intel"))]',
@@ -76,22 +84,28 @@ class Makers(unittest.TestCase):
 
     def test_a_fact_of_the_card_and_the_other_names_pass(self):
         for line in (
-            "if crate::gpu_build::STAND_IN_TARGETS {",
-            "for row in gpu_build::NVIDIA_STAND_INS {",
-            "use crate::gpu_build::{AGS, ROOT_DATA_VOLATILE};",
+            "if crate::gpu_build::card().ags {",
+            "for row in gpu_build::card().stand_ins {",
+            "use crate::gpu_build::{AMD_VENDOR, card};",
+            "h.update(crate::gpu_build::card().name.as_bytes());",
             "Driver::Nvidia => Faults::NVIDIA,",
-            '#[cfg(feature = "amd")]',
+            '#[cfg(feature = "telemetry")]',
             "// was: if gpu_build::NVIDIA",
-            '("nvidia-device-not-nvidia", "This is the program for NVIDIA cards."),',
         ):
             self.assertEqual(self.kinds(self.COMMON, line), [], line)
 
     def test_the_facts_the_listed_files_and_the_tests_may_name_one(self):
-        line = 'if gpu_build::NVIDIA { one() }\n#[cfg(feature = "intel")]\n'
+        line = 'use crate::gpu_build::NVIDIA;\n#[cfg(feature = "intel")]\n'
         for path in (*c.MAKERS, "crates/enginehook-d3d12/src/pipeline/new_tests.rs",
                      "crates/enginehook-d3d12/src/console/pipeline_stream/tests.rs", "crates/x/tests/a.rs",
                      "crates/enginehook-adapter/src/texture/tests_live_shapes.rs"):
             self.assertEqual(self.kinds(path, line), [], path)
+
+    def test_a_test_module_may_name_one_and_the_code_before_it_not(self):
+        line = "use crate::gpu_build::NVIDIA;\n"
+        module = f"#[cfg(test)]\nmod tests {{\n    {line}}}\n"
+        self.assertEqual(self.kinds(self.COMMON, "fn f() {}\n" + module), [])
+        self.assertEqual([n for n, _, _ in c.scan(self.COMMON, line + module)], [1])
 
     def test_every_listed_file_is_there_and_names_one(self):
         for path in c.MAKERS:

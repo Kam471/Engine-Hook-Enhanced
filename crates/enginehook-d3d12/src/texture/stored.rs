@@ -149,6 +149,16 @@ impl<'a> ChainSource<'a> {
     /// converted image [`Self::convert`] makes of the range) are the same as
     /// for a whole-chain texture.
     pub fn upload_at(&self, uploader: &Uploader, host: &HostTexture, host_top: u32, first: u32, count: u32) -> Result<u64, Refusal> {
+        self.upload_as(uploader, host, host_top, first, count, crate::resource::upload::Class::Visible)
+    }
+
+    /// [`Self::upload_at`] of levels no view names before this copy's proof is
+    /// reached: no frame waits for it, and whoever asks for the proof has it sent.
+    pub fn upload_unseen(&self, uploader: &Uploader, host: &HostTexture, host_top: u32, first: u32, count: u32) -> Result<u64, Refusal> {
+        self.upload_as(uploader, host, host_top, first, count, crate::resource::upload::Class::Streamed)
+    }
+
+    fn upload_as(&self, uploader: &Uploader, host: &HostTexture, host_top: u32, first: u32, count: u32, class: crate::resource::upload::Class) -> Result<u64, Refusal> {
         self.admit_upload()?;
         self.admit_into(self.chain_subresources(), host_top, first, count)?;
         let host_first = chain_subresource(&self.plan, host_top, first);
@@ -156,7 +166,7 @@ impl<'a> ChainSource<'a> {
             return Err(TextureRefusal::Subresources.refusal());
         }
         let (footprints, rows, row_bytes, span) = copyable(uploader.device(), host.desc(), host_first, count)?;
-        let mut lease = uploader.lease_for(host.resource(), host.region(host_first, count), crate::resource::upload::Class::Visible).on(super::upload_route(host));
+        let mut lease = uploader.lease_for(host.resource(), host.region(host_first, count), class).on(super::upload_route(host));
         let mut stage = lease.alloc(span, PLACEMENT_ALIGNMENT).map_err(|_| TextureRefusal::Staging.refusal())?;
         self.detile(first, &footprints, &rows, &row_bytes, stage.bytes_mut())?;
         let record = |list: &crate::resource::upload::UploadList<'_>| record_copies(list, host, &stage, host_first, &footprints);

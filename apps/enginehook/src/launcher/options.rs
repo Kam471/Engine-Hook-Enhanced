@@ -6,30 +6,35 @@
 use std::borrow::Cow;
 
 use enginehook_host::config::file::Folder;
-use enginehook_settings::wide::WideOutput;
+use enginehook_settings::file::THREADS;
 use enginehook_settings::first_start::Undecided;
 use enginehook_settings::fixes::Fix;
-use enginehook_settings::group::{Page, State};
+use enginehook_settings::group::State;
 use enginehook_settings::knobs::KNOBS;
-use enginehook_settings::layout::{about_text, label_text, value_text};
+use enginehook_settings::layout::{help_text, label_text, value_text};
 use enginehook_settings::menu::{Action as Deed, Row, Tab};
 use enginehook_settings::menu_view::{WARNING, action_text, refused_now, unsupported_count};
 use enginehook_settings::model::{Field, InternalResolution, Settings};
 use enginehook_settings::profiles::{self, Profile, RUNNING};
+use enginehook_settings::untested;
+use enginehook_settings::wide::WideOutput;
 
-use enginehook_keys::bindings::{ACTIONS, Action};
+use enginehook_keys::bindings::{ACTIONS, About, Action, GAME_ACTIONS};
 
 use super::app::App;
-use super::pads::{CONTROLS, FULLSCREEN, PadOption};
+use super::pads::{CONTROLS, FULLSCREEN, INTRO, MOUSE_SPEED, PadOption, TEXTURES};
+use super::page_prepare::processors;
 use super::words;
 
 /// Shown in place of the help of a row that needs NVIDIA's files.
-const NO_FILES: &str = "Off: NVIDIA's files are missing. Close this window and double-click GET-FILES.cmd beside enginehook.exe";
+const NO_FILES: &str = "Off: NVIDIA's files are missing. Choose NVIDIA DLSS as the upscaler, which gets them";
 
 /// One row.
 #[derive(Clone, Copy)]
 pub(super) enum Item {
     Setting(Field),
+    /// The output size of the player's own (`wide_output`), typed or stepped.
+    OwnSize,
     Threads,
     Fix(Fix),
     Pad(&'static PadOption),
@@ -58,8 +63,8 @@ pub(super) struct Group {
 fn of_the_menu(tab: Tab, unsupported: bool) -> Vec<Item> {
     let rows = tab.rows(unsupported).into_iter();
     rows.filter_map(|row| match row {
-        // The page's note says it.
-        Row::Warning => None,
+        // The page's note says it; the achievements have a page of their own.
+        Row::Warning | Row::Achievement(_) => None,
         Row::Heading(group) => Some(Item::Heading(group.label())),
         Row::Set(field) => Some(Item::Setting(field)),
         Row::Button(deed) => Some(Item::Deed(deed)),
@@ -74,22 +79,27 @@ pub(super) fn groups(unsupported: bool) -> Vec<Group> {
     let group = |name, note: &'static str, items| Group { name, note: note.into(), warns: false, items };
     let set = |fields: &[Field]| fields.iter().map(|&f| Item::Setting(f)).collect::<Vec<_>>();
     let mut display = set(&[Field::FpsCap, Present, Internal, Field::Upscaler, RenderScale, Fsr4Model, Field::DlssModel, Field::RayReconstruction, Field::MaxRayTracing, Field::FrameGeneration, Field::FrameMaker, Field::SharpHud, Field::NeuralRendering, Field::Neural(NeuralKnob::Intensity), Field::Neural(NeuralKnob::Structure), Field::Neural(NeuralKnob::Tone), Field::Neural(NeuralKnob::Colour), Field::Neural(NeuralKnob::Scale), Field::FineHair, Field::Reflex, Field::AntiLag]);
+    display.insert(3, Item::OwnSize);
     display.push(Item::Pad(&FULLSCREEN));
     let mut game = set(&[Language, Subtitles, Field::FirstPerson, Field::FirstPersonFov, Field::SpeedLimiter, PerfOverlay, Field::OverlayCorner, Field::CounterSize, OverlayScale, Field::InterfaceLanguage]);
     game.push(Item::SkipIntro);
     let mut controls: Vec<Item> = CONTROLS.iter().map(Item::Pad).collect();
     controls.splice(0..0, set(&[Field::Rumble, Field::TriggerRumble]));
+    let keys = |actions: &[About]| actions.iter().map(|a| Item::Key(a.action)).collect::<Vec<_>>();
+    let mut all_keys = keys(GAME_ACTIONS);
+    all_keys.push(Item::Heading("EngineHook's own"));
+    all_keys.extend(keys(&ACTIONS[GAME_ACTIONS.len()..]));
     vec![
         group("Display", "The picture and how it reaches the screen", display),
-        group("Graphics", "\"Default\" leaves the choice to the game; the other values are experimental", of_the_menu(Tab::Graphics, false)),
+        Group { note: untested::heading().into(), warns: true, ..group("Graphics", "", of_the_menu(Tab::Graphics, false)) },
         Group { warns: true, ..group("Advanced", WARNING, of_the_menu(Tab::Advanced, unsupported)) },
         group("HDR", "Needs a screen with HDR on in Windows. The RenoDX rows work on the game's own HDR picture", of_the_menu(Tab::Hdr, false)),
         group("Game", "Language and subtitles win over what a save remembers", game),
         group("Controls", "Used when started from this window. The two rumble rows can be changed with F10 too", controls),
-        group("Keys", "Choose a row, then press the new key or mouse button. It replaces the first one", ACTIONS.iter().map(|a| Item::Key(a.action)).collect()),
-        group("Preparation", "The work done before the game starts", vec![Item::Threads, Item::OldShaders]),
+        group("Keys", "Choose a row, then press the new key or mouse button. It replaces the first one", all_keys),
+        group("Preparation", "The work done before the game starts", vec![Item::Pad(&TEXTURES), Item::Threads, Item::OldShaders]),
         group("Fixes", "Corrections of faults of the game itself", Fix::ALL.into_iter().map(Item::Fix).collect()),
-        group("Folders", "Changing a folder moves and deletes nothing: copy your files yourself", vec![Item::Folder(Folder::Data), Item::Folder(Folder::Cache)]),
+        group("Folders", "Changing a folder moves and deletes nothing: copy your files yourself", vec![Item::Folder(Folder::Data), Item::Folder(Folder::GameData)]),
     ]
 }
 
@@ -143,10 +153,6 @@ fn threads(most: u16, now: Option<u16>) -> Vec<Option<u16>> {
     std::iter::once(None).chain(all.into_iter().map(Some)).collect()
 }
 
-fn processors() -> u16 {
-    std::thread::available_parallelism().map_or(1, |n| n.get().min(256) as u16)
-}
-
 fn on_off(on: bool) -> String {
     if on { "On" } else { "Off" }.to_owned()
 }
@@ -198,16 +204,31 @@ fn offered(settings: &Settings, field: Field, monitor: Option<(u32, u32)>) -> Ve
 
 /// Why a row of NVIDIA's does nothing yet: its files are not beside the
 /// program. The game finds out itself; without this the launcher would show
-/// "On" for what cannot run.
+/// "On" for what cannot run. The rows that get the files when they are chosen
+/// ([`super::downloads::needed`]) are open.
 fn without_files(field: Field) -> Option<&'static str> {
-    use Field::{DlssModel, FineHair, FrameGeneration, FrameMaker, MaxRayTracing, NeuralRendering, RayReconstruction, Reflex};
-    let reconstruction = match field {
-        RayReconstruction | MaxRayTracing => true,
-        DlssModel | FrameGeneration | FrameMaker | FineHair | Field::SharpHud | NeuralRendering | Field::Neural(_) | Reflex => false,
-        _ => return None,
-    };
+    use Field::{DlssModel, FineHair, NeuralRendering, Reflex};
+    if !matches!(field, DlssModel | FineHair | Field::SharpHud | NeuralRendering | Field::Neural(_) | Reflex) {
+        return None;
+    }
     // (The tests' program has none beside it.)
-    (!cfg!(test) && enginehook_d3d12::gpu_build::NVIDIA && enginehook_d3d12::streamline::files_missing(reconstruction)).then_some(NO_FILES)
+    (!cfg!(test) && enginehook_d3d12::gpu_build::is_nvidia() && enginehook_d3d12::streamline::files_missing(false)).then_some(NO_FILES)
+}
+
+/// The settings once with each output size of the player's own that the list
+/// offers: those the title can draw, and the one in force.
+fn own_sizes(settings: &Settings, monitor: Option<(u32, u32)>) -> Vec<Settings> {
+    let with = |wide: WideOutput| Settings { wide, ..settings.clone() };
+    let offered = settings.wide.own_choices(monitor).into_iter().map(with);
+    offered.filter(|s| s.drawable() || s.wide == settings.wide).collect()
+}
+
+/// The help of the player's own size.
+fn own_size_help(settings: &Settings, monitor: Option<(u32, u32)>) -> String {
+    let larger = settings.wide.size().zip(monitor).is_some_and(|((w, h), (mw, mh))| w > mw || h > mh);
+    let larger = if larger { ". Larger than the monitor: sharper and slower" } else { "" };
+    let monitor = monitor.map_or_else(String::new, |(w, h)| format!(". Your main monitor: {w} x {h}"));
+    format!("In place of the output resolution, at the next start: any even size, such as 3840x1920. Press the row to type one{larger}{monitor}")
 }
 
 /// The value of `field` in words.
@@ -215,13 +236,22 @@ fn shown(settings: &Settings, field: Field) -> &'static str {
     if settings.undecided.has(field) { words::the_game_chooses() } else { value_text(settings, field) }
 }
 
+/// The names of the choices of `field`; a preset's says how far it was tried.
+fn named(field: Field, choices: &[Settings]) -> Vec<String> {
+    let names = choices.iter().map(|s| shown(s, field));
+    if !matches!(field, Field::Profile | Field::Preset) {
+        return names.map(str::to_owned).collect();
+    }
+    names.zip(untested::tried(field)).map(|(name, tried)| format!("{name} ({})", tried.label())).collect()
+}
+
 /// The help of the resolution, with the size the list goes by.
 fn resolution_help(settings: &Settings, monitor: Option<(u32, u32)>) -> String {
-    let about = about_text(settings, Field::Internal);
+    let about = help_text(settings, Field::Internal);
     match monitor {
         Some((w, h)) if WideOutput::offered(monitor).len() > 1 => format!("{about}. Your main monitor: {w} x {h}. Ultrawide sizes are last in the list"),
         Some((w, h)) => format!("{about}. Your main monitor: {w} x {h}"),
-        None => about.to_owned(),
+        None => about,
     }
 }
 
@@ -233,21 +263,37 @@ fn own_text(index: usize) -> Option<&'static str> {
     Some(label.strip_suffix(" (default)").unwrap_or(label))
 }
 
+/// `help`, and what the key in force of `action` does; without a key only `help`.
+fn with_key(app: &App, help: &str, action: Action, says: impl Fn(&str) -> String) -> String {
+    app.keys.first(action, &app.printed).map_or_else(|| help.to_owned(), |key| format!("{help}. {}", says(&key)))
+}
+
+/// The help of the mouse's speed, which has a key for each way.
+fn mouse_help(app: &App, help: &str) -> String {
+    let key = |action| app.keys.first(action, &app.printed);
+    match (key(Action::MouseSlower), key(Action::MouseFaster)) {
+        (Some(slower), Some(faster)) => format!("{help}. {slower} and {faster} change it in game"),
+        (Some(one), None) | (None, Some(one)) => format!("{help}. {one} changes it in game"),
+        (None, None) => help.to_owned(),
+    }
+}
+
 impl Item {
     pub fn label(self) -> &'static str {
         match self {
             Item::Setting(field) => label_text(field),
-            Item::Threads => "Conversion threads",
+            Item::OwnSize => "Custom resolution",
+            Item::Threads => THREADS.0,
             Item::Fix(fix) => fix.label(),
             Item::Pad(option) => option.label,
             Item::Key(action) => action.about().label,
-            Item::SkipIntro => "Skip intro",
+            Item::SkipIntro => INTRO.label,
             Item::Folder(Folder::Game) => "Game folder",
             Item::Folder(Folder::Data) => "Data folder",
-            Item::Folder(Folder::Cache) => "Cache folder",
+            Item::Folder(Folder::GameData) => "Game data folder",
             Item::OldShaders => "Translated shaders",
             Item::Heading(name) => name,
-            Item::Deed(deed) => action_text(deed).0,
+            Item::Deed(deed) => action_text(deed, false).0,
         }
     }
 
@@ -255,20 +301,33 @@ impl Item {
     pub fn help(self, app: &App) -> String {
         let settings = app.settings_or_default();
         match self {
-            Item::Setting(field) if settings.undecided.has(field) => words::the_game_chooses_help().to_owned(),
+            Item::Setting(field) if settings.undecided.has(field) && field != Field::LowVideoMemory => words::the_game_chooses_help().to_owned(),
             Item::Setting(Field::Internal) => resolution_help(settings, app.monitor),
-            Item::Setting(field) => about_text(settings, field).to_owned(),
-            Item::Threads => "Auto follows the PC. Fewer leave it freer and need less memory".to_owned(),
+            Item::Setting(field @ Field::PerfOverlay) => {
+                with_key(app, &help_text(settings, field), Action::PerformanceDisplay, |key| format!("{key} changes it in game"))
+            }
+            Item::Setting(field) => help_text(settings, field),
+            Item::OwnSize => own_size_help(settings, app.monitor),
+            Item::Threads => THREADS.1.to_owned(),
             Item::Fix(fix) => fix.about().join(" "),
-            Item::Pad(option) => option.help.to_owned(),
+            // It has two keys from the start: both are named.
+            Item::Pad(option) if option.key == FULLSCREEN.key => match app.keys.first(Action::FullScreen, &app.printed) {
+                Some(_) => format!("{}. In game: {}", option.help, app.keys.shown(Action::FullScreen, &app.printed)),
+                None => option.help.to_owned(),
+            },
+            Item::Pad(option) => match option.in_game {
+                Some(action) => with_key(app, option.help, action, |key| format!("{key} changes it in game")),
+                None if option.key == MOUSE_SPEED => mouse_help(app, option.help),
+                None => option.help.to_owned(),
+            },
             Item::Key(action) => app.keys.help(action),
-            Item::SkipIntro => "Goes past the opening video. Only for a start from this window".to_owned(),
-            Item::Folder(Folder::Data) => "Settings, saves, logs and, unless named below, the cache".to_owned(),
-            Item::Folder(_) => "The converted game data, about 190 GB. A fast drive is best".to_owned(),
+            Item::SkipIntro => INTRO.help.to_owned(),
+            Item::Folder(Folder::Data) => "Settings, saves, logs and, unless named below, the game data".to_owned(),
+            Item::Folder(_) => "Shaders and prepared game data, up to 190 GB when all of it is converted. A fast drive is best".to_owned(),
             Item::OldShaders => app.shaders.text(),
             Item::Heading(_) => String::new(),
-            Item::Deed(Deed::Unsupported) => format!("{} settings. {}", unsupported_count(), action_text(Deed::Unsupported).1),
-            Item::Deed(deed) => action_text(deed).1.to_owned(),
+            Item::Deed(Deed::Unsupported) => format!("{} settings. {}", unsupported_count(), action_text(Deed::Unsupported, false).1),
+            Item::Deed(deed) => action_text(deed, false).1.to_owned(),
         }
     }
 
@@ -277,12 +336,18 @@ impl Item {
         if let Item::Setting(Field::Title(index)) = self { KNOBS[index].state } else { State::Works }
     }
 
-    /// A second line under the help: the risk of an advanced row, or why it
-    /// cannot be changed here. `true`: a risk.
-    pub fn reason(self) -> Option<(bool, String)> {
+    /// A second line under the help: the risk of a row, why it cannot be
+    /// changed here, or what the card has to do with its value.
+    /// `true`: a risk.
+    pub fn reason(self, app: &App) -> Option<(bool, String)> {
+        if matches!(self, Item::Setting(Field::LowVideoMemory)) {
+            // Nothing is said until the card was looked at.
+            let memory = app.pc.as_ref()?.card_memory;
+            return Some((false, words::low_memory_card(app.settings_or_default(), memory)));
+        }
         let Item::Setting(Field::Title(index)) = self else { return None };
         let knob = &KNOBS[index];
-        let risk = knob.advanced.filter(|_| Page::of(knob) == Page::Advanced).map(|why| (true, format!("Risk: {why}")));
+        let risk = knob.risk.map(|why| (true, format!("Risk: {why}")));
         knob.state.why().map(|why| (false, why.to_owned())).or(risk)
     }
 
@@ -290,9 +355,20 @@ impl Item {
     pub fn changed(self, app: &App) -> bool {
         match self {
             Item::Setting(field) if field.of_the_title() => app.settings_or_default().changed(field),
-            Item::Key(_) | Item::Folder(_) | Item::OldShaders | Item::Heading(_) | Item::Deed(_) => false,
+            Item::Key(action) => app.keys.changed(action),
+            Item::Folder(_) | Item::OldShaders | Item::Heading(_) | Item::Deed(_) => false,
             _ => self.default_choice(app).is_some_and(|default| self.current(app) != Some(default)),
         }
+    }
+
+    /// Whether the row carries the mark "Experimental", whatever it holds.
+    pub fn experimental(self) -> bool {
+        matches!(self, Item::Setting(field) if untested::marked(field))
+    }
+
+    /// Whether it holds something that nobody tested.
+    pub fn off_tested(self, app: &App) -> bool {
+        matches!(self, Item::Setting(field) if app.settings_or_default().off_tested(field))
     }
 
     /// Why the row cannot be used now.
@@ -304,10 +380,12 @@ impl Item {
                 }
                 (option.with_keyboard && !app.pads.keyboard_on()).then(|| "Only with keyboard and mouse on".to_owned())
             }
-            Item::Key(_) => (!app.pads.keyboard_on()).then(|| "Only with keyboard and mouse on".to_owned()),
+            // The program's own keys work without keyboard and mouse in play.
+            Item::Key(action) => (!action.is_own() && !app.pads.keyboard_on()).then(|| "Only with keyboard and mouse on".to_owned()),
             Item::Folder(folder) => app.folder_locked(folder),
             Item::Setting(field) if let Some(why) = without_files(field) => Some(why.to_owned()),
             Item::Setting(field) if let Some(why) = refused_now(&app.settings_or_default(), field) => Some(why.to_owned()),
+            Item::Setting(Field::Title(index)) if let Some(why) = app.settings_or_default().idle(index) => Some(why.get().to_owned()),
             // Its reason has a line of its own.
             Item::Setting(Field::Title(_)) if matches!(self.state(), State::NoEffect(_) | State::Locked(_)) => Some(self.help(app)),
             _ => None,
@@ -318,7 +396,8 @@ impl Item {
     pub fn choices(self, app: &App) -> Vec<String> {
         let settings = app.settings_or_default();
         match self {
-            Item::Setting(field) => offered(settings, field, app.monitor).iter().map(|s| shown(s, field).to_owned()).collect(),
+            Item::Setting(field) => named(field, &offered(settings, field, app.monitor)),
+            Item::OwnSize => own_sizes(settings, app.monitor).iter().map(|s| s.wide.label().to_owned()).collect(),
             Item::Threads => {
                 let name = |n: &Option<u16>| n.map_or_else(|| "Auto".to_owned(), |n| n.to_string());
                 threads(processors(), settings.conversion_threads).iter().map(name).collect()
@@ -348,13 +427,16 @@ impl Item {
             // Its name can be older than the rows, and "Custom" is none of them.
             Item::Setting(Field::Profile) => settings.profile().and_then(|now| Profile::ALL.iter().position(|p| *p == now)),
             Item::Setting(field) => offered(settings, field, app.monitor).iter().position(|s| s == settings),
+            Item::OwnSize => own_sizes(settings, app.monitor).iter().position(|s| s == settings),
             Item::Threads => threads(processors(), settings.conversion_threads).iter().position(|n| *n == settings.conversion_threads),
             Item::Fix(fix) => Some(usize::from(settings.fixes.on(fix))),
             Item::Pad(option) => {
                 let value = Item::pad_value(option, app);
                 let known = option.choices.iter().position(|c| c.1 == value.as_deref());
-                // An older file names what is now the default of a switch.
-                known.or_else(|| (value.as_deref() == Some("1")).then(|| option.choices.iter().position(|c| *c == ("On", None)))?)
+                // An older file names what is now the default of a switch, or has the
+                // word of 31 December for Xbox pictures.
+                let old = |name, now| (value.as_deref() == Some(name)).then(|| option.choices.iter().position(|c| c.0 == now))?;
+                known.or_else(|| old("1", "On")).or_else(|| old("xbox-pad", "Xbox"))
             }
             Item::SkipIntro => Some(usize::from(app.pads.skip_intro())),
             Item::Key(_) | Item::Folder(_) | Item::OldShaders | Item::Heading(_) | Item::Deed(_) => None,
@@ -369,8 +451,10 @@ impl Item {
     pub fn value(self, app: &App) -> String {
         match self {
             Item::Setting(Field::Title(index)) if app.settings_or_default().title[index].is_none() => {
-                own_text(index).map_or_else(|| "Default".to_owned(), |own| format!("Default: {own}"))
+                let lowered = app.settings_or_default().asked(index).and_then(|level| KNOBS[index].kind.label(level));
+                lowered.or_else(|| own_text(index)).map_or_else(|| "Default".to_owned(), |own| format!("Default: {own}"))
             }
+            Item::Setting(Field::Profile | Field::Preset) if let Some(at) = self.current(app) => self.choices(app).swap_remove(at),
             Item::Setting(field) => shown(app.settings_or_default(), field).to_owned(),
             Item::Folder(folder) => app.config.as_ref().map(|c| c.folder(folder).display().to_string()).unwrap_or_default(),
             Item::Key(action) => app.keys.shown(action, &app.printed),
@@ -393,6 +477,7 @@ impl Item {
         let mut next = settings.clone();
         match self {
             Item::Setting(field) => return offered(settings, field, app.monitor).get(at).cloned(),
+            Item::OwnSize => return own_sizes(settings, app.monitor).get(at).cloned(),
             Item::Threads => next.conversion_threads = *threads(processors(), settings.conversion_threads).get(at)?,
             Item::Fix(fix) => next.fixes.set(fix, at == 1),
             Item::Pad(_) | Item::Key(_) | Item::SkipIntro | Item::Folder(_) | Item::OldShaders | Item::Heading(_) | Item::Deed(_) => return None,
@@ -420,6 +505,8 @@ impl Item {
                 }
                 offered(now, field, app.monitor).iter().position(|s| *s == wanted)
             }
+            // Off leads the list.
+            Item::OwnSize => Some(0),
             Item::Threads => threads(processors(), now.conversion_threads).iter().position(|n| *n == default.conversion_threads),
             Item::Fix(fix) => Some(usize::from(default.fixes.on(fix))),
             Item::Pad(option) => option.choices.iter().position(|c| c.1.is_none()),
@@ -515,6 +602,70 @@ mod tests {
     }
 
     #[test]
+    fn a_size_of_the_players_own_takes_the_place_of_the_output_resolution() {
+        let mut app = App::for_test();
+        app.monitor = Some((3840, 2160));
+        let own = Item::OwnSize;
+        assert_eq!((own.value(&app).as_str(), own.changed(&app)), (WideOutput::Off.label(), false));
+        assert!(own.choices(&app).contains(&"3840 x 1920".to_owned()));
+        app.settings.as_mut().unwrap().wide = WideOutput::parse("3000x1200").unwrap();
+        assert_eq!((own.value(&app).as_str(), own.changed(&app)), ("3000 x 1200", true));
+        app.settings = Ok(own.chosen(&app, own.default_choice(&app).unwrap()).unwrap());
+        assert_eq!(app.settings_or_default().wide, WideOutput::Off);
+        // 5120 wide is listed only where an upscaler renders less.
+        use enginehook_settings::model::Upscaler;
+        app.monitor = Some((5120, 1440));
+        let listed = |app: &App| own.choices(app).contains(&"5120 x 1440".to_owned());
+        app.settings = Ok(Settings { upscaler: Upscaler::Native, ..Settings::default() });
+        assert!(!listed(&app));
+        app.settings = Ok(Settings { upscaler: Upscaler::Temporal, render_scale: 67, ..Settings::default() });
+        assert!(listed(&app));
+    }
+
+    #[test]
+    fn low_video_memory_says_what_the_card_has_to_do_with_it() {
+        const GIB: u64 = 1 << 30;
+        let item = Item::Setting(Field::LowVideoMemory);
+        let mut app = App::for_test();
+        app.pc = None;
+        assert_eq!(item.reason(&app), None, "the card was not looked at yet");
+        let mut says = |choice: Option<bool>, memory: Option<u64>| {
+            app.pc = Some(crate::launcher::pc::Pc { card_memory: memory, ..Default::default() });
+            let mut settings = Settings::default();
+            if let Some(on) = choice {
+                settings = settings.choices(Field::LowVideoMemory).swap_remove(usize::from(on));
+            }
+            app.settings = Ok(settings);
+            // The help says what it does in every state, also before the first start.
+            assert_eq!(item.help(&app), help_text(app.settings_or_default(), Field::LowVideoMemory));
+            let (risk, why) = item.reason(&app).unwrap();
+            assert!(!risk);
+            why
+        };
+        // An 8 GB card tells a little less than 8 GiB.
+        let small = Some(8_176 << 20);
+        assert_eq!(says(Some(true), small), "On: this card has 8 GB.");
+        assert_eq!(says(Some(false), Some(16 * GIB)), "Off: this card has 16 GB.");
+        assert!(says(Some(false), small).contains("8 GB or less it is on at the first start, unless"));
+        assert!(says(Some(true), Some(12 * GIB)).starts_with("This card has 12 GB. With more than 8 GB"));
+        assert!(says(None, small).starts_with("The next start of the game"));
+        assert!(says(None, None).contains("could not be read"));
+    }
+
+    #[test]
+    fn a_lowered_row_shows_the_level_it_has_and_the_players_own_stays() {
+        let mirrors = Item::Setting(Field::Title(enginehook_settings::knobs::by_key("planar_reflections").unwrap()));
+        let Item::Setting(Field::Title(index)) = mirrors else { unreachable!() };
+        let mut app = App::for_test();
+        for (on, chosen, want) in [(false, None, "Default: High"), (true, None, "Default: Low"), (true, Some(1), "Medium")] {
+            let mut settings = Settings { low_video_memory: on, ..Settings::default() };
+            settings.title[index] = chosen;
+            app.settings = Ok(settings);
+            assert_eq!(mirrors.value(&app), want);
+        }
+    }
+
+    #[test]
     fn every_row_has_a_name_help_and_a_default_among_its_choices() {
         let app = App::for_test();
         for group in groups(true) {
@@ -544,6 +695,17 @@ mod tests {
         }
     }
 
+    /// `xbox-pad` was our word for the letters, before the program we stand on had one.
+    #[test]
+    fn a_file_with_our_earlier_word_for_the_letters_still_has_them() {
+        let mut app = App::for_test();
+        let item = CONTROLS.iter().find(|o| o.key == "ENGINEHOOK_PROMPTS").map(Item::Pad).unwrap();
+        for (written, name) in [(None, "Controller in use"), (Some("playstation"), "PlayStation"), (Some("xbox-keys"), "Xbox"), (Some("xbox-pad"), "Xbox")] {
+            app.pads.set("ENGINEHOOK_PROMPTS", written);
+            assert_eq!(item.current(&app).map(|at| item.choices(&app).swap_remove(at)).as_deref(), Some(name), "{written:?}");
+        }
+    }
+
     /// Both interfaces draw the settings table: a row of it is in each once.
     #[test]
     fn every_setting_of_the_table_and_every_menu_row_is_here_once() {
@@ -570,7 +732,7 @@ mod tests {
         let names = |find: &str| found(&app, find).items.iter().map(|i| i.label()).collect::<Vec<_>>();
         assert_eq!(names("local light")[0], "Local light shadows");
         assert!(names("SHADOW").len() > 5 && names("shadow lamp").len() < names("shadow").len());
-        assert!(names("fog and air").contains(&"Volumetrics lighting"), "by its topic");
+        assert!(names("light and shadows").contains(&"Volumetrics lighting"), "by its topic");
         assert!(names("frame cap").contains(&"Frame cap"), "the port's own too");
         assert!(names("no such words").is_empty());
         let every = groups(true).iter().flat_map(|g| &g.items).filter(|i| !matches!(i, Item::Heading(_) | Item::Deed(_))).count();

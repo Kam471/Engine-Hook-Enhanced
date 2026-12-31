@@ -280,8 +280,25 @@ pub fn place_current(work: Work) -> Option<u8> {
     Some(logical)
 }
 
+/// One logical processor with its CPU set's own number, of any group.
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Set {
+    pub id: u32,
+    pub group: u16,
+    pub cpu: Cpu,
+}
+
+/// The title's masks are single-group (64 processors at most), so only group 0
+/// can be named by them.
 #[cfg(windows)]
 fn host_cpus() -> Option<Vec<Cpu>> {
+    Some(host_sets()?.into_iter().filter(|set| set.group == 0).map(|set| set.cpu).collect())
+}
+
+/// Every processor of the host, as the OS lists its CPU sets.
+#[cfg(windows)]
+pub(crate) fn host_sets() -> Option<Vec<Set>> {
     use windows_sys::Win32::System::SystemInformation::{
         GetSystemCpuSetInformation, SYSTEM_CPU_SET_INFORMATION,
     };
@@ -304,11 +321,11 @@ fn host_cpus() -> Option<Vec<Cpu>> {
     if ok == 0 {
         tracing::warn!(
             error = %std::io::Error::last_os_error(),
-            "GetSystemCpuSetInformation failed: title masks pass through unchanged and our threads are not placed"
+            "GetSystemCpuSetInformation failed: title masks pass through unchanged, our threads are not placed and the conversion is held to no processors"
         );
         return None;
     }
-    let mut cpus = Vec::new();
+    let mut sets = Vec::new();
     let mut at = 0usize;
     while at + size_of::<SYSTEM_CPU_SET_INFORMATION>() <= bytes as usize {
         let info = unsafe {
@@ -322,19 +339,16 @@ fn host_cpus() -> Option<Vec<Cpu>> {
             break;
         }
         let set = unsafe { &info.Anonymous.CpuSet };
-        // The title's masks are single-group (64 processors at most), so only
-        // group 0 can be named by them.
-        if set.Group == 0 {
-            cpus.push(Cpu {
-                logical: set.LogicalProcessorIndex,
-                core: set.CoreIndex,
-                cache: set.LastLevelCacheIndex,
-                class: set.EfficiencyClass,
-            });
-        }
+        let cpu = Cpu {
+            logical: set.LogicalProcessorIndex,
+            core: set.CoreIndex,
+            cache: set.LastLevelCacheIndex,
+            class: set.EfficiencyClass,
+        };
+        sets.push(Set { id: set.Id, group: set.Group, cpu });
         at += info.Size as usize;
     }
-    Some(cpus)
+    Some(sets)
 }
 
 #[cfg(test)]

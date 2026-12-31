@@ -32,7 +32,6 @@ zlib-rs.workspace = true
 # One-shot inflate of zlib DirectStorage reads into their known-size destination.
 libdeflater.workspace = true
 # LZ4 block decode of re-encoded archive pieces, LZ4-HC encode at their conversion.
-lz4-sys.workspace = true
 # The RPF9 key facts table and its window digests.
 serde.workspace = true
 toml.workspace = true
@@ -62,11 +61,9 @@ features = [
 ]
 
 [features]
-# The device through AMD GPU Services; without it the standard flavour
-# (docs/building.md, "Build flavours").
-amd = ["enginehook-d3d12/amd"]
-nvidia = ["enginehook-d3d12/nvidia"]
+# As in the app's manifest.
 intel = ["enginehook-d3d12/intel"]
+amd-plain = ["enginehook-d3d12/amd-plain"]
 # Measuring build (the app's `telemetry`): the counters of this crate that
 # need their own code, e.g. `content_source` (where copied content comes from)
 # and `cull_count` (what the title's meshlet culling keeps).

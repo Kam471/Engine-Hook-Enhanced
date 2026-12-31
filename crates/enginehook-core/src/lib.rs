@@ -9,6 +9,8 @@
 //!   and the engine's streaming getters read.
 //! - [`pipelines`]: what names a pipeline: the [`pipelines::Recipe`] of what
 //!   the engine asked for and the [`pipelines::Form`] the backend makes of it.
+//! - [`title_loads`]: what the title's per-frame texture job asks for and what
+//!   it finds no room for.
 //! - [`timeline`]: the order in which the work of several queues is handed to
 //!   the host, with the title's labels as points on the queues' clocks.
 //!
@@ -23,3 +25,4 @@ pub mod pipelines;
 pub mod point;
 pub mod resources;
 pub mod timeline;
+pub mod title_loads;

@@ -263,7 +263,7 @@ fn the_program() {
     let missing = place.home.join("Giochi di Zelmira").join("gioco").join("game.exe");
     let missing = missing.to_str().unwrap();
     let runs: [(&[&str], &str); 6] = [
-        (&["config"], "cache_dir   : <cache>"),
+        (&["config"], "game_data   : <data>"),
         (&["play", missing], "no <user>/game.exe"),
         (&["play", ELSEWHERE], "no <path>/nota.txt"),
         (&["inspect", missing], "<user>/game.exe"),
@@ -350,14 +350,22 @@ const UNFILTERED: &[(&str, &str)] = &[
     ("settings/src/file.rs", "the settings, read back"),
     ("host/src/config_file.rs", "enginehook.toml: the folders the player chose, read back"),
     ("app/src/launcher/pads.rs", "the controller options, read back"),
+    ("mods/src/lib.rs", "a copy of the player's own list of the mods that cannot be read, kept beside the new one"),
+    ("app/src/code_mods/consent.rs", "the mods with code the player allowed: names and hashes, sealed by Windows, read back"),
     ("keys/src/bindings.rs", "the keys file: action and key names, read back"),
     ("app/src/launcher/window.rs", "the folder shown in the launcher's own field"),
+    ("app/src/launcher/downloads.rs", "the download's script, fixed text, for the time it runs"),
+    ("app/src/shader_heap.rs", "the driver setting the player said no to, a number"),
+    ("app/src/start_from.rs", "the folder the player named in start-from.txt, read back"),
+    ("app/src/vicehook/hotkeys.rs", "names of keys in the add-ons' own settings files, and a fixed line"),
     ("app/src/launcher/mod.rs", "an error shown to the player on the screen"),
     ("app/src/processor.rs", "a fixed sentence"),
     ("app/src/developer_mode.rs", "fixed sentences"),
     ("d3d12/src/streamline.rs", "the MFG Unlocker's settings: a fixed text"),
+    ("app/src/moved.rs", "a fixed sentence"),
     ("saves/src/store.rs", "saves"),
     ("saves/src/copies.rs", "copies of saves; this program's version, read back"),
+    ("hle/src/modules/achievements/store.rs", "the achievements: numbers, percentages and times, read back"),
     ("mods/src/held.rs", "the ids of the mods of the last start, read back"),
     ("mods/src/order.rs", "the player's order of the mods, read back"),
     // Not text.
@@ -369,6 +377,7 @@ const UNFILTERED: &[(&str, &str)] = &[
     // Windows, not files.
     ("hle/src/modules/kernel/process.rs", "receives the title's debug text and logs it"),
     ("hle/src/modules/xgameui.rs", "the title's own error dialog"),
+    ("app/src/progress/load/counters.rs", "a drive opened for its counters alone, with neither read nor write access"),
 ];
 
 /// A writer of text that does not go through the filter needs a line in

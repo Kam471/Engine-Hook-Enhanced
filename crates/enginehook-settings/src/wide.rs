@@ -30,6 +30,31 @@ pub enum WideOutput {
     Custom(u16, u16),
 }
 
+/// Why a size is not one the title can be given. After EngineHook Revamped 0.1.4
+/// (GPL-3.0-or-later).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WrongSize {
+    /// Not a width, an `x` and a height.
+    Unreadable,
+    Odd,
+    TooSmall,
+    TooLarge,
+    /// So wide that the interface would not fit a texture.
+    Wide,
+}
+
+impl WrongSize {
+    pub const fn text(self) -> &'static str {
+        match self {
+            WrongSize::Unreadable => "write a width and a height, such as 3840x1920",
+            WrongSize::Odd => "the width and the height must be even numbers",
+            WrongSize::TooSmall => "640x360 is the smallest size",
+            WrongSize::TooLarge => "7680x2880 is the largest size",
+            WrongSize::Wide => "it is too wide for its height",
+        }
+    }
+}
+
 impl WideOutput {
     /// Off first, then by shape (21:9, 32:10, 12:5, 32:9) and size.
     pub const ALL: [WideOutput; 8] = [
@@ -75,16 +100,34 @@ impl WideOutput {
     /// The file's value: one of the list, or a size of the player's own. An odd
     /// side, or one no part of the renderer was made for, is refused. The height
     /// ends at 2880, the tallest output of `internal_resolution`.
-    pub fn parse(text: &str) -> Option<WideOutput> {
-        if let Some(known) = Self::ALL.into_iter().find(|v| v.key() == text) {
-            return Some(known);
+    pub fn parse(text: &str) -> Result<WideOutput, WrongSize> {
+        let text = text.trim();
+        if text.eq_ignore_ascii_case("off") {
+            return Ok(WideOutput::Off);
         }
-        let (w, h) = text.split_once(['x', 'X'])?;
-        let (w, h): (u16, u16) = (w.trim().parse().ok()?, h.trim().parse().ok()?);
-        let fits = (640..=7680).contains(&w) && (360..=2880).contains(&h) && w % 2 == 0 && h % 2 == 0;
-        // The interface's plane is as tall as the title's own and of the output's
-        // shape: past this it is wider than a texture can be.
-        (fits && u32::from(w) * 9 <= u32::from(h) * 64).then_some(WideOutput::Custom(w, h))
+        let side = |side: &str| {
+            let side = side.trim();
+            let digits = (1..=5).contains(&side.len()) && side.bytes().all(|b| b.is_ascii_digit());
+            if digits { side.parse::<u32>().map_err(|_| WrongSize::Unreadable) } else { Err(WrongSize::Unreadable) }
+        };
+        let (width, height) = text.split_once(['x', 'X']).ok_or(WrongSize::Unreadable)?;
+        let (w, h) = (side(width)?, side(height)?);
+        if let Some(known) = Self::ALL.into_iter().find(|v| v.size() == Some((w, h))) {
+            return Ok(known);
+        }
+        if w % 2 != 0 || h % 2 != 0 {
+            Err(WrongSize::Odd)
+        } else if w < 640 || h < 360 {
+            Err(WrongSize::TooSmall)
+        } else if w > 7680 || h > 2880 {
+            Err(WrongSize::TooLarge)
+        } else if w * 9 > h * 64 {
+            // The interface's plane is as tall as the title's own and of the output's
+            // shape: past this it is wider than a texture can be.
+            Err(WrongSize::Wide)
+        } else {
+            Ok(WideOutput::Custom(w as u16, h as u16))
+        }
     }
 
     pub fn label(self) -> &'static str {
@@ -113,6 +156,22 @@ impl WideOutput {
         Self::ALL.into_iter().filter(fits).collect()
     }
 
+    /// The choices of the player's own size: off, the monitor's own size when no
+    /// size of `internal_resolution` has its shape, the usual sizes that fit it (on
+    /// a monitor of another shape with black bars), and `self`.
+    pub fn own_choices(self, monitor: Option<(u32, u32)>) -> Vec<WideOutput> {
+        let own = monitor.filter(|(w, h)| w * 9 != h * 16).and_then(|(w, h)| WideOutput::parse(&format!("{w}x{h}")).ok());
+        let fits = |v: &WideOutput| v.size().zip(monitor).is_some_and(|((w, h), (mw, mh))| w <= mw && h <= mh);
+        let usual = [WideOutput::Custom(3840, 1920)].into_iter().chain(Self::ALL).filter(fits);
+        let mut all = vec![WideOutput::Off];
+        for one in own.into_iter().chain(usual).chain([self]) {
+            if !all.contains(&one) {
+                all.push(one);
+            }
+        }
+        all
+    }
+
     /// The wide size that is exactly the monitor's, else off.
     pub fn of_monitor(monitor: Option<(u32, u32)>) -> WideOutput {
         Self::ALL.into_iter().find(|v| v.size().is_some() && v.size() == monitor).unwrap_or(WideOutput::Off)
@@ -124,6 +183,36 @@ mod tests {
     use super::*;
     use crate::file;
     use crate::model::{Field, InternalResolution, Settings, Upscaler};
+
+    #[test]
+    fn a_size_that_cannot_be_used_says_why() {
+        for (text, why) in [
+            ("", WrongSize::Unreadable),
+            ("3840", WrongSize::Unreadable),
+            ("-3840x1920", WrongSize::Unreadable),
+            ("3840x1920x2", WrongSize::Unreadable),
+            ("99999999999x2", WrongSize::Unreadable),
+            ("3841x1920", WrongSize::Odd),
+            ("0x0", WrongSize::TooSmall),
+            ("7682x2160", WrongSize::TooLarge),
+            ("7680x360", WrongSize::Wide),
+        ] {
+            assert_eq!(WideOutput::parse(text), Err(why), "{text}");
+        }
+        assert_eq!(WideOutput::parse(" 3840 X 1920 "), Ok(WideOutput::Custom(3840, 1920)));
+        assert_eq!(WideOutput::parse("3440x1440"), Ok(WideOutput::W3440x1440));
+        let refused = file::parse("fps_cap = 60\nwide_output = 3841x2400").unwrap_err();
+        assert!(refused.told().contains("cannot be 3841x2400") && refused.told().contains("WIDTHxHEIGHT in even numbers"), "{}", refused.told());
+    }
+
+    #[test]
+    fn a_monitor_is_offered_its_own_size_and_the_usual_ones_that_fit_it() {
+        let offered = |now: WideOutput, monitor| now.own_choices(monitor).into_iter().map(WideOutput::key).collect::<Vec<_>>();
+        assert_eq!(offered(WideOutput::Off, Some((2880, 1200))), ["off", "2880x1200", "2560x1080"]);
+        assert_eq!(offered(WideOutput::Off, Some((2560, 1440))), ["off", "2560x1080"]);
+        assert_eq!(offered(WideOutput::Custom(3000, 1000), Some((1920, 1200))), ["off", "1920x1200", "3000x1000"]);
+        assert_eq!(offered(WideOutput::Off, None), ["off"]);
+    }
 
     #[test]
     fn a_wide_monitor_is_offered_the_wide_sizes_that_fit_it() {
@@ -193,7 +282,7 @@ mod tests {
             assert_eq!((read.wide.size(), read.output_size()), (Some(size), size));
             assert_eq!(file::parse(&file::render(&read)).as_ref(), Ok(&read), "written and read back");
         }
-        assert_eq!(WideOutput::parse("3440x1440"), Some(WideOutput::W3440x1440), "a size of the list stays that one");
+        assert_eq!(WideOutput::parse("3440x1440"), Ok(WideOutput::W3440x1440), "a size of the list stays that one");
         assert_eq!(WideOutput::Custom(2560, 1600).label(), "2560 x 1600");
     }
 

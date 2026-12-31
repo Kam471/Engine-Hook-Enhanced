@@ -81,6 +81,20 @@ pub(in crate::pipeline::prepare::precreate) fn looked_at(list: &ShippedList) -> 
     }
 }
 
+/// Writes down that draws on another PC used the variants `drawn` of the list `held`,
+/// [`BEFORE`] days ago.
+pub(in crate::pipeline::prepare::precreate) fn drawn_elsewhere(writer: &Writer, held: &[Record], drawn: &[Record]) {
+    // A use is under the key the list has the variant by, which is another
+    // one when a build of another flavour recorded it.
+    let own = flavour::Roots::of(held);
+    let keys: HashMap<Id, u128> = held.iter().rev().map(|record| (own.id(record), record.id().key())).collect();
+    let day = today().saturating_sub(BEFORE);
+    for record in drawn {
+        let key = keys.get(&own.id(record)).copied().unwrap_or_else(|| record.id().key());
+        writer.used_on(key, record.form() as u8, day);
+    }
+}
+
 impl Looked<'_> {
     /// The mark of the finished join.
     pub(in crate::pipeline::prepare::precreate) fn mark(&self) -> String {
@@ -107,15 +121,7 @@ impl Looked<'_> {
         let before = held.records.len();
         held.records = merge::union(std::mem::take(&mut held.records), records).0;
         let added = stored::add(writer, &held.records[before..], &[]);
-        // A use is under the key the list has the variant by, which is another
-        // one when a build of another flavour recorded it.
-        let own = flavour::Roots::of(&held.records);
-        let keys: HashMap<Id, u128> = held.records.iter().rev().map(|record| (own.id(record), record.id().key())).collect();
-        let day = today().saturating_sub(BEFORE);
-        for record in &drawn {
-            let key = keys.get(&own.id(record)).copied().unwrap_or_else(|| record.id().key());
-            writer.used_on(key, record.form() as u8, day);
-        }
+        drawn_elsewhere(writer, &held.records, &drawn);
         tracing::info!(listed, added, drawn = drawn.len(), "pipeline: the list this version brings is joined");
         Some(added)
     }

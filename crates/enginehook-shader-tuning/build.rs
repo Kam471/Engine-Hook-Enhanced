@@ -7,7 +7,6 @@
 //! another file of this crate fails the build, and so does code in a list.
 
 #[path = "../enginehook-cache/build_strip.rs"]
-#[allow(dead_code, reason = "shared; the marks of the flavours are the host's")]
 mod strip;
 
 use std::path::Path;

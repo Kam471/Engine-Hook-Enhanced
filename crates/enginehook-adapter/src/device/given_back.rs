@@ -33,7 +33,11 @@ struct Live {
 /// The registered report (`enginehook_d3d12::removal::set_given_back`).
 pub(super) fn report(window_ms: u64) -> Vec<String> {
     let Some(owner) = super::owner() else { return Vec::new() };
-    lines(owner.book(), |view| view.host.measure(view.plan), enginehook_contract::progress::now_ms(), window_ms)
+    let told = lines(owner.book(), |view| view.host.measure(view.plan), enginehook_contract::progress::now_ms(), window_ms);
+    // Which build the fault address belongs to, ahead of the long list.
+    #[cfg(feature = "telemetry")]
+    let told = crate::xdxr::build_watch::lines().into_iter().chain(told).collect();
+    told
 }
 
 fn lines<B: Backend>(

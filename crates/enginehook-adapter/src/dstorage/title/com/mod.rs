@@ -34,7 +34,7 @@ pub use file::{File, our_file};
 pub(super) use file::FILE_CLOSED;
 pub use queue::{Command, Queue};
 pub(super) use queue::release;
-pub(in crate::dstorage) use queue::{drop_reads, push_loaded};
+pub(in crate::dstorage) use queue::{drop_reads, push_coming, push_loaded};
 pub(super) use status::passed_seen;
 pub use status::{Probe, Status, set_probe};
 

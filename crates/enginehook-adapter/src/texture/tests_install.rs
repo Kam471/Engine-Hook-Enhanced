@@ -66,6 +66,7 @@ fn the_rows_parse_and_carry_the_contract_bytes() {
             + super::install::DESCRIPTOR_SITES
             + 2 * super::install::RAMP_SITES
             + super::install::SWIZZLE_SITES
+            + super::install::UNREAD_PAIR_SITES
             + 3 * super::install::QUERY_RECORD_SITES
             + super::install::LATEST_SITES
             + super::install::LATEST_PAIR_SITES
@@ -470,6 +471,36 @@ fn another_image_or_a_missing_row_refuses_whole() {
 }
 
 #[test]
+fn the_unread_pair_row_jumps_past_both_creates_and_refuses_other_bytes() {
+    const NAME: &str = "unread_half_size_pair_141edb000";
+    /// The instruction after the second create.
+    const AFTER: usize = 0x1edb150;
+    let table = table();
+    let row = table.entry(NAME).unwrap();
+    assert_eq!(decode(row).unwrap().form, Form::UnreadPairSkip);
+    let new = super::install::UNREAD_PAIR_SKIP;
+    assert_eq!(new.len(), row.bytes.len());
+    assert_eq!(new[..3], [0x31, 0xc0, 0xe9], "xor eax, eax; jmp rel32");
+    let jump = i32::from_le_bytes(new[3..].try_into().unwrap());
+    assert_eq!(row.rva.unwrap() as usize + new.len() + jump as usize, AFTER);
+
+    let mut other = table.clone();
+    let at = other.sites.iter().position(|r| r.name == NAME).unwrap();
+    other.sites[at].bytes[1] = 0x88;
+    assert_eq!(decode(&other.sites[at]).err().map(|r| r.name()), Some("texture-site-row"));
+
+    let image = FakeImage::new(&table);
+    // SAFETY: inside the allocation.
+    unsafe { ((image.base + row.rva.unwrap() as usize + 1) as *mut u8).write(0x88) };
+    let before = image.bytes().to_vec();
+    assert_eq!(install_table(&table, image.base, &table.image).unwrap_err().name(), "texture-site-bytes");
+    let mut short = table.clone();
+    short.sites.remove(at);
+    assert_eq!(install_table(&short, image.base, &short.image).unwrap_err().name(), "texture-site-row");
+    assert_eq!(image.bytes(), &before[..], "no site was patched");
+}
+
+#[test]
 fn install_patches_exactly_the_rows() {
     let table = table();
     let image = FakeImage::new(&table);
@@ -488,6 +519,8 @@ fn install_patches_exactly_the_rows() {
         assert_ne!(new, &row.bytes[..], "{} was patched", row.name);
         if row.name == "descriptor_computers_linear_142e7a650" {
             assert_eq!(new, &[0x41, 0xb5, 0x00, 0x90, 0x49, 0xc1, 0xe7, 0x04], "the selector load is 0");
+        } else if row.name == "unread_half_size_pair_141edb000" {
+            assert_eq!(new, &super::install::UNREAD_PAIR_SKIP, "null, then the jump");
         } else {
             assert!(matches!(new[0], 0xE8 | 0xE9 | 0x0F), "{}: a call, jump or no-op", row.name);
         }

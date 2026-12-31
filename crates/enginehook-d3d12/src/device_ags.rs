@@ -4,9 +4,9 @@
 //! (`v_min3/med3/max3_f32` as one instruction each). AMD
 //! documents the extension as enabled on a device made by
 //! `agsDriverExtensionsDX12_CreateDevice`, so every hardware device is made
-//! there; the product targets AMD only. Compiled with the feature `amd`
-//! (without it: `device_standard.rs`). A host that cannot give that device
-//! is a named refusal at [`super::open`] (`ags-*`, `ags-device-not-amd`),
+//! there on a card whose column says so ([`crate::gpu_build::Card::ags`]; the
+//! others: `device_standard.rs`). A host that cannot give that device
+//! is a named refusal at [`super::open`] (`ags-*`),
 //! never a plain device: there is no other path. The explicit software
 //! request (WARP, tests) has no AGS and translates without the intrinsics.
 //!
@@ -51,14 +51,17 @@ fn app_name() -> std::result::Result<String, &'static str> {
     Ok(crate::ags::APP_NAME_TESTS.to_owned())
 }
 
-/// Creates the device on `adapter` (vendor `vendor`) through AGS at `level`,
+/// Loads the runtime and asks it to start, once per process, before any device:
+/// what says whether this driver has AGS ([`super::recognise`]).
+pub(super) fn ready() -> std::result::Result<(), crate::ags::Refusal> {
+    crate::ags::ready(&library())
+}
+
+/// Creates the device on `adapter` through AGS at `level`,
 /// with the AGS extension bits the driver reported (possibly none: each bit
 /// only chooses the translator's intrinsic or plain form).
-pub(super) fn create(adapter: &IDXGIAdapter1, vendor: u32, level: D3D_FEATURE_LEVEL) -> Result<(ID3D12Device, u32)> {
+pub(super) fn create(adapter: &IDXGIAdapter1, level: D3D_FEATURE_LEVEL) -> Result<(ID3D12Device, u32)> {
     let refuse = |shape: &'static str| Error::Unsupported { step: Step::DeviceCreation, shape };
-    if let Some(shape) = crate::gpu_build::refusal(vendor) {
-        return Err(refuse(shape));
-    }
     let library = library();
     let name = app_name().map_err(refuse)?;
     tracing::info!(app_name = %name, "device open starts: the driver walks its shader cache, this may take seconds");
@@ -77,7 +80,7 @@ pub(super) fn create(adapter: &IDXGIAdapter1, vendor: u32, level: D3D_FEATURE_LE
             Ok((made.device, made.extensions))
         }
         Err(refusal) => {
-            tracing::error!(open_ms, ?refusal, library = %library.display(), "AGS gave no device");
+            tracing::error!(open_ms, ?refusal, library = %library.display(), "AGS gave no device: install the newest AMD driver, or this one again (its version is in the start line)");
             Err(refuse(refusal.name()))
         }
     }
@@ -91,29 +94,32 @@ mod tests {
     /// required for the device itself.
     #[test]
     fn the_intrinsics_follow_the_ags_device() {
-        use crate::ags::bits::INTRINSICS16;
-        let adapter = |software: bool, vendor: u32| super::super::AdapterInfo {
-            luid: 0,
-            name: String::new(),
-            dedicated_video_memory: 0,
-            software,
-            vendor,
-        };
-        assert!(adapter(false, 0x1002).through_ags());
-        assert!(!adapter(true, 0x1414).through_ags());
-        let cases = [
-            // software, vendor, extensions reported, (AMD, intrinsics)
-            (false, 0x1002, 0, (true, false)),
-            (false, 0x1002, INTRINSICS16, (true, true)),
-            (false, 0x1002, !INTRINSICS16, (true, false)),
-            (true, 0x1002, u32::MAX, (true, false)),
-            (true, 0x1414, 0, (false, false)),
-            (false, 0x10de, u32::MAX, (false, false)),
-        ];
-        for (software, vendor, extensions, want) in cases {
-            let a = adapter(software, vendor);
-            let got = crate::pipeline::host_forms(a.vendor, a.through_ags(), extensions);
-            assert_eq!(got, want, "software {software}, vendor {vendor:#x}, extensions {extensions:#x}");
-        }
+        crate::gpu_build::with_each_card(|card| {
+            use crate::ags::bits::INTRINSICS16;
+            let adapter = |software: bool, vendor: u32| super::super::AdapterInfo {
+                luid: 0,
+                name: String::new(),
+                dedicated_video_memory: 0,
+                software,
+                vendor,
+            };
+            assert_eq!(adapter(false, 0x1002).through_ags(), card.ags);
+            assert!(!adapter(true, 0x1414).through_ags());
+            let cases = [
+                // software, vendor, extensions reported, (AMD, intrinsics)
+                (false, 0x1002, 0, (true, false)),
+                (false, 0x1002, INTRINSICS16, (true, true)),
+                (false, 0x1002, !INTRINSICS16, (true, false)),
+                (true, 0x1002, u32::MAX, (true, false)),
+                (true, 0x1414, 0, (false, false)),
+                (false, 0x10de, u32::MAX, (false, false)),
+            ];
+            for (software, vendor, extensions, want) in cases {
+                let a = adapter(software, vendor);
+                let got = crate::pipeline::host_forms(a.vendor, a.through_ags(), extensions);
+                let want = (want.0, want.1 && card.ags);
+                assert_eq!(got, want, "software {software}, vendor {vendor:#x}, extensions {extensions:#x}");
+            }
+        });
     }
 }

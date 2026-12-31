@@ -13,7 +13,7 @@ mod probes;
 mod prompts;
 
 #[cfg(windows)]
-pub(crate) use archives::{archive_check_off, damaged_archives, file_check_off, missing_archives};
+pub(crate) use archives::{archive_check_off, damaged_archives, file_check_off, has, missing_archives};
 #[cfg(windows)]
 use archives::{check_archives, check_package_files, check_startup_archive};
 #[cfg(windows)]
@@ -36,6 +36,24 @@ pub(crate) fn known_build(hash: &str) -> Result<&'static enginehook_game::KnownB
     })
 }
 
+/// The files the build `hash` needs that are not in `title_dir`, by their names there.
+pub(crate) fn missing_files(title_dir: &Path, hash: &str) -> Vec<String> {
+    let Some(build) = enginehook_game::identify(hash) else { return Vec::new() };
+    let archives = missing_archives(title_dir, build.archives).into_iter().map(|(name, _)| name);
+    archives.chain(enginehook_game::check_package(build, title_dir).missing.iter().map(|f| f.path.to_owned())).collect()
+}
+
+/// Writes the keys file and the options file where they are not there or lack
+/// something, and reads the keys. With the settings file, which the card's answer
+/// waits for (`prepare::boot`), these are all that a player changes by hand: they are
+/// there after any start of the game. One that cannot be written is no stop.
+#[cfg(windows)]
+fn keys_and_options(cfg: &enginehook_host::Config) {
+    enginehook_hle::modules::gameinput::follow_bindings(cfg.settings_dir().join(layout::KEYS));
+    if let Err(error) = crate::launcher::complete_options(cfg) {
+        tracing::warn!("{} could not be written: {error:#}", layout::LAUNCHER_SETTINGS);
+    }
+}
 
 fn title_executable(given: &Path) -> Result<std::path::PathBuf> {
     if !given.is_dir() {
@@ -92,6 +110,7 @@ pub fn run(
     // (`seam=watchdog`) with every thread's stack, our waits and the book.
     #[cfg(windows)]
     enginehook_loader::register_stall_report();
+    enginehook_loader::log_driver_faults();
     if execute {
         // The stall screen PNG goes beside the run log.
         if let Some(dir) = enginehook_host::logging::log_dir() {
@@ -127,6 +146,8 @@ pub fn run(
     let original = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
     if execute {
         crate::play::check_build()?;
+        // Before anything asks what the card is like.
+        enginehook_adapter::device::recognise_or_stop();
     }
     let original_size = original.len() as u64;
     let prepared = enginehook_loader::prepare(&original)?;
@@ -136,13 +157,14 @@ pub fn run(
         sha256: String::new(),
         size: Some(original_size),
     };
+    let taken_out = |title_dir: &Path| anyhow::Ok(crate::rest::taken_out(&cfg.game_data_subdir(layout::ASSETS)?, title_dir));
     let build = if execute { Some(known_build(&hash)?) } else { enginehook_game::identify(&hash) };
     match build {
         Some(build) => {
             println!("build          {} ({hash})", build.label);
             if execute {
                 let title_dir = exe.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
-                check_archives(title_dir, build.archives)?;
+                check_archives(title_dir, build.archives, &taken_out(title_dir)?)?;
                 check_startup_archive(&title_dir.join(build.startup_archive))?;
             }
         }
@@ -151,7 +173,7 @@ pub fn run(
     if let Some(build) = build {
         let skip = file_check_off().then_some("1");
         let title_dir = exe.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
-        check_package_files(build, title_dir, execute, skip)?;
+        check_package_files(build, title_dir, execute, skip, &taken_out(title_dir)?)?;
     }
     #[cfg(all(windows, feature = "diagnostics"))]
     let prepared = {
@@ -160,7 +182,7 @@ pub fn run(
         patched
     };
 
-    let images = cfg.cache_subdir(layout::IMAGES)?;
+    let images = cfg.game_data_subdir(layout::ASSETS)?.join(layout::PROGRAM);
     // Before the title is mapped: its library writes the entry point of a
     // title that is there already.
     #[cfg(all(windows, feature = "camera-bench"))]
@@ -197,10 +219,15 @@ pub fn run(
     );
     enginehook_hle::modules::files::mount_at('G', title_dir);
     enginehook_hle::modules::files::protect(title_dir);
-    let temp = cfg.cache_subdir(layout::TEMP)?.join(&id);
+    {
+        use enginehook_adapter::dstorage::taken_out::{is, is_listed};
+        enginehook_hle::modules::files::taken_out_by(enginehook_hle::modules::files::TakenOut { file: is, listed: is_listed });
+    }
+    let temp = cfg.game_data_subdir(layout::TEMP)?.join(&id);
     std::fs::create_dir_all(&temp).with_context(|| format!("creating {}", temp.display()))?;
     enginehook_hle::modules::files::mount_at('T', &temp);
     crate::native_host::mount_title_drives(title_dir.to_path_buf(), temp.clone());
+    enginehook_hle::modules::achievements::keep_in(&cfg.data_dir, title.id, crate::ACHIEVEMENTS);
     enginehook_hle::runtime::set_title(enginehook_hle::runtime::Title { storage, ..title });
     #[cfg(feature = "diagnostics")]
     if let Some(label) = std::env::var("ENGINEHOOK_SAVE_PROBE")
@@ -266,7 +293,7 @@ pub fn run(
     show(&exe_name, image.bind_imports(&with_dlls, policy)?);
     #[cfg(windows)]
     if execute {
-        enginehook_hle::modules::gameinput::follow_bindings(cfg.data_dir.join(layout::KEYS));
+        keys_and_options(&cfg);
         live_prompts(&image, build);
     }
     #[cfg(all(windows, feature = "diagnostics"))]
@@ -341,8 +368,8 @@ pub fn run(
     // executes a site yet. A refusal stops the boot by name.
     #[cfg(windows)]
     {
-        let cache = cfg.cache_subdir(layout::CONVERTED)?;
-        if let Err(refusal) = enginehook_adapter::title_settings::overlay::start(&cfg.data_dir) {
+        let cache = cfg.game_data()?;
+        if let Err(refusal) = enginehook_adapter::title_settings::overlay::start(&cfg.settings_dir()) {
             enginehook_contract::refusal::stop("settings/start", refusal);
         }
         crate::frame_log::install(cfg.logs()?);
@@ -362,8 +389,17 @@ pub fn run(
             enginehook_contract::refusal::stop("boot/install", refusal);
         }
         title_controls();
+        enginehook_hle::modules::achievements::tell(enginehook_hle::modules::achievements::Listener {
+            found: enginehook_adapter::achievement_origin::found_in_a_save,
+            told: |unlock| enginehook_adapter::title_settings::unlocked::tell(unlock.id, unlock.found),
+        });
+        enginehook_settings::hub::achievements_from(crate::unlocked::standings);
         // A photo the player deletes in the phone's gallery: its picture file follows.
         enginehook_adapter::photo_delete::tell(enginehook_saves::photos::player_deleted);
+        // Exit Game in the pause menu ends the title as the window's close button does.
+        enginehook_adapter::exit_game::tell(|| enginehook_hle::modules::lifecycle::player_leaves("Exit Game in the pause menu"));
+        // Both ways out wait for a save the title is still making.
+        enginehook_hle::modules::lifecycle::before_player_leaves(enginehook_adapter::title_saves::finish);
         if let Some(flight) = flight {
             flight.install(image.base(), &observed);
         }
@@ -380,6 +416,9 @@ pub fn run(
     crate::vicehook::hand_over();
     #[cfg(windows)]
     crate::vise::hand_over(image.base(), image.info().size_of_image, exe, title_dir);
+    // Code that is not ours comes last: our checks saw the title as it is.
+    #[cfg(windows)]
+    crate::code_mods::load();
     let main = unsafe { Arc::new(image).spawn_main(dlls)? };
     let code = main
         .join()

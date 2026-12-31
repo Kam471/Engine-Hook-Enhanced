@@ -384,7 +384,7 @@ fn a_proof_is_reached_by_its_own_producers_alone() {
 }
 
 /// 128x128 RGBA8, one mip: 64 KiB of rows at the footprint's own pitch.
-fn texture_128(device: &ID3D12Device) -> ID3D12Resource {
+pub(super) fn texture_128(device: &ID3D12Device) -> ID3D12Resource {
     use windows::Win32::Graphics::Direct3D12::*;
     use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC};
     let desc = D3D12_RESOURCE_DESC {

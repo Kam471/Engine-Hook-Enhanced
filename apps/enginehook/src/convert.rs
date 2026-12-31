@@ -6,7 +6,7 @@
 //! It is the prewarm's conversion
 //! ([`enginehook_adapter::dstorage::texture_store::prewarm`]): the store walk, then
 //! play's list, detiled per unit on the title's device and
-//! GDeflate-compressed. At boot it runs on a pool of its own with the
+//! packed in blocks. At boot it runs on a pool of its own with the
 //! conversion's threads (the title is not running yet; the pool ends with the stage).
 //! Incremental: stores an earlier stamp lists unchanged are not walked, and a
 //! stored unit is never rebuilt.
@@ -24,14 +24,16 @@ use std::time::Instant;
 
 use enginehook_adapter::dstorage::piece_store::convert::{COMPACT_CANCELLED, Compacted, DISK_FULL, Evicted};
 
+use enginehook_adapter::dstorage::on_demand;
 use enginehook_adapter::dstorage::texture_store::prewarm::{self, Report, Section};
-use enginehook_adapter::dstorage::texture_store::stamp;
+use enginehook_adapter::dstorage::settle::Settled;
+use enginehook_adapter::dstorage::texture_store::{settle, stamp};
 use enginehook_contract::refusal::Refusal;
 use enginehook_d3d12::device::DeviceOpen;
 use enginehook_d3d12::workers::Pool;
 use enginehook_host::conversion_threads;
 
-use crate::progress::{COMPACT, Progress, TEXTURES};
+use crate::progress::{COMPACT, Note, Progress, TEXTURES};
 
 /// The seam a refusal of the texture stage stops under.
 pub(crate) const TEXTURE_SEAM: &str = "content/stored-gpu";
@@ -97,7 +99,7 @@ pub(crate) fn compact_stage(
 /// ([`crate::launcher`], the last error).
 pub(crate) const NO_ROOM: &str = "Not enough disk space:";
 
-/// Says that a conversion has no room: `needed` bytes free on the cache's
+/// Says that a conversion has no room: `needed` bytes free on the converted files'
 /// drive when it is known, and the `free` ones. Its caller stops.
 pub(crate) fn no_room(label: &str, needed: Option<u64>, free: Option<u64>) {
     told!("{label:<15}{}", no_room_text(needed, free));
@@ -107,15 +109,42 @@ fn no_room_text(needed: Option<u64>, free: Option<u64>) -> String {
     let gb = |b: u64| b as f64 / (1u64 << 30) as f64;
     let free = free.map_or_else(|| "an unknown amount of".to_owned(), |b| format!("{:.1} GB", gb(b)));
     match needed {
-        Some(needed) => format!("{NO_ROOM} converting the game's files needs about {:.1} GB free on the cache's drive, which has {free} free. Nothing was changed.", gb(needed)),
-        None => format!("{NO_ROOM} the cache's drive has {free} free. What is converted is kept: free some space and start again."),
+        Some(needed) => format!("{NO_ROOM} converting the game's files needs about {:.1} GB free on the drive of the game data folder, which has {free} free. Nothing was changed.", gb(needed)),
+        None => format!("{NO_ROOM} the drive of the game data folder has {free} free. What is converted is kept: free some space and start again."),
     }
 }
 
 /// [`no_room`] when a conversion stopped at a full disk (`refusal`).
-pub(crate) fn tell_disk_full(label: &str, refusal: Refusal, cache: &Path) {
+pub(crate) fn tell_disk_full(label: &str, refusal: Refusal, assets: &Path) {
     if refusal == DISK_FULL {
-        no_room(label, None, enginehook_cache::free_space(cache).ok());
+        no_room(label, None, enginehook_cache::free_space(assets).ok());
+    }
+}
+
+/// Says what became of a store that had lost whose it is.
+pub(crate) fn tell_settled(label: &str, settled: Settled, window: &Progress, note: Note) {
+    match settled {
+        Settled::Known => {}
+        Settled::Ours => told!("{label:<15}the converted files had lost their name; compared with the game's files, they are right and stay in use"),
+        Settled::Again => {
+            told!("{label:<15}the converted files are damaged or of another version and cannot be used: they are made again. Nothing has to be done");
+            window.note(Some(note));
+        }
+    }
+}
+
+/// Says that what was set aside made room ([`Settled::Again`]); whether it did.
+pub(crate) fn make_room(label: &str, removed: Result<u64, Refusal>) -> bool {
+    match removed {
+        Ok(0) => false,
+        Ok(bytes) => {
+            told!("{label:<15}the converted files that cannot be used were removed first, for their room: {:.2} GiB", bytes as f64 / (1u64 << 30) as f64);
+            true
+        }
+        Err(refusal) => {
+            told!("{label:<15}the converted files that cannot be used could not be removed ({})", refusal.name());
+            false
+        }
     }
 }
 
@@ -132,29 +161,59 @@ pub(crate) fn print_evicted(label: &str, evicted: Result<Evicted, Refusal>) {
     }
 }
 
+/// Decides how this start gets the game's files ([`on_demand`]) and says it.
+/// `cache`: the folder of the converted stores.
+pub(crate) fn say_way(cache: &Path) {
+    match on_demand::decide(cache) {
+        on_demand::Way::Everything => told!("game files     all converted before play"),
+        on_demand::Way::Streamed(bytes) => told!("game files     read from the original files while playing, {} GiB of textures kept", bytes / on_demand::GIB),
+    }
+}
+
+/// Whether play listed textures that no store has since the stamp was written,
+/// or, with a store of limited size, any at all: a start converts only a part.
+fn missed_since(cache: &Path, image_hash: &str) -> Result<bool, Refusal> {
+    use enginehook_adapter::dstorage::texture_store::convert_list;
+    if on_demand::limit() == 0 {
+        return Ok(false);
+    }
+    let dir = stamp::store_dir(cache)?;
+    let list = dir.join(convert_list::FILE);
+    let written = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    if on_demand::everything() && written(&list) <= written(&dir.join(stamp::STAMP)) {
+        return Ok(false);
+    }
+    Ok(!convert_list::read(&list, &convert_list::identity(image_hash))?.is_empty())
+}
+
 /// The texture stage: converts what is missing (or nothing, when the stamp
 /// matches), writes the stamp, compacts the store when its dead bytes ask
 /// for it, and returns the stamp and the compaction. `open` is the title's
 /// device; `pool` the prewarm's, `None` (the boot) starts one of its own.
-pub(crate) fn ensure_textures(cache: &Path, title_dir: &Path, image_hash: &str, window: &OnceCell<Progress>, open: &DeviceOpen, pool: Option<&Pool>) -> Result<(String, Compacted), Refusal> {
-    let stamp = stamp::current_stamp(title_dir, image_hash);
+pub(crate) fn ensure_textures(assets: &Path, title_dir: &Path, image_hash: &str, window: &OnceCell<Progress>, open: &DeviceOpen, pool: Option<&Pool>) -> Result<(String, Compacted), Refusal> {
+    let stamp = stamp::current_stamp(assets, title_dir, image_hash)?;
+    settle::wait_readable(assets);
     // Before the stamp is looked for: it is in the adopted folder.
-    enginehook_adapter::dstorage::texture_store::stored::adopt_earlier(cache)?;
+    enginehook_adapter::dstorage::texture_store::stored::adopt_earlier(assets)?;
     // The window cell (the name `window` is the open window below).
     let cell = window;
     let compact = |window: &OnceCell<Progress>| -> Result<Compacted, Refusal> {
-        if !stamp::compaction_wanted(cache) {
+        if !stamp::compaction_wanted(assets) {
             return Ok(Compacted::default());
         }
-        Ok(compact_stage("textures", 1, window, |cancel, progress| stamp::compact(cache, cancel, progress)))
+        Ok(compact_stage("textures", 1, window, |cancel, progress| stamp::compact(assets, cancel, progress)))
     };
-    if stamp::finished(cache, &stamp) {
+    if let Some(whole) = stamp::finished_whole(assets, &stamp) {
         told!("textures       converted for these stores");
+        return Ok((whole, compact(cell)?));
+    }
+    // What play missed is converted now, though the game's files are the same.
+    if !missed_since(assets, image_hash)? && stamp::finished(assets, &stamp) {
+        told!("textures       {}", if on_demand::streams() { "read while playing, nothing to prepare" } else { "converted for these stores" });
         return Ok((stamp, compact(cell)?));
     }
     let begun = Instant::now();
     let dll_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)).ok_or(NO_DLL_DIR)?;
-    let unchanged = stamp::previous(cache, image_hash);
     let window = window.get_or_init(Progress::open);
     window.stage(TEXTURES, 1);
     let last = Mutex::new((String::new(), Instant::now()));
@@ -168,22 +227,29 @@ pub(crate) fn ensure_textures(cache: &Path, title_dir: &Path, image_hash: &str, 
             println!("textures         {source}: {done} / {total}");
         }
     };
-    let result = match pool {
+    let missing = crate::rest::missing(assets, title_dir, image_hash)?;
+    let settled = settle::settle(open.device(), assets, title_dir, &dll_dir, &missing, window.cancel_flag(), &progress);
+    let unchanged = stamp::previous(assets, image_hash);
+    let result = settled.inspect(|settled| tell_settled("textures", *settled, window, Note::Textures)).and_then(|_| match pool {
         Some(pool) => {
             told!("textures       checking the streamed textures and converting what is missing on {} threads", pool.workers() + 1);
-            prewarm::prewarm(Some(open.device()), pool, cache, image_hash, title_dir, &dll_dir, &unchanged, window.cancel_flag(), &progress)
+            prewarm::prewarm(Some(open.device()), pool, assets, image_hash, title_dir, &unchanged, window.cancel_flag(), &progress)
         }
         None => {
             // This thread helps: it is one of the conversion's threads.
             let helpers = conversion_threads::now(conversion_threads::Phase::Own) - 1;
             let pool = Pool::start(helpers, helpers, "enginehook-convert")?;
             told!("textures       checking the streamed textures and converting what is missing on {} threads (once; later boots skip this)", helpers + 1);
-            let r = prewarm::prewarm(Some(open.device()), &pool, cache, image_hash, title_dir, &dll_dir, &unchanged, window.cancel_flag(), &progress);
+            let r = prewarm::prewarm(Some(open.device()), &pool, assets, image_hash, title_dir, &unchanged, window.cancel_flag(), &progress);
             pool.shutdown();
             r
         }
-    };
-    let report = match result.inspect_err(|r| tell_disk_full("textures", *r, cache)) {
+    });
+    // What was set aside goes, once, and the conversion goes on.
+    if result.as_ref().is_err_and(|r| *r == DISK_FULL) && make_room("textures", stamp::remove_set_aside(assets)) {
+        return ensure_textures(assets, title_dir, image_hash, cell, open, pool);
+    }
+    let report = match result.inspect_err(|r| tell_disk_full("textures", *r, assets)) {
         Err(c) if c == prewarm::CANCELLED => {
             told!("textures       conversion cancelled (stopped); the next launch resumes where it left off");
             std::process::exit(0);
@@ -192,11 +258,12 @@ pub(crate) fn ensure_textures(cache: &Path, title_dir: &Path, image_hash: &str, 
     };
     print_report(&report, true);
     told!("textures       done in {:.1} s", begun.elapsed().as_secs_f64());
-    if stamp::current_stamp(title_dir, image_hash) != stamp {
+    if stamp::current_stamp(assets, title_dir, image_hash)? != stamp {
         return Err(CHANGED);
     }
-    stamp::write(cache, &stamp)?;
-    print_evicted("textures", stamp::evict_older(cache));
+    stamp::write(assets, &stamp)?;
+    window.note(None);
+    print_evicted("textures", stamp::evict_older(assets));
     Ok((stamp, compact(cell)?))
 }
 

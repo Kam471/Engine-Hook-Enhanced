@@ -1,5 +1,5 @@
-Engine Hook Enhanced: EngineHook 3.2 for Windows 11 and NVIDIA RTX cards
-========================================================================
+Engine Hook Enhanced 3.3 for Windows 11 and NVIDIA RTX cards
+============================================================
 Unofficial fork, a test version. Not made or supported by the EngineHook team.
 This package is complete, but holds no game files and no files of NVIDIA.
 
@@ -7,19 +7,25 @@ You need
 - your own copy of the game: the folder with game_scarlett_master.exe in it
 - Windows 11 64-bit, an NVIDIA RTX card, Resizable BAR on, a recent driver
 - this processor: AMD Zen 4 or newer. On an older one it closes without a message
-- 32 GB of RAM and about 190 GB free for the converted game data, best on an SSD
+- 32 GB of RAM, and RAM and page file together 36 GB or more
+- the game on an SSD, and about 12 GB free (190 GB more only if you turn on
+  Settings > Preparation > DirectStorage cache; its pros and cons are there)
 
 Start
 1. Unpack the WHOLE folder and keep all files together. Not into the game's folder.
    If you only take the exe you get the error "gdeflate-unavailable".
-2. For DLSS, frame generation and Ray Reconstruction: double-click GET-FILES.cmd.
-   It downloads NVIDIA's files from NVIDIA's own GitHub page and checks them.
-3. Double-click enginehook.exe, choose the folder of your game and press Play.
-4. The first start converts the game data and prepares the shaders. That takes long.
+2. Double-click enginehook.exe, choose the folder of your game and press Play.
+3. DLSS, frame generation, Ray Reconstruction: choose them in the launcher. It gets
+   the files from the makers' own GitHub pages and checks them. GET-FILES.cmd does
+   the same by hand.
+4. The first start prepares the shaders. That takes a while.
 
-Update: close the game, copy your saves, unpack over the old folder, keep "data".
+Update: close the game and copy the folder data\saves somewhere safe. Then unpack
+over the old folder and keep "data". Version 3.3 gives the folders inside "data" new
+names at its first start: 3.2 and older do not start on it afterwards. To keep the
+old version too, see "Update from 3.2" on the release page.
 
-In the game: F10 opens the settings, F9 the frame counter, F4 the Kerosene menu.
+In the game: F10 opens the settings, F9 the frame counter, F6 the Kerosene menu.
 Upscaler, Ray Reconstruction and Finer hair are on the page Display.
 
 The mods folder comes ready to use: ViceHook, Kerosene, and plugins for the two

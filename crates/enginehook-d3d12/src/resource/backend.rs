@@ -14,7 +14,7 @@ use std::sync::{Arc, OnceLock};
 use enginehook_contract::plan::{AccelKind, AccelPlan, ArenaPlan, BufferPlan, Dst, Lifetime, Load, LoadLane, Plan, Published, Purpose};
 use enginehook_contract::proof::Proof;
 use enginehook_contract::refusal::Refusal;
-use enginehook_core::budget::{GAUGE, MemoryUsage};
+use enginehook_core::budget::{GAUGE, Gauge, MemoryUsage};
 use enginehook_core::resources::{Backend, Measure, QueueUse};
 use enginehook_telemetry::{count, counters, timed};
 use windows::Win32::Graphics::Direct3D12::{
@@ -35,7 +35,7 @@ use crate::console::queue::RetireClocks;
 use crate::queue::DirectQueue;
 use crate::descriptor::arena_heap::{self, ArenaHost};
 use crate::device::DeviceInfo;
-use crate::residency::{Budget, BudgetNews};
+use crate::residency::{Budget, BudgetNews, MemorySegment};
 use crate::texture::cpu::CpuSide;
 use crate::storage::{GpuStorage, Target};
 use crate::texture::{HostTexture, create_texture, stored, upload_texture_chain};
@@ -64,7 +64,8 @@ pub const ACCEL_CREATE: Refusal = Refusal::new("acceleration-create");
 pub const GPU_UPLOAD_REQUIRED: Refusal = Refusal::new("gpu-upload-required");
 pub const BUDGET_UNAVAILABLE: Refusal = Refusal::new("budget-unavailable");
 /// The OS budget does not cover the margin kept free of engine content
-/// ([`enginehook_core::budget::margin`]): the card is too small to stream on.
+/// ([`enginehook_core::budget::margin`]) when the backend is made: the card is
+/// too small to stream on.
 pub const BUDGET_BELOW_MARGIN: Refusal = Refusal::new("budget-below-margin");
 /// Content into the arena: the engine writes its own memory.
 pub const UPLOAD_ARENA: Refusal = Refusal::new("upload-to-arena");
@@ -256,10 +257,11 @@ impl D3d12Backend {
             crate::error::Error::Unsupported { step: crate::error::Step::Heap, shape: RELEASE_THREAD.name() }
         })?;
         allocator.commit_targets(crate::machine::memory::cold_targets::start(&device, GAUGE.small_card()));
+        allocator.settle_with(releaser.settler());
         // The gauge is published before the reserve starts: the boot
         // pre-reserve is sized from its budget. The engine may also ask its
         // streaming budget before the first frame.
-        publish_gauge(&budget, &allocator, false).map_err(|r| crate::error::Error::Unsupported {
+        publish_gauge(&budget, &allocator, Asked::Start).map_err(|r| crate::error::Error::Unsupported {
             step: crate::error::Step::MemoryBudget,
             shape: r.name(),
         })?;
@@ -304,15 +306,22 @@ impl D3d12Backend {
     /// [`enginehook_core::budget::BUDGET_QUERY_INTERVAL_MS`], the OS is asked
     /// (one `QueryVideoMemoryInfo(LOCAL)`): budget and `CurrentUsage`; the
     /// frames between move `used` by the allocator's heap growth (one atomic
-    /// read). An unanswerable query, or a budget under the margin, is the
-    /// named refusal at the moment it is asked. The measuring build writes
+    /// read). An unanswerable query is the named refusal at the moment it is
+    /// asked; so is a budget under the margin at creation, while in play it
+    /// leaves the title no room (`take_reading`). The measuring build writes
     /// its memory line from the same query ([`crate::machine::memory::memory_line`]).
     pub fn publish_gauge(&self) -> Result<(), Refusal> {
         let news = self.news.as_ref().is_some_and(BudgetNews::came);
         if news {
             count!(BUDGET_NEWS);
         }
-        publish_gauge(&self.budget, &self.allocator, news | crate::machine::memory::governor::came())
+        let news = news | crate::machine::memory::governor::came();
+        if self.allocator.refusal_to_tell() {
+            return self
+                .allocator
+                .tell_refusals(|| publish_gauge(&self.budget, &self.allocator, Asked::Frame { news: true, refused: true }));
+        }
+        publish_gauge(&self.budget, &self.allocator, Asked::Frame { news, refused: false })
     }
 
     pub fn device(&self) -> &ID3D12Device {
@@ -660,24 +669,16 @@ impl Backend for D3d12Backend {
 
 /// [`D3d12Backend::publish_gauge`] on its parts, so the backend's
 /// constructor can publish before the reserve thread starts.
-fn publish_gauge(budget: &Budget, allocator: &Allocator, news: bool) -> Result<(), Refusal> {
+fn publish_gauge(budget: &Budget, allocator: &Allocator, asked: Asked) -> Result<(), Refusal> {
     static CLOCK: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     let now_ms = CLOCK.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64;
     let heap_now = allocator.local_bytes();
-    if !GAUGE.budget_due(now_ms, news) {
+    if !GAUGE.budget_due(now_ms, matches!(asked, Asked::Frame { news: true, .. })) {
         GAUGE.publish_heap(heap_now);
         return Ok(());
     }
     let local = budget.read_local().map_err(|_| BUDGET_UNAVAILABLE)?;
-    if local.budget == 0 {
-        return Err(BUDGET_UNAVAILABLE);
-    }
-    if GAUGE.engine_budget(local.budget) == 0 {
-        return Err(BUDGET_BELOW_MARGIN);
-    }
-    // Under what the governor finds on the card, when it runs.
-    GAUGE.publish_query(crate::machine::memory::governor::budget(local.budget), local.usage, heap_now);
-    GAUGE.publish_windows_budget(local.budget);
+    take_reading(&GAUGE, &local, heap_now, asked)?;
     // On a small card Windows moves something out of it sooner or later: not
     // what every frame draws into.
     if enginehook_telemetry::ab_on!("memory-reservation", false) || GAUGE.small_card() {
@@ -690,6 +691,39 @@ fn publish_gauge(budget: &Budget, allocator: &Allocator, news: bool) -> Result<(
         }
         crate::machine::memory::memory_line::maybe_emit(now_ms, budget, allocator, heap_now);
     }
+    Ok(())
+}
+
+/// Who asks for the budget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Asked {
+    /// The backend's creation: nothing is on the card yet.
+    Start,
+    /// A frame of the running game; `news`: Windows said the budget changed;
+    /// `refused`: it refused a heap for lack of memory.
+    Frame { news: bool, refused: bool },
+}
+
+/// Publishes one answer of Windows. A card that gives less than the margin at
+/// the start is refused. In play Windows lowers the budget when another program
+/// comes to the front or asks for memory, and gives it back: the title is told
+/// that it has no room, so it loads nothing and lowers its textures, and the
+/// next reading gives the room back. A refused heap says the same as such a
+/// reading, whatever the budget is.
+fn take_reading(gauge: &Gauge, local: &MemorySegment, heap_now: u64, asked: Asked) -> Result<(), Refusal> {
+    if asked == Asked::Start {
+        if local.budget == 0 {
+            return Err(BUDGET_UNAVAILABLE);
+        }
+        if gauge.engine_budget(local.budget) == 0 {
+            return Err(BUDGET_BELOW_MARGIN);
+        }
+    }
+    let refused = matches!(asked, Asked::Frame { refused: true, .. });
+    let budget = if refused { local.budget.min(gauge.room().margin) } else { local.budget };
+    // Under what the governor finds on the card, when it runs.
+    gauge.publish_query(crate::machine::memory::governor::budget(budget), local.usage, heap_now);
+    gauge.publish_windows_budget(local.budget);
     Ok(())
 }
 
@@ -707,3 +741,6 @@ impl std::fmt::Debug for D3d12Backend {
         f.debug_struct("D3d12Backend").finish_non_exhaustive()
     }
 }
+
+#[cfg(test)]
+mod tests;

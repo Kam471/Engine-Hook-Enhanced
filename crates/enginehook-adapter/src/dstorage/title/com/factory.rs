@@ -2,16 +2,14 @@
 //! arrays. One for the process.
 
 use std::ffi::c_void;
-use std::sync::atomic::AtomicU32;
-use std::sync::Mutex;
 
 use enginehook_contract::open_failures::{self, Asked, Code};
 use enginehook_contract::refusal::{Refusal, Value, hex};
 use enginehook_telemetry::count;
-use windows_sys::Win32::Foundation::{GENERIC_READ, GetLastError, INVALID_HANDLE_VALUE, SetLastError};
+use windows_sys::Win32::Foundation::{GENERIC_READ, GetLastError, HANDLE, INVALID_HANDLE_VALUE, SetLastError};
 use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ, OPEN_EXISTING};
 
-use super::file::{FILE_CLOSED, FILE_VTBL, File};
+use super::file::{FILE_CLOSED, File};
 use super::queue::Queue;
 use super::status::Status;
 use super::{E_INVALIDARG, E_NOINTERFACE, FACTORY_X2, FILE_X, Guid, IUNKNOWN, QUEUE_X1, STATUS_X, S_OK, Vtbl, boxed, iid_in, refuse};
@@ -139,10 +137,12 @@ pub(super) extern "system" fn factory_open_file(_: *mut c_void, path: *const u16
     let wide = unsafe { std::slice::from_raw_parts(path, len) };
     let host = resolve_path(wide);
     let _kept = enginehook_telemetry::hitch::work("dstorage/file-open", 0);
-    // SAFETY: a NUL-terminated host path.
-    let handle = unsafe {
-        CreateFileW(host.as_ptr(), GENERIC_READ, FILE_SHARE_READ, std::ptr::null(), OPEN_EXISTING, FILE_FLAG_OVERLAPPED, std::ptr::null_mut())
-    };
+    let rest = crate::dstorage::taken_out::find(&host);
+    let handle = rest.map_or_else(|| open_to_read(&host), |rest| open_to_read(&nul_ended(&rest.path)));
+    if let (INVALID_HANDLE_VALUE, Some(rest)) = (handle, rest) {
+        // It was open and whole before the title started.
+        refuse(crate::dstorage::rest::IO, &[("file", Value::Show(&rest.head.original.relative))]);
+    }
     if handle == INVALID_HANDLE_VALUE {
         // The OS's answer, which the engine handles. SAFETY: trivially.
         let error = unsafe { GetLastError() };
@@ -153,23 +153,32 @@ pub(super) extern "system" fn factory_open_file(_: *mut c_void, path: *const u16
         return (0x8007_0000 | (error & 0xFFFF)) as i32;
     }
     count!(crate::dstorage::title::FILES);
-    let identity = crate::dstorage::texture_store::stored::file_identity(&host);
+    let identity = rest.map_or_else(|| crate::dstorage::texture_store::stored::file_identity(&host), |rest| rest.head.original.identity);
     let path = host.split(|&c| c == 0).next().unwrap_or(&[]).into();
-    let file = boxed("storage-file", File { vtbl: &FILE_VTBL, refs: AtomicU32::new(1), handle: Mutex::new(handle), reads: AtomicU32::new(0), identity, path });
+    let file = boxed("storage-file", File::new(handle, identity, path, rest));
     // SAFETY: caller's out pointer.
     unsafe { out.write(file.cast()) };
     S_OK
 }
 
-/// A file object over the host file `path` that the host itself reads (the
-/// `pieces` store's data file): opened like the title's, never released.
-pub(in crate::dstorage) fn open_host_file(path: &std::path::Path) -> Result<*const File, Refusal> {
+/// `path` with its NUL.
+pub(super) fn nul_ended(path: &std::path::Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
-    let host: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    path.as_os_str().encode_wide().chain(std::iter::once(0)).collect()
+}
+
+/// The file at the NUL-terminated `host`, for overlapped reads, or
+/// `INVALID_HANDLE_VALUE` with the thread's last error.
+pub(super) fn open_to_read(host: &[u16]) -> HANDLE {
     // SAFETY: a NUL-terminated host path.
-    let handle = unsafe {
-        CreateFileW(host.as_ptr(), GENERIC_READ, FILE_SHARE_READ, std::ptr::null(), OPEN_EXISTING, FILE_FLAG_OVERLAPPED, std::ptr::null_mut())
-    };
+    unsafe { CreateFileW(host.as_ptr(), GENERIC_READ, FILE_SHARE_READ, std::ptr::null(), OPEN_EXISTING, FILE_FLAG_OVERLAPPED, std::ptr::null_mut()) }
+}
+
+/// A file object over the host file `path` that the host itself reads (the
+/// `world` store's data file): opened like the title's, never released.
+pub(in crate::dstorage) fn open_host_file(path: &std::path::Path) -> Result<*const File, Refusal> {
+    let host = nul_ended(path);
+    let handle = open_to_read(&host);
     if handle == INVALID_HANDLE_VALUE {
         // SAFETY: the calling thread's last error, right after the failed open.
         let os_error = unsafe { GetLastError() };
@@ -177,7 +186,7 @@ pub(in crate::dstorage) fn open_host_file(path: &std::path::Path) -> Result<*con
         return Err(FILE_CLOSED);
     }
     let path = host[..host.len() - 1].into();
-    Ok(boxed("storage-file", File { vtbl: &FILE_VTBL, refs: AtomicU32::new(1), handle: Mutex::new(handle), reads: AtomicU32::new(0), identity: 0, path }))
+    Ok(boxed("storage-file", File::new(handle, 0, path, None)))
 }
 
 pub(super) extern "system" fn factory_create_status(_: *mut c_void, capacity: u32, _name: *const u8, iid: *const Guid, out: *mut *mut c_void) -> i32 {

@@ -11,6 +11,14 @@
 //! +0x248B; the render thread applies it at a frame boundary). The update then
 //! runs unchanged and applies it as the title's menu would.
 //!
+//! In a played frame the title does not call that update. There the same work is
+//! done at the frame's one call of the update thread's meeting with the render
+//! thread, and a queued request is applied as the update applies it.
+//!
+//! What the player set before the start does not come this way: it is in the
+//! title's first apply (`policy/profile-override`), before the title makes what
+//! depends on it.
+//!
 //! The draw distance has a second home. The apply copies the member to a global
 //! the world reads each frame, and the title's world start puts 1.0 back there
 //! afterwards, so the settings said 0.5 and the world used 1.0. The one call
@@ -33,6 +41,7 @@ mod hud_picture;
 mod menu_picture;
 #[cfg(windows)]
 pub mod overlay;
+pub mod unlocked;
 #[cfg(all(test, windows))]
 #[path = "tests/overlay_cost.rs"]
 mod overlay_cost_tests;
@@ -40,9 +49,17 @@ mod overlay_cost_tests;
 mod tests;
 
 #[cfg(windows)]
-pub use hooks::booted;
+pub use hooks::{booted, reset_unwaited};
 #[cfg(windows)]
 pub use install::{audit, install, install_table};
+
+/// The title's own values (raw, by knob index) in `wrapper`; `None` before
+/// [`install`] or for a wrapper too short.
+#[cfg(windows)]
+pub fn levels_in(wrapper: &[u8]) -> Option<[u32; enginehook_settings::knobs::KNOB_COUNT]> {
+    let layout = hooks::LAYOUT.get()?;
+    (wrapper.len() >= layout.wrapper_len).then(|| hooks::levels_of(wrapper, layout))
+}
 
 /// Where the settings collection is in a wrapper; `None` before [`install`].
 #[cfg(windows)]

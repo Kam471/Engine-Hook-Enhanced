@@ -21,7 +21,7 @@ use crate::dstorage::textures::slot::slot_plan;
 use crate::dstorage::texture_store::ttpf::{self, Page, layout_record};
 use super::*;
 
-const PAIRS: [(u64, u64); 4] = [BC1_1024, BC7_TALL, XG_ARRAY, CUBE_BC7_128];
+pub(in crate::dstorage::texture_store) const PAIRS: [(u64, u64); 4] = [BC1_1024, BC7_TALL, XG_ARRAY, CUBE_BC7_128];
 
 fn wide(p: &Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
@@ -35,7 +35,7 @@ fn node(phys: u64, vpage: u64) -> u64 {
 
 /// Writes `data/ttdb/test.ttpf` under `root` holding `pairs`, each at its
 /// own base page after the ETPF page; plain nodes.
-fn write_store(root: &Path, pairs: &[(u64, u64)]) -> PathBuf {
+pub(in crate::dstorage) fn write_store(root: &Path, pairs: &[(u64, u64)]) -> PathBuf {
     let mut etpf = Vec::new();
     etpf.extend_from_slice(&0x4650_5445u32.to_le_bytes());
     etpf.extend_from_slice(&[0, 2, 0, 0]);
@@ -129,7 +129,7 @@ fn the_walk_finds_the_stores_and_keys_their_archive_under_the_title_root() {
     let root = tempfile::tempdir().unwrap();
     let path = write_store(root.path(), &PAIRS);
     std::fs::write(root.path().join("data").join("other.rpf"), [0u8; 4]).unwrap();
-    assert_eq!(stores(root.path()), vec![path.clone()]);
+    assert_eq!(stores(root.path()).unwrap(), vec![path.clone()]);
     let walked = Walked::open(root.path(), &path).unwrap();
     assert_eq!(walked.store.pages.len(), PAIRS.len());
     assert_eq!(walked.archive, file_identity_under(&wide(root.path()), &wide(&path)), "play's identity of the same file");
@@ -177,7 +177,7 @@ fn a_listed_unit_the_walk_keys_otherwise_is_refused_by_name_and_kept() {
     }
     let identity = convert_list::identity("img");
     let dir = {
-        let cache = enginehook_cache::AssetStore::open_write(cache_root.path(), "assets", &crate::dstorage::texture_store::stored::identity()).unwrap();
+        let cache = enginehook_cache::AssetStore::open_write(cache_root.path(), "textures", &crate::dstorage::texture_store::stored::identity()).unwrap();
         // A unit of another store: an empty store spares no walk.
         cache.put_wait(enginehook_cache::Key::from_content([7; 16]), 0, 4, vec![1, 2, 3, 4]).unwrap();
         cache.finish().unwrap();
@@ -188,10 +188,10 @@ fn a_listed_unit_the_walk_keys_otherwise_is_refused_by_name_and_kept() {
     let never = std::sync::atomic::AtomicBool::new(false);
     let quiet = |_: &str, _: usize, _: usize, _: u64, _: u64| {};
     // A store an earlier stamp lists unchanged is not walked.
-    let unchanged: Vec<u64> = crate::dstorage::texture_store::stamp::stores(root.path()).iter().map(|s| s.identity).collect();
-    let skipped = prewarm::prewarm(None, &pool, cache_root.path(), "img", root.path(), root.path(), &unchanged, &never, &quiet).unwrap();
+    let unchanged: Vec<u64> = crate::dstorage::texture_store::stamp::stores(root.path(), &[]).unwrap().iter().map(|s| s.identity).collect();
+    let skipped = prewarm::prewarm(None, &pool, cache_root.path(), "img", root.path(), &unchanged, &never, &quiet).unwrap();
     assert_eq!((skipped.stores, skipped.unchanged, skipped.pages), (0, 1, 0));
-    let report = prewarm::prewarm(None, &pool, cache_root.path(), "img", root.path(), root.path(), &[], &never, &quiet).unwrap();
+    let report = prewarm::prewarm(None, &pool, cache_root.path(), "img", root.path(), &[], &never, &quiet).unwrap();
     pool.shutdown();
     assert_eq!((report.stores, report.pages), (1, 1));
     assert!(report.walk.refused.is_empty(), "{:?}", report.walk.refused);

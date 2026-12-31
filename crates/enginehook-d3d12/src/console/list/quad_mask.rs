@@ -482,11 +482,11 @@ pub(super) fn bind_root_signature(this: This, direct: &DirectList, object: &Root
     list.draw.param.store(param, Ordering::Relaxed);
     list.draw.limit_param.store(object.mesh_limit_param(), Ordering::Relaxed);
     let mask = list.draw.mask.load(Ordering::Relaxed);
-    if mask & PARTIAL != 0 {
-        write_mask(this, direct, param, mask & FULL);
-    } else if crate::gpu_build::MASK_IN_EVERY_STAGE && param != NO_MASK_PARAM {
-        // For the bits above the mask, which are always 0.
-        write_mask(this, direct, param, FULL);
+    let partial = mask & PARTIAL != 0;
+    // The object's own answer: a full mask is written for the bits above it,
+    // which are always 0.
+    if partial | object.mask_at_bind() {
+        write_mask(this, direct, param, if partial { mask & FULL } else { FULL });
     }
 }
 

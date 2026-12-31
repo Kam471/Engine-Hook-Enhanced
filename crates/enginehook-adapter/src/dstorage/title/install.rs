@@ -140,6 +140,11 @@ pub fn install(image_base: usize, observed: &ImageIdentity) -> Result<(), Refusa
     tracing::info!(workers, "dstorage decode pool started");
     // The load-stalled stop names the requests and statuses still owed.
     super::inflight::register_pending();
+    // File reads that end inside a piece use the read of whole pieces, whose
+    // call was redirected above.
+    crate::dstorage::partial_reads::install(image_base, observed)?;
+    // Its two hooks hand every file that is in the game's folder to the title's own code.
+    crate::dstorage::taken_out::install(image_base, observed)?;
     // The streamed-texture drain answers ride on the same reads: installed
     // with them, all rows or a refusal (the host stops by name).
     crate::dstorage::textures::sites::install(image_base, observed, super::hooks::submit_address())

@@ -29,6 +29,7 @@ use super::*;
 pub(super) fn request(load: &Load, file: &IDStorageFile, target: Target<'_>) -> ffi::Request {
     let format = match load.codec {
         StoredCodec::GDeflate => ffi::FORMAT_GDEFLATE,
+        StoredCodec::Blocks => ffi::FORMAT_CPU,
     };
     let (kind, destination) = match target {
         Target::Buffer { resource, offset } => {
@@ -200,25 +201,19 @@ fn note_repeat(load: &Load) {
 
 impl Lane {
     /// The queue `kind` of `common`'s factory on `device`, its fence and a
-    /// status array of `capacity` entries, and one for a second try. The queue declares the one format
-    /// it serves: DirectStorage sets up that decompressor alone.
+    /// status array of `capacity` entries, and one for a second try. A queue of `CreateQueue` takes
+    /// GDeflate and the format of our threads (`cpu.rs`) together; one of
+    /// `CreateQueue1` takes the single format it names.
     pub(super) fn create(common: &Arc<Common>, kind: LoadLane, device: &ID3D12Device, capacity: u16) -> Result<Self, Refusal> {
         let name = match kind {
             LoadLane::Textures => c"enginehook-textures",
             LoadLane::Buffers => c"enginehook-buffers",
         };
-        let desc = ffi::QueueDesc1 {
-            source_type: ffi::SOURCE_FILE,
-            capacity,
-            priority: ffi::PRIORITY_NORMAL,
-            name: name.as_ptr().cast(),
-            device: device.as_raw(),
-            compression_format: ffi::FORMAT_GDEFLATE as u8,
-            uses_gacl_shuffle: 0,
-        };
         let mut raw: *mut c_void = std::ptr::null_mut();
+        let (source_type, priority, name) = (ffi::SOURCE_FILE, ffi::PRIORITY_NORMAL, name.as_ptr().cast());
+        let desc = ffi::QueueDesc { source_type, capacity, priority, name, device: device.as_raw() };
         // SAFETY: a valid descriptor and out pointer.
-        let hr = unsafe { common.factory.CreateQueue1(&desc, &IDStorageQueue2::IID, &mut raw) };
+        let hr = unsafe { common.factory.CreateQueue(&desc, &IDStorageQueue2::IID, &mut raw) };
         if hr.is_err() || raw.is_null() {
             tracing::error!(why = QUEUE_FAILED.name(), lane = kind.name(), hresult = hr.0, "DirectStorage queue");
             return Err(QUEUE_FAILED);
@@ -227,7 +222,7 @@ impl Lane {
         let queue = unsafe { IDStorageQueue2::from_raw(raw) };
         let mut raw: *mut c_void = std::ptr::null_mut();
         // SAFETY: a valid out pointer; a NUL-terminated name.
-        let hr = unsafe { common.factory.CreateStatusArray(u32::from(capacity) + 1, PCSTR(name.as_ptr().cast()), &IDStorageStatusArray::IID, &mut raw) };
+        let hr = unsafe { common.factory.CreateStatusArray(u32::from(capacity) + 1, PCSTR(name), &IDStorageStatusArray::IID, &mut raw) };
         if hr.is_err() || raw.is_null() {
             tracing::error!(why = STATUS_CREATE.name(), lane = kind.name(), hresult = hr.0, "DirectStorage status array");
             // SAFETY: the queue is closed once, before its implementation unloads.
@@ -280,6 +275,13 @@ impl Lane {
             return Err(LOAD_SIZE);
         }
         let file = self.file(load.file).ok_or(UNKNOWN_FILE)?;
+        if load.codec == StoredCodec::Blocks {
+            if self.common.cpu.is_none() {
+                return Err(cpu::CPU_NONE);
+            }
+            count!(STORAGE_CPU_LOADS);
+            count!(STORAGE_CPU_BYTES, u64::from(load.raw_len));
+        }
         let request = request(load, &file, target);
         let resource = match target {
             Target::Buffer { resource, .. } | Target::Subresources { resource, .. } => resource,

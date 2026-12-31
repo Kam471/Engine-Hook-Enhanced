@@ -26,7 +26,7 @@ rem so this PC can build for a newer processor than it has.
 echo.
 echo === Zen %1 ===
 set "RUSTFLAGS=-C target-cpu=znver%1"
-%CARGO% build --release -p enginehook --features nvidia --target x86_64-pc-windows-msvc || exit /b 1
+%CARGO% build --release -p enginehook --target x86_64-pc-windows-msvc || exit /b 1
 copy /y "target\x86_64-pc-windows-msvc\release\enginehook.exe" "%~dp0EngineHook\enginehook-rr-zen%1.exe" >nul || exit /b 1
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Pack-Release.ps1" -Name Zen%1 -Exe enginehook-rr-zen%1.exe || exit /b 1
 exit /b 0

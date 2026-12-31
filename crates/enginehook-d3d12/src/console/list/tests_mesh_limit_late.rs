@@ -18,9 +18,9 @@ use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::core::Interface;
 
-#[path = "../../../build_replacements.rs"]
+#[path = "../../../build_dxc.rs"]
 #[allow(dead_code)]
-mod table;
+mod compiler;
 
 const FULL_MASK: u64 = u64::MAX;
 /// Pixel 1 (`x1 y0`) of each quad off.
@@ -175,12 +175,12 @@ float4 main(float4 pos : SV_Position, nointerpolation float shade : SHADE) : SV_
     return float4(shade, 1, 0, 1);
 }";
 
-pub(super) fn compiled(source: &str, stage: u8) -> Vec<u8> {
-    let dxc = table::find_dxc().expect("the pinned dxc (docs/building.md)");
+pub(super) fn compiled(source: &str, profile: &str) -> Vec<u8> {
+    let dxc = compiler::find_dxc().expect("the pinned dxc (docs/building.md)");
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("shader.hlsl");
     std::fs::write(&path, source).unwrap();
-    table::compile(&dxc, &path, stage, &dir.path().join("shader.dxil")).unwrap()
+    compiler::compile(&dxc, &path, profile, &dir.path().join("shader.dxil")).unwrap()
 }
 
 /// One title draw, through the list's own slots, with the variants there and
@@ -191,8 +191,8 @@ fn the_image_is_the_same_before_and_after_the_variant_exists() {
     let device = crate::texture::gpu_detile::tests::warp_device();
     let blob = crate::test_process::compiler::compile_hlsl(ROOT, "late-root", "main", "vs_5_1", "compiler", "compile").expect("compiled");
     let root = RootSignature::create(&device, &RootSignaturePlan::from_serialized(&blob).expect("RTS0")).expect("root signature");
-    let mesh = [compiled(MESH, 7), compiled(&format!("#define LIMITED\n{MESH}"), 7)];
-    let pixel = [compiled(PIXEL, 6), compiled(&format!("#define MASKED\ncbuffer M : register(b0) {{ uint mask; }};\n{PIXEL}"), 6)];
+    let mesh = [compiled(MESH, "ms_6_6"), compiled(&format!("#define LIMITED\n{MESH}"), "ms_6_6")];
+    let pixel = [compiled(PIXEL, "ps_6_6"), compiled(&format!("#define MASKED\ncbuffer M : register(b0) {{ uint mask; }};\n{PIXEL}"), "ps_6_6")];
     let stages = |limited: usize, masked: usize| {
         [
             ShaderBytecode { stage: ShaderStage::Mesh, bytes: &mesh[limited], container: ShaderContainer::HostDxil },

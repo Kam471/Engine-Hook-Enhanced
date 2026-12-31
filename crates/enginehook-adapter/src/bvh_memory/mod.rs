@@ -30,7 +30,7 @@ mod capacity;
 mod gather;
 mod held;
 mod install;
-mod instance_rows;
+pub(crate) mod instance_rows;
 pub mod instances;
 pub mod scene;
 pub(crate) mod sizes;
@@ -255,6 +255,24 @@ pub(crate) fn built_for_refits(va: u64) {
     NODES.refits(va);
 }
 
+/// Where a structure an instance list names stands (measuring build).
+#[cfg(feature = "telemetry")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Presence {
+    /// The title holds it.
+    Published,
+    /// Freed by the title, kept while a top-level structure may name it.
+    Waiting,
+    /// No structure of the book starts there.
+    Unknown,
+}
+
+/// [`Presence`] of the bottom-level structure at `va`.
+#[cfg(feature = "telemetry")]
+pub(crate) fn presence(va: u64) -> Presence {
+    NODES.presence(va)
+}
+
 /// The bytes the title allocated for the structure at `va`. Refused by name
 /// when no allocation starts there.
 pub(crate) fn structure_bytes(va: u64) -> Result<u64, Refusal> {
@@ -365,6 +383,8 @@ pub extern "system" fn node_free(va: u64) {
         // A freed bottom-level node's kept indices go with it
         // (`xdxr::static_indices`).
         crate::xdxr::static_indices::gone(va)?;
+        #[cfg(feature = "telemetry")]
+        crate::xdxr::build_watch::freed(va);
         free(owner.book(), &NODES, va)
     });
     match outcome {

@@ -206,6 +206,9 @@ impl Reflex {
     }
 }
 
+/// Why nothing of NVIDIA's runs on another maker's card.
+pub const OTHER_CARD: &str = "Only with an NVIDIA graphics card";
+
 /// Why each cannot run here, set once the device is made.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Missing {

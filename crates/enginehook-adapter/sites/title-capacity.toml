@@ -929,3 +929,56 @@ form = "job-contexts"
 lookup = 0x50cef40
 title_contexts = 3
 contexts = 16
+
+# Two pools of the title's jobs, full while much is loaded: it stops itself (at
+# +0x54a19 and +0x54d4e). Their origin is in NOTICE. The count stays the
+# title's own, times four. `most`: a queue holds 2,048 jobs; a handle has 17 bits
+# for the place, and its last two numbers mean something else.
+[[site]]
+seam = "capacity/object-pools"
+name = "jobs_waited_for_5b7b080"
+rva = 0x5b7b080
+bytes = "e8bb3e55ff"
+blake3 = "caaa4b580fb99ace0c316506b994d8a28aebbbd3329907a6b8aafb04d73ae969"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "job-places"
+lookup = 0x50cef40
+most = 0x1fffd
+pool_rva = 0x98f14e8
+
+[[site]]
+seam = "capacity/object-pools"
+name = "jobs_5b7b100"
+rva = 0x5b7b100
+bytes = "e83b3e55ff"
+blake3 = "6d944584cbad56c455621b955cbbc9e77af00022a3099a53e4c76bb9c3b56b8b"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "job-places"
+lookup = 0x50cef40
+most = 2000
+pool_rva = 0x764a8f0
+
+[[site]]
+seam = "capacity/job-pool"
+name = "job_pool_548df"
+rva = 0x548df
+bytes = "4c8b250a605f07"
+blake3 = "6a653249a56470f90077b155bdcef885d6c8730551310a795a6a41945063b477"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "job-pool"
+target = 0x764a8f0

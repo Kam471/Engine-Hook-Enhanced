@@ -207,6 +207,53 @@ fn past_the_band_an_idle_pool_gives_its_last_spare_back() {
 }
 
 #[test]
+fn the_pool_of_the_shortest_textures_keeps_and_remakes_its_spare_without_room() {
+    let mut out = Vec::new();
+    let mut plan_with = |state: &mut PoolReserve, empty, allowance| {
+        plan(std::slice::from_mut(state), &[view(8 * MIB, 9, empty, 9)], allowance, &mut out);
+        out[0]
+    };
+    let mut plain = PoolReserve::seeded(1);
+    let mut kept = PoolReserve::seeded(1).always_one();
+    // Idle for a long time on a spent budget.
+    for _ in 0..2_000 {
+        plan_with(&mut plain, 0, 0);
+        plan_with(&mut kept, 1, 0);
+    }
+    assert_eq!(plan_with(&mut plain, 1, 0), Step::Trim(1), "what every other pool does");
+    assert_eq!(plan_with(&mut plain, 0, 0), Step::Hold);
+    assert_eq!(plan_with(&mut kept, 1, 0), Step::Hold);
+    assert_eq!(plan_with(&mut kept, 0, 0), Step::Fill(1), "taken: made again");
+    assert_eq!(plan_with(&mut kept, 2, 0), Step::Trim(1), "one, no more");
+    // A pool nothing was ever placed in makes none.
+    assert_eq!(PoolReserve::default().always_one().step(0, 0, 0, false), Step::Hold);
+}
+
+#[test]
+fn with_room_the_kept_spare_changes_no_step() {
+    let (mut plain, mut kept) = (PoolReserve::seeded(4), PoolReserve::seeded(4).always_one());
+    let (mut a, mut b) = (Vec::new(), Vec::new());
+    // Bursts and long quiet, with what the plan leaves in the pool.
+    let (mut consumed, mut empty) = (0u64, 0u32);
+    for tick in 0..6_000u64 {
+        if tick % 1_500 < 20 && empty > 0 {
+            consumed += 1;
+            empty -= 1;
+        }
+        let views = [view(8 * MIB, consumed, empty, 40)];
+        plan(std::slice::from_mut(&mut plain), &views, 512 * MIB, &mut a);
+        plan(std::slice::from_mut(&mut kept), &views, 512 * MIB, &mut b);
+        assert_eq!(a, b, "tick {tick}");
+        match a[0] {
+            Step::Fill(n) => empty += n,
+            Step::Trim(n) => empty -= n,
+            Step::Hold => {}
+        }
+    }
+    assert!(consumed > 60);
+}
+
+#[test]
 fn the_budget_band_keeps_fill_and_trim_apart() {
     assert!(!over_band(100, 100));
     assert!(!over_band(125, 100));

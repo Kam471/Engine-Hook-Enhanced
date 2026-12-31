@@ -25,6 +25,7 @@ use enginehook_adapter::dstorage::texture_store::mods;
 use enginehook_hle::modules::files::{CardReads, use_card_reads};
 use enginehook_d3d12::device::DeviceOpen;
 use windows_sys::Win32::Foundation::GetLastError;
+use windows_sys::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SetThreadErrorMode};
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW};
 
 /// Its folder, from our program's.
@@ -138,10 +139,17 @@ fn start(library: &Path, base: usize, size: u32, exe: &Path) -> Result<(), Strin
     let name = wide(library);
     // SAFETY: a zero-terminated absolute path. Its own folder is searched for
     // what it needs, not ours. It stays for the life of the process.
-    let module = unsafe { LoadLibraryExW(name.as_ptr(), std::ptr::null_mut(), LOAD_WITH_ALTERED_SEARCH_PATH) };
+    // A damaged one is told of in the log: no box of Windows' that the start waits for.
+    let (module, error) = unsafe {
+        let mut before = 0;
+        SetThreadErrorMode(SEM_FAILCRITICALERRORS, &mut before);
+        let module = LoadLibraryExW(name.as_ptr(), std::ptr::null_mut(), LOAD_WITH_ALTERED_SEARCH_PATH);
+        let error = GetLastError();
+        SetThreadErrorMode(before, std::ptr::null_mut());
+        (module, error)
+    };
     if module.is_null() {
-        // SAFETY: trivially.
-        let error = std::io::Error::from_raw_os_error(unsafe { GetLastError() }.cast_signed());
+        let error = std::io::Error::from_raw_os_error(error.cast_signed());
         return Err(format!("{LIBRARY} did not load: {error}"));
     }
     // SAFETY: a loaded library and zero-terminated names.

@@ -157,7 +157,7 @@ pub(super) fn make(
         has.labels.push(text);
     }
     if playstation {
-        for (number, shapes) in pad_pictures(original, &movie, &icons, glyph)? {
+        for (number, shapes) in pad_pictures(original, &movie, &icons)? {
             if has.live.contains(&number) {
                 sprites.push(NewSprite { class: pad_name(number).into(), shapes });
                 has.pad.push(number);
@@ -179,9 +179,8 @@ fn pad_pictures(
     original: &[u8],
     movie: &Movie,
     icons: &[(u32, Vec<u16>)],
-    glyph: &dyn Fn(char) -> Option<Glyph>,
 ) -> Result<BTreeMap<u32, Vec<ShapeBody>>, Refusal> {
-    let redrawn = playstation::playstation(original, glyph)?;
+    let redrawn = playstation::playstation(original)?;
     let redrawn = Movie::parse(&redrawn).ok_or(Refusal::Unreadable)?;
     let mut found = BTreeMap::new();
     for (number, shapes) in icons {

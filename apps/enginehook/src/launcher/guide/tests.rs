@@ -10,11 +10,11 @@ use super::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN};
 
 fn pc() -> Option<Pc> {
-    Some(Pc { card: Some("AMD Radeon RX 7900 XTX".into()), memory: Some(32 << 30), avx2: true })
+    Some(Pc { card: Some("AMD Radeon RX 7900 XTX".into()), refused: None, card_memory: Some(8 << 30), memory: Some(32 << 30), commit: Some(64 << 30), avx2: true })
 }
 
 fn look(ui: &mut Ui, game: State, converted: bool) {
-    ui.app.looked(Look { game, room: Room { converted, stored: 0, free: Some(300 << 30) }, hashed: None, shaders: Err("not looked".into()), pc: pc() });
+    ui.app.looked(Look { game, room: Room { streams: false, converted, stored: 0, free: Some(300 << 30) }, hashed: None, shaders: Err("not looked".into()), pc: pc() });
     ui.settle();
 }
 
@@ -62,7 +62,7 @@ fn the_steps_come_in_turn_and_each_waits_for_what_it_needs() {
     assert_eq!(press(&mut ui, Id::Next), Do::Start(Kind::Prepare));
     // While it prepares only the preparation's own buttons are there.
     ui.app.preparing = Some(Session::pretend(None, None));
-    assert_eq!(ui.scene().targets.iter().map(|t| t.id).collect::<Vec<_>>(), [Id::Stop]);
+    assert_eq!(ui.scene().targets.iter().map(|t| t.id).collect::<Vec<_>>(), [Id::Why, Id::Stop]);
     // It was stopped: the step is there again.
     ui.app.preparing = None;
     ui.settle();
@@ -112,21 +112,19 @@ fn a_game_beside_the_program_has_the_first_step_done() {
 }
 
 fn facts_of(card: Option<&str>, avx2: bool, free: Option<u64>, converted: bool) -> Vec<Fact> {
+    facts_with(Pc { card: card.map(str::to_owned), refused: None, card_memory: Some(8 << 30), memory: Some(16 << 30), commit: Some(40 << 30), avx2 }, free, converted)
+}
+
+fn facts_with(pc: Pc, free: Option<u64>, converted: bool) -> Vec<Fact> {
     let mut app = App::for_test();
-    let pc = Pc { card: card.map(str::to_owned), memory: Some(16 << 30), avx2 };
-    app.looked(Look { game: State::Found("1"), room: Room { converted, stored: 0, free }, hashed: None, shaders: Err("not looked".into()), pc: Some(pc) });
+    app.looked(Look { game: State::Found("1"), room: Room { streams: false, converted, stored: 0, free }, hashed: None, shaders: Err("not looked".into()), pc: Some(pc) });
     facts(&app)
 }
 
 #[test]
 fn what_the_pc_has_is_said_with_what_to_do_about_it() {
     let by = |facts: &[Fact], name: &str| facts.iter().position(|f| f.name == name).unwrap();
-    // A card of the maker this build is for.
-    let own = match Maker::of_this_build() {
-        Some(Maker::Nvidia) => "NVIDIA GeForce RTX 4080",
-        Some(Maker::Intel) => "Intel(R) Arc(TM) B580 Graphics",
-        _ => "AMD Radeon RX 7900 XTX",
-    };
+    let own = "NVIDIA GeForce RTX 4080";
     let good = facts_of(Some(own), true, Some(300 << 30), false);
     assert!(good.iter().all(|f| f.advice.is_none() && f.button.is_none() && f.verdict != Verdict::Bad && f.verdict != Verdict::Warning));
     assert_eq!(good[by(&good, words::pc_memory())].found, words::gigabytes(16));
@@ -139,30 +137,41 @@ fn what_the_pc_has_is_said_with_what_to_do_about_it() {
     let short = facts_of(Some(own), true, Some(3 << 30), false);
     let space = &short[by(&short, words::pc_space())];
     assert_eq!(space.verdict, Verdict::Warning);
-    assert!(space.advice.is_some() && space.button.map(|b| b.0) == Some(Id::Pick(Folder::Cache)));
+    assert!(space.advice.is_some() && space.button.map(|b| b.0) == Some(Id::Pick(Folder::GameData)));
     // Converted already: the space is no question.
     let done = facts_of(None, true, Some(0), true);
     assert_eq!(done[by(&done, words::pc_space())].verdict, Verdict::Good);
     assert_eq!(done[by(&done, words::pc_card())].found, words::pc_card_unknown());
-    // Nothing is claimed of a card whose name does not say who made it.
-    let unknown = facts_of(Some("An adapter"), true, Some(300 << 30), false);
-    assert!(unknown[by(&unknown, words::pc_card())].advice.is_none());
     // Before the look: no verdict yet.
     let before = facts(&App::for_test());
     assert!(before.iter().all(|f| f.verdict == Verdict::Open && f.advice.is_none()), "nothing is said before it is known");
 }
 
-/// A build warns on a card of another maker than the one it is made for.
+/// A small page file is said, after what stops the preparation, and stops nothing.
 #[test]
-fn the_card_is_warned_about_only_by_a_build_for_another_maker() {
-    let nvidia = facts_of(Some("NVIDIA GeForce RTX 4080"), true, Some(300 << 30), false);
-    let amd = facts_of(Some("AMD Radeon RX 7900 XTX"), true, Some(300 << 30), false);
-    let warned = |facts: &[Fact]| facts[0].verdict == Verdict::Warning && facts[0].advice.is_some();
-    match Maker::of_this_build() {
-        None => assert!(!warned(&nvidia) && !warned(&amd)),
-        Some(Maker::Amd) => assert!(warned(&nvidia) && !warned(&amd)),
-        Some(Maker::Nvidia) => assert!(!warned(&nvidia) && warned(&amd)),
-        Some(Maker::Intel) => assert!(warned(&nvidia) && warned(&amd)),
+fn a_small_page_file_is_warned_about() {
+    let memory = |commit: Option<u64>| {
+        let mut app = App::for_test();
+        app.pc = Some(Pc { avx2: true, memory: Some(16 << 30), commit, ..Pc::default() });
+        let facts = facts(&app);
+        let fact = facts.iter().find(|f| f.name == words::pc_memory()).unwrap();
+        (fact.verdict, fact.advice.clone())
+    };
+    assert_eq!(memory(Some(18 << 30)), (Verdict::Warning, Some(words::pc_memory_short(18, 36))));
+    assert_eq!(memory(Some(36 << 30)), (Verdict::Plain, None));
+    assert_eq!(memory(None), (Verdict::Plain, None), "nothing is claimed that Windows did not say");
+    assert!(goes_on(Step::Pc, &App::for_test()));
+}
+
+/// The game's own answer, never the card's name, says whether it runs there.
+#[test]
+fn a_card_the_program_refuses_is_said_with_the_reason() {
+    use enginehook_d3d12::device::{INTEL_NOT_SUPPORTED, NOT_SUPPORTED};
+    for (stop, says) in [(INTEL_NOT_SUPPORTED, "Intel"), (NOT_SUPPORTED, "AMD or NVIDIA"), ("ags-initialize-failed", "AMD driver"), ("ags-library-export", "ags-library-export")] {
+        let pc = Pc { card: Some("Some card".into()), refused: Some(stop), card_memory: None, memory: Some(16 << 30), commit: Some(40 << 30), avx2: true };
+        let facts = facts_with(pc, Some(300 << 30), false);
+        assert_eq!((facts[0].verdict, facts[0].found.as_str()), (Verdict::Bad, "Some card"));
+        assert!(facts[0].advice.as_deref().unwrap().contains(says), "{stop}");
     }
 }
 

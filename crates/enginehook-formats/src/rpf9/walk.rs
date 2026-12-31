@@ -56,6 +56,19 @@ pub struct Located {
     pub resource: Option<Resource>,
 }
 
+/// What an archive holds, in entry order: with the space that aligns the entries
+/// left out, these are all of its bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// A piece of a range table.
+    Piece(Located),
+    /// The 16-byte header slot of a resource.
+    Head(u64),
+    /// Bytes that lie as they are: an index, an entry without a range table or an
+    /// encrypted one, and what follows the last entry, which no index names.
+    Plain { offset: u64, bytes: u64 },
+}
+
 /// Counts of one walk.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Census {
@@ -89,11 +102,21 @@ pub fn place(pieces: &[Piece], start: u64, stored: u64, resource: Option<&Resour
     Ok(())
 }
 
-/// Walks the archive whose TOC starts at `base` of the file of `size` bytes
-/// `read` reads (`read(offset, buf)` fills `buf` exactly): every piece, in
-/// entry order. The header's TOC size is a value of the file: it is held
-/// against `size` before any memory is asked for it ([`TOC_PAST_FILE`]).
+/// The pieces among the [`parts`] of the archive that starts at `base` and ends
+/// with the file.
 pub fn walk(read: &mut dyn FnMut(u64, &mut [u8]) -> Result<(), Error>, keys: &KeyMaterial, size: u64, base: u64, depth: u32, census: &mut Census, visit: &mut dyn FnMut(Located)) -> Result<(), Error> {
+    parts(read, keys, size, (base, size), depth, census, &mut |part| {
+        if let Part::Piece(l) = part {
+            visit(l);
+        }
+    })
+}
+
+/// Walks the archive that lies at `base..end` of the file of `size` bytes `read`
+/// reads (`read(offset, buf)` fills `buf` exactly): every part, in entry order.
+/// The header's TOC size is a value of the file: it is held against `size`
+/// before any memory is asked for it ([`TOC_PAST_FILE`]).
+pub fn parts(read: &mut dyn FnMut(u64, &mut [u8]) -> Result<(), Error>, keys: &KeyMaterial, size: u64, (base, end): (u64, u64), depth: u32, census: &mut Census, visit: &mut dyn FnMut(Part)) -> Result<(), Error> {
     if depth > MAX_DEPTH {
         return Err(DEPTH);
     }
@@ -108,37 +131,53 @@ pub fn walk(read: &mut dyn FnMut(u64, &mut [u8]) -> Result<(), Error>, keys: &Ke
     read(base + HEADER as u64, &mut bytes[HEADER..])?;
     let toc = Toc::open(bytes, keys)?;
     census.archives += 1;
+    visit(Part::Plain { offset: base, bytes: u64::from(header.toc) });
+    let mut last = base + u64::from(header.toc);
     for entry in 0..toc.entries() {
+        let resource = toc.row(ATTR_RESOURCE, entry)?.map(|row| Resource::of(&toc, row)).transpose()?;
+        let file = toc.row(ATTR_FILE, entry)?.map(|row| FileEntry::of(&toc, row)).transpose()?;
+        let Some((offset, stored)) = resource.map(|r| (base + r.offset, r.stored)).or(file.map(|f| (base + f.offset, f.stored))) else {
+            census.encrypted += u64::from(toc.row(ATTR_ENCRYPTED, entry)?.is_some());
+            continue;
+        };
+        last = last.max(offset + stored);
         if toc.row(ATTR_ENCRYPTED, entry)?.is_some() {
             census.encrypted += 1;
+            visit(Part::Plain { offset, bytes: stored });
             continue;
         }
         let table = ranges(&toc, entry)?;
-        if let Some(row) = toc.row(ATTR_RESOURCE, entry)? {
+        if let Some(r) = resource {
             census.resources += 1;
-            let r = Resource::of(&toc, row)?;
             if let Some(pieces) = table {
                 census.pieces += pieces.len() as u64;
-                place(&pieces, base + r.offset, r.stored, Some(&r), visit)?;
+                visit(Part::Head(offset));
+                place(&pieces, offset, stored, Some(&r), &mut |l| visit(Part::Piece(l)))?;
+            } else {
+                visit(Part::Plain { offset, bytes: stored });
             }
-        } else if let Some(row) = toc.row(ATTR_FILE, entry)? {
+        } else if let Some(f) = file {
             census.files += 1;
-            let f = FileEntry::of(&toc, row)?;
             match table {
                 Some(pieces) => {
                     census.pieces += pieces.len() as u64;
-                    place(&pieces, base + f.offset, f.stored, None, visit)?;
+                    place(&pieces, offset, stored, None, &mut |l| visit(Part::Piece(l)))?;
                 }
                 None if f.stored == f.logical && f.stored >= HEADER as u64 => {
                     let mut magic = [0u8; 4];
-                    read(base + f.offset, &mut magic)?;
+                    read(offset, &mut magic)?;
                     if u32::from_le_bytes(magic) == MAGIC {
-                        walk(read, keys, size, base + f.offset, depth + 1, census, visit)?;
+                        parts(read, keys, size, (offset, offset + stored), depth + 1, census, visit)?;
+                    } else {
+                        visit(Part::Plain { offset, bytes: stored });
                     }
                 }
-                None => {}
+                None => visit(Part::Plain { offset, bytes: stored }),
             }
         }
+    }
+    if last < end {
+        visit(Part::Plain { offset: last, bytes: end - last });
     }
     Ok(())
 }

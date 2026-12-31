@@ -37,8 +37,8 @@ pub(crate) fn kept_buffer(owner: &DeviceOwner, content: Content, size: u64) -> R
 /// for. The collector thread, after each collect.
 pub(crate) fn bound_retained(owner: &DeviceOwner) {
     // At its limit a small card keeps nothing for later (after EH-Refined).
-    let bound = if GAUGE.critical() { 0 } else { GAUGE.keep_bound() };
-    if let Err(why) = owner.book().bound_retained(bound) {
+    let rooms = if GAUGE.critical() { enginehook_core::budget::Rooms::NONE } else { GAUGE.keep_rooms() };
+    if let Err(why) = owner.book().bound_retained(rooms) {
         tracing::error!(why = why.name(), "retained content was not released");
     }
     publish_kept(owner);

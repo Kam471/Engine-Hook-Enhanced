@@ -28,6 +28,7 @@ use super::inputs::{REST, held};
 use super::ngx::{self, Feature, Made};
 use super::raw;
 use super::surfaces;
+use crate::idle::Left;
 use crate::present::transition;
 
 enginehook_telemetry::counters! {
@@ -49,9 +50,6 @@ const MODEL_E: u32 = 5;
 const MODEL_F: u32 = 6;
 /// So many refusals of the library in a row end it for this choice of the menu.
 const PATIENCE: u32 = 30;
-/// A feature no longer used is freed so many pictures later: every list that
-/// used it is long done (the title is at most a few frames ahead of the card).
-pub(super) const GONE: u64 = 240;
 /// Without a wish for it, its memory goes back after so many pictures.
 const UNWANTED: u32 = 300;
 
@@ -149,9 +147,9 @@ struct Kit {
     heap: ID3D12DescriptorHeap,
     step: u32,
     guides: Option<Guides>,
-    old: Vec<(u64, Guides)>,
+    old: Left<Guides>,
     feature: Option<Feature>,
-    left: Vec<(u64, Feature)>,
+    left: Left<Feature>,
     /// The picture before this one was its: the model's history goes on.
     follows: bool,
     failed: u32,
@@ -305,9 +303,9 @@ impl Kit {
             heap,
             step,
             guides: None,
-            old: Vec::new(),
+            old: Left::new(),
             feature: None,
-            left: Vec::new(),
+            left: Left::new(),
             follows: false,
             failed: 0,
             refused: None,
@@ -341,7 +339,7 @@ impl Kit {
     /// shaders there and live until it has run.
     unsafe fn guide(&mut self, list: &ID3D12GraphicsCommandList, now: u64, request: &Request, view: &View, surfaces: &[ID3D12Resource; 3], trace: Option<raw::Trace>) -> Result<[ID3D12Resource; WRITES], String> {
         let size = request.render;
-        self.old.retain(|(since, _)| now < since + GONE);
+        self.old.sweep();
         if self.guides.as_ref().is_none_or(|guides| guides.size != size) {
             let mut all = Vec::with_capacity(WRITES);
             for format in FORMATS {
@@ -349,7 +347,7 @@ impl Kit {
             }
             let textures = all.try_into().map_err(|_| "guides")?;
             if let Some(old) = self.guides.replace(Guides { size, textures }) {
-                self.old.push((now, old));
+                self.old.push(old);
             }
         }
         let guides = self.guides.as_ref().ok_or("no guides")?;
@@ -432,18 +430,17 @@ impl Kit {
     }
 
     /// Lets go of the feature, freed once no list can use it.
-    fn leave(&mut self, now: u64) {
+    fn leave(&mut self) {
         self.follows = false;
         if let Some(feature) = self.feature.take() {
-            self.left.push((now, feature));
+            self.left.push(feature);
         }
     }
 
-    fn sweep(&mut self, now: u64) {
-        while let Some(at) = self.left.iter().position(|(since, _)| now >= since + GONE) {
-            let (_, feature) = self.left.remove(at);
-            // SAFETY: not used for so many pictures: every list that used it
-            // ran long ago.
+    fn sweep(&mut self) {
+        for feature in self.left.done() {
+            // SAFETY: the card is through with every list that was recorded
+            // until it was let go of.
             unsafe { feature.free() };
         }
     }
@@ -476,7 +473,7 @@ impl Kit {
         };
         made.model = model(asked, made.quality());
         if self.feature.as_ref().is_some_and(|feature| feature.made != made) {
-            self.leave(now);
+            self.leave();
         }
         if self.feature.is_none() {
             // SAFETY: by contract.
@@ -656,12 +653,12 @@ pub(super) unsafe fn enlarge(list: &ID3D12GraphicsCommandList, choice: Option<u3
     }
     let choice = choice.filter(|_| kit.refused.is_none());
     let now = surfaces::picture(choice.is_some());
-    kit.sweep(now);
+    kit.sweep();
     let Some(asked) = choice else {
         kit.follows = false;
         kit.unwanted = kit.unwanted.saturating_add(1);
         if kit.unwanted == UNWANTED {
-            kit.leave(now);
+            kit.leave();
         }
         MAKES.store(false, Relaxed);
         return false;
@@ -696,7 +693,7 @@ pub(super) unsafe fn enlarge(list: &ID3D12GraphicsCommandList, choice: Option<u3
                         tracing::warn!("ray reconstruction: given up for this choice; another one in the menu tries again");
                         kit.failed = 0;
                         kit.refused = Some(asked);
-                        kit.leave(now);
+                        kit.leave();
                     }
                 }
             }

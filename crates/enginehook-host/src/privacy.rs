@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use enginehook_contract::privacy::{self, CACHE, DATA, EXE, GAME, Known, SAVES, USER, WINDOWS};
+use enginehook_contract::privacy::{self, DATA, EXE, GAME, GAME_DATA, Known, SAVES, USER, WINDOWS};
 
 /// Learns the names and the program's own folders. Call it before anything is
 /// written; a configuration loaded later adds its folders by itself.
@@ -42,9 +42,10 @@ pub fn game(dir: &Path) {
 /// The folders of a loaded configuration.
 pub fn config(config: &crate::Config) {
     privacy::learn(|known| {
-        folder(known, &config.cache_dir, CACHE);
         folder(known, &config.data_dir.join(crate::layout::SAVES), SAVES);
+        // Before the game data: by default that is the same folder.
         folder(known, &config.data_dir, DATA);
+        folder(known, &config.game_data_dir, GAME_DATA);
         folder(known, &config.game(), GAME);
     });
 }

@@ -388,7 +388,7 @@ pub(in crate::pipeline) fn unbound_shape(binding: Binding, layout: &RootLayout) 
         (Class::Uav, super::derived_root::AMD_EXT_SPACE, 0) => "amd-ext-root-signature-full",
         // Every graphics stage reads the quad-mask constant in every draw
         // (`console/list/quad_mask.rs`); the signature had no DWORD left.
-        (Class::Cbv, enginehook_decompiler::engine::layout::QUAD_MASK_SPACE, 0) if crate::gpu_build::MASK_IN_EVERY_STAGE => {
+        (Class::Cbv, enginehook_decompiler::engine::layout::QUAD_MASK_SPACE, 0) if crate::gpu_build::card().mask_in_every_stage => {
             "row-zero-root-signature-full"
         }
         // The program's own immediate samplers.

@@ -25,7 +25,7 @@ fn key(n: u8) -> u128 {
 /// and those whose names were lost.
 fn start(root: &Path, cuts: bool) -> (Vec<u128>, Vec<u128>) {
     with_test_device((AMD_VENDOR, true, u32::MAX, false, cuts), || {
-        let (writer, mut opened) = Writer::open(&stage_store::folder(root), None).unwrap();
+        let (writer, mut opened) = Writer::open(&folders::store(root), None).unwrap();
         let list = listed();
         let sorted = |keys: Vec<u128>| {
             let mut keys = keys;
@@ -48,9 +48,9 @@ fn what_was_drawn_before_the_stage_keys_changed_counts_again() {
     assert_ne!(id(1, false), id(1, true));
     let dir = tempfile::tempdir().unwrap();
     let old = [id(1, false), id(2, true), 77].map(u128::to_le_bytes).concat();
-    std::fs::create_dir_all(dir.path().join(LIST_KIND)).unwrap();
-    write_sealed(&dir.path().join(LIST_KIND).join(OLD), OLD_TAG, &old).unwrap();
-    let (writer, _) = Writer::open(&stage_store::folder(dir.path()), None).unwrap();
+    std::fs::create_dir_all(folders::lists(dir.path())).unwrap();
+    write_sealed(&folders::lists(dir.path()).join(OLD), OLD_TAG, &old).unwrap();
+    let (writer, _) = Writer::open(&folders::store(dir.path()), None).unwrap();
     (1..=4).for_each(|n| stored::keep(&writer, limited(n).id(), list::encode(&limited(n))));
     writer.used(id(3, true), Form::Limited as u8);
     drop(writer);

@@ -94,13 +94,13 @@ fn dangling_default_config_link_is_not_treated_as_missing() {
 fn environment_overrides_file() {
     let file = FilePaths {
         game_dir: Some("from-file".into()),
-        cache_dir: Some("cache-from-file".into()),
+        game_data_dir: Some("data-from-file".into()),
         ..Default::default()
     };
     let env = |k: &str| (k == "ENGINEHOOK_GAME_DIR").then(|| OsString::from("from-env"));
     let cfg = resolve(file, env).unwrap();
     assert_eq!(cfg.game_dir.unwrap(), std::path::absolute("from-env").unwrap());
-    assert_eq!(cfg.cache_dir, PathBuf::from("cache-from-file"));
+    assert_eq!(cfg.game_data_dir, PathBuf::from("data-from-file"));
 }
 
 #[test]
@@ -155,14 +155,34 @@ fn example_config_parses() {
     assert!(parsed.paths.game_dir.is_some());
 }
 
+/// Every key there is has its line in the example: a new one does not compile
+/// here, or is missing in what is read.
 #[test]
-fn cache_inside_repo_is_refused() {
-    let inside = Path::new(env!("CARGO_MANIFEST_DIR")).join("cache");
+fn the_example_config_shows_every_key() {
+    let text = include_str!("../../../enginehook.example.toml");
+    let shown = |line: &str| {
+        let bare = line.strip_prefix("# ").unwrap_or(line);
+        let key = bare.split(" = ").next().unwrap_or("");
+        let is_key = bare.contains(" = ") && key.bytes().all(|b| b.is_ascii_lowercase() || b == b'_' || b == b'-');
+        if is_key || bare.starts_with('[') { bare.to_owned() } else { String::new() }
+    };
+    let all: String = text.lines().map(|line| shown(line) + "\n").collect();
+    let FileConfig { paths, shaders: FileShaders { savings }, diagnostics } = toml::from_str(&all).unwrap();
+    // The name of an earlier version is read, not shown.
+    let FilePaths { game_dir, game_data_dir, cache_dir: _, data_dir, test_titles } = paths;
+    let FileDiagnostics { gpu_events, gpu_validation } = diagnostics;
+    assert!(game_dir.is_some() && game_data_dir.is_some() && data_dir.is_some());
+    assert!(!test_titles.is_empty() && !savings.is_empty() && gpu_events && gpu_validation);
+}
+
+#[test]
+fn game_data_inside_repo_is_refused() {
+    let inside = Path::new(env!("CARGO_MANIFEST_DIR")).join("game-data");
     let cfg = Config {
-        cache_dir: inside,
+        game_data_dir: inside,
         ..Default::default()
     };
-    assert!(cfg.cache_subdir("x").is_err());
+    assert!(cfg.game_data_subdir("x").is_err());
 }
 
 #[test]
@@ -175,36 +195,33 @@ fn data_inside_repo_is_refused() {
     assert!(cfg.data_subdir("x").is_err());
 }
 
-fn resolve_dirs(cache: &Path, data: &Path) -> Result<Config> {
-    let file = FilePaths {
-        cache_dir: Some(cache.to_path_buf()),
-        data_dir: Some(data.to_path_buf()),
-        ..Default::default()
-    };
-    resolve(file, |_| None)
+/// What `enginehook.toml` with `text` under `[paths]` gives.
+fn with_paths(dir: &Path, text: &str, env: impl Fn(&str) -> Option<OsString>) -> Result<Config> {
+    std::fs::write(dir.join(layout::CONFIG), format!("[paths]\n{text}")).unwrap();
+    load(dir, env)
 }
 
 #[test]
-fn data_dir_equal_to_cache_dir_is_refused() {
+fn the_earlier_names_of_the_game_data_folder_are_read() {
     let tmp = tempfile::tempdir().unwrap();
-    assert!(resolve_dirs(tmp.path(), tmp.path()).is_err());
+    let dir = tmp.path();
+    let old = |k: &str| (k == "ENGINEHOOK_CACHE_DIR").then(|| dir.join("env").into_os_string());
+    let cfg = with_paths(dir, "cache_dir = 'big'\n", |_| None).unwrap();
+    assert_eq!((cfg.game_data_dir, cfg.game_data_from), (dir.join("big"), Chosen::File("cache_dir")));
+    let cfg = with_paths(dir, "cache_dir = 'big'\n", old).unwrap();
+    assert_eq!((cfg.game_data_dir, cfg.game_data_from), (dir.join("env"), Chosen::Env("ENGINEHOOK_CACHE_DIR")));
+    // By its old name, the old default folder is the new default one.
+    let cfg = with_paths(dir, "cache_dir = 'data/cache'\n", |_| None).unwrap();
+    assert_eq!((cfg.game_data_dir, cfg.game_data_from), (dir.join("data"), Chosen::Default));
 }
 
 #[test]
-fn data_dir_inside_cache_dir_is_refused() {
+fn both_names_of_the_game_data_folder_are_a_stop() {
     let tmp = tempfile::tempdir().unwrap();
-    let cache = tmp.path().join("cache");
-    assert!(resolve_dirs(&cache, &cache.join("data")).is_err());
-    assert!(resolve_dirs(&cache, &cache.join("a/../data")).is_err());
-}
-
-#[test]
-fn sibling_with_similar_prefix_and_cache_inside_data_are_allowed() {
-    let tmp = tempfile::tempdir().unwrap();
-    let cache = tmp.path().join("cache");
-    assert!(resolve_dirs(&cache, &tmp.path().join("cache-old")).is_ok());
-    let data = tmp.path().join("data");
-    assert!(resolve_dirs(&data.join("cache"), &data).is_ok());
+    let error = with_paths(tmp.path(), "cache_dir = 'a'\ngame_data_dir = 'a'\n", |_| None).unwrap_err().to_string();
+    assert!(error.contains("both `game_data_dir` and `cache_dir`"), "{error}");
+    let error = with_paths(tmp.path(), "", |k| k.ends_with("_DATA_DIR").then(|| "x".into()).filter(|_| k != "ENGINEHOOK_DATA_DIR").or_else(|| (k == "ENGINEHOOK_CACHE_DIR").then(|| "x".into()))).unwrap_err().to_string();
+    assert!(error.contains("are both set"), "{error}");
 }
 
 #[test]
@@ -214,26 +231,26 @@ fn everything_is_beside_the_program_by_default() {
     std::fs::create_dir_all(&program).unwrap();
     let cfg = Config::load_from(&program, Some(tmp.path()), |_| None).unwrap();
     assert_eq!(cfg.data_dir, program.join("data"));
-    assert_eq!(cfg.cache_dir, program.join("data").join("cache"));
+    assert_eq!(cfg.game_data_dir, program.join("data"));
     assert_eq!(cfg.game(), program.join("game"));
     assert_eq!(cfg.file, program.join("enginehook.toml"));
-    assert_eq!([&cfg.data_from, &cfg.cache_from, &cfg.game_from], [&Chosen::Default; 3]);
+    assert_eq!([&cfg.data_from, &cfg.game_data_from, &cfg.game_from], [&Chosen::Default; 3]);
 }
 
 #[test]
 fn a_variable_wins_over_the_file_and_the_file_over_the_default() {
     let tmp = tempfile::tempdir().unwrap();
-    std::fs::write(tmp.path().join("enginehook.toml"), "[paths]\ndata_dir = 'my data'\ncache_dir = ''\ngame_dir = '../dump'\n").unwrap();
+    std::fs::write(tmp.path().join("enginehook.toml"), "[paths]\ndata_dir = 'my data'\ngame_data_dir = ''\ngame_dir = '../dump'\n").unwrap();
     let cfg = load(tmp.path(), |_| None).unwrap();
     assert_eq!((cfg.data_dir.clone(), cfg.data_from.clone()), (tmp.path().join("my data"), Chosen::File("data_dir")));
-    assert_eq!((cfg.cache_dir.clone(), cfg.cache_from.clone()), (cfg.data_dir.join("cache"), Chosen::Default), "an empty value is not set");
+    assert_eq!((cfg.game_data_dir.clone(), cfg.game_data_from.clone()), (cfg.data_dir.clone(), Chosen::Default), "an empty value is not set");
     assert_eq!((cfg.game(), cfg.game_from.clone()), (tmp.path().join("../dump"), Chosen::File("game_dir")));
 
     let elsewhere = tmp.path().join("elsewhere");
     let env = |k: &str| {
         let name = match k {
             "ENGINEHOOK_HOME" => "home",
-            "ENGINEHOOK_CACHE_DIR" => "fast",
+            "ENGINEHOOK_GAME_DATA_DIR" => "fast",
             "ENGINEHOOK_GAME_DIR" => "game",
             _ => return None,
         };
@@ -241,7 +258,7 @@ fn a_variable_wins_over_the_file_and_the_file_over_the_default() {
     };
     let cfg = load(tmp.path(), env).unwrap();
     assert_eq!((cfg.data_dir, cfg.data_from), (elsewhere.join("home"), Chosen::Env("ENGINEHOOK_HOME")));
-    assert_eq!((cfg.cache_dir, cfg.cache_from), (elsewhere.join("fast"), Chosen::Env("ENGINEHOOK_CACHE_DIR")));
+    assert_eq!((cfg.game_data_dir, cfg.game_data_from), (elsewhere.join("fast"), Chosen::Env("ENGINEHOOK_GAME_DATA_DIR")));
     assert_eq!((cfg.game_dir, cfg.game_from), (Some(elsewhere.join("game")), Chosen::Env("ENGINEHOOK_GAME_DIR")));
 }
 
@@ -250,7 +267,7 @@ fn a_settings_file_left_in_the_current_folder_is_a_stop() {
     let tmp = tempfile::tempdir().unwrap();
     let program = tmp.path().join("program");
     std::fs::create_dir_all(&program).unwrap();
-    std::fs::write(tmp.path().join("enginehook.toml"), "[paths]\ncache_dir = 'big'\n").unwrap();
+    std::fs::write(tmp.path().join("enginehook.toml"), "[paths]\ngame_data_dir = 'big'\n").unwrap();
     let error = Config::load_from(&program, Some(tmp.path()), |_| None).unwrap_err().to_string();
     assert!(error.contains("is not read") && error.contains("ENGINEHOOK_CONFIG"), "{error}");
 }

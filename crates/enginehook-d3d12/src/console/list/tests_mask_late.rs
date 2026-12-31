@@ -53,11 +53,11 @@ fn left_out_until_there(kind: Slot) {
     let device = crate::texture::gpu_detile::tests::warp_device();
     let (root, index, vs, _, _) = masked_parts(&device);
     let mesh = kind == Slot::Mesh;
-    let front = if mesh { compiled(MESH, 7) } else { vs };
+    let front = if mesh { compiled(MESH, "ms_6_6") } else { vs };
     let pixels = [BASE, MASKED].map(|value| {
         let body = format!("(float4 pos : SV_Position) : SV_Target {{ return float4({value}.0 / 255, 0, 0, 1); }}");
         if mesh {
-            return compiled(&format!("float4 main{body}"), 6);
+            return compiled(&format!("float4 main{body}"), "ps_6_6");
         }
         crate::test_process::compiler::compile_hlsl(&format!("float4 ps_main{body}"), "mask-late", "ps_main", "ps_5_1", "compiler", "compile").expect("compiled")
     });

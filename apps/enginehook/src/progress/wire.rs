@@ -1,8 +1,8 @@
 //! What the launcher and the preparation it started say to each other.
 //!
 //! Two private pipes, inherited by the child alone. The child writes lines:
-//! `enginehook-progress <version>` first, then `at` lines, at last `done`. The
-//! launcher writes `stop` or `skip`; the end of its pipe, closed or lost with
+//! `enginehook-progress <version>` first, then `at` and `load` lines, at last
+//! `done`. The launcher writes `stop`, `skip` or `processors`; the end of its pipe, closed or lost with
 //! the launcher itself, means `stop`. The child finds its two handles in a
 //! hidden option of its command ([`option`]), which the title's own relaunch
 //! leaves out.
@@ -15,13 +15,16 @@ use std::io::{BufRead, BufReader, Read};
 
 use anyhow::{Context, Result, bail, ensure};
 
-use super::{CHECK, COMPACT, STEPS, Snapshot, Stage};
+use super::load::{Disk, Limit, Load};
+use super::{ALONE, CHECK, COMPACT, Note, RECHECK, REPACK, STEPS, Snapshot, Stage};
 
-pub(crate) const VERSION: u32 = 2;
+pub(crate) const VERSION: u32 = 5;
 const HELLO: &str = "enginehook-progress";
 /// The most bytes of a line, and letters of a name.
 const LINE: u64 = 4096;
 const NAME: usize = 300;
+/// No [`Note`].
+const NO_NOTE: &str = "-";
 
 fn same_version(version: &str) -> Result<()> {
     ensure!(
@@ -50,6 +53,8 @@ pub(crate) fn handles(channel: &str) -> Result<(usize, usize)> {
 pub(crate) enum Message {
     Hello,
     At(Snapshot),
+    /// What the work uses of the PC.
+    Load(Load),
     /// The preparation is over: the game starts, or the process ends.
     Done,
 }
@@ -63,7 +68,20 @@ impl Message {
             Message::At(s) => {
                 let name: String = s.name.chars().take(NAME).map(|c| if c.is_control() { ' ' } else { c }).collect();
                 let skip = u32::from(s.stage.skip);
-                format!("at\t{}\t{}\t{skip}\t{}\t{}\t{}\t{}\t{}\t{name}\n", s.stage.id, s.step, s.index, s.count, s.done, s.total, s.seconds)
+                let note = s.note.map_or(NO_NOTE, Note::id);
+                format!("at\t{}\t{}\t{skip}\t{}\t{}\t{}\t{}\t{}\t{note}\t{name}\n", s.stage.id, s.step, s.index, s.count, s.done, s.total, s.seconds)
+            }
+            Message::Load(load) => {
+                let (letter, busy, read, written) = load.disk.map_or(('-', 0, 0, 0), |d| (d.letter.unwrap_or('?'), d.busy, d.read, d.written));
+                let (limit, held) = match load.limit {
+                    Limit::Processor => ("processor", 0),
+                    Limit::Disk => ("disk", 0),
+                    Limit::Memory(held) => ("memory", held),
+                    Limit::Programs => ("programs", 0),
+                    Limit::Both => ("both", 0),
+                    Limit::Other => ("other", 0),
+                };
+                format!("load\t{}\t{}\t{letter}\t{busy}\t{read}\t{written}\t{limit}\t{held}\n", load.used, load.usable)
             }
         }
     }
@@ -76,16 +94,17 @@ impl Message {
             same_version(version.trim_start())?;
             return Ok(Message::Hello);
         }
-        at(line).map(Message::At).context("launcher-channel-message: not understood")
+        let message = if line.starts_with("load\t") { load(line).map(Message::Load) } else { at(line).map(Message::At) };
+        message.context("launcher-channel-message: not understood")
     }
 }
 
 fn at(line: &str) -> Option<Snapshot> {
-    let mut parts = line.splitn(10, '\t');
+    let mut parts = line.splitn(11, '\t');
     (parts.next()? == "at").then_some(())?;
     let id = parts.next()?;
-    let stage = STEPS.into_iter().chain([COMPACT, CHECK]).find(|s| s.id == id)?;
-    let step = parts.next()?.parse().ok().filter(|s| *s < STEPS.len())?;
+    let stage = STEPS.into_iter().chain([COMPACT, CHECK, REPACK, RECHECK]).find(|s| s.id == id)?;
+    let step = parts.next()?.parse().ok().filter(|s| *s <= ALONE)?;
     let skip = match parts.next()? {
         "0" => false,
         // Only a stage that may be skipped, in the runs that allow it.
@@ -94,9 +113,34 @@ fn at(line: &str) -> Option<Snapshot> {
     };
     let mut number = || parts.next()?.parse::<u64>().ok();
     let [index, count, done, total, seconds] = [number()?, number()?, number()?, number()?, number()?];
+    let note = match parts.next()? {
+        NO_NOTE => None,
+        id => Some(Note::ALL.into_iter().find(|note| note.id() == id)?),
+    };
     let name = parts.next()?.to_owned();
     let stage = Stage { skip, ..stage };
-    Some(Snapshot { stage, step, name, index: usize::try_from(index).ok()?, count: usize::try_from(count).ok()?, done, total, seconds })
+    Some(Snapshot { stage, step, name, index: usize::try_from(index).ok()?, count: usize::try_from(count).ok()?, done, total, seconds, note })
+}
+
+fn load(line: &str) -> Option<Load> {
+    let parts: Vec<&str> = line.split('\t').collect();
+    let ["load", used, usable, letter, busy, read, written, limit, held] = parts[..] else { return None };
+    let disk = |letter| Some(Disk { letter, busy: busy.parse().ok().filter(|b| *b <= 100)?, read: read.parse().ok()?, written: written.parse().ok()? });
+    let disk = match letter {
+        "-" => None,
+        "?" => Some(disk(None)?),
+        _ => Some(disk(Some(letter.parse().ok().filter(char::is_ascii_uppercase)?))?),
+    };
+    let limit = match limit {
+        "processor" => Limit::Processor,
+        "disk" => Limit::Disk,
+        "memory" => Limit::Memory(held.parse().ok()?),
+        "programs" => Limit::Programs,
+        "both" => Limit::Both,
+        "other" => Limit::Other,
+        _ => return None,
+    };
+    Some(Load { used: used.parse().ok()?, usable: usable.parse().ok()?, disk, limit })
 }
 
 /// What the launcher asks.
@@ -104,13 +148,20 @@ fn at(line: &str) -> Option<Snapshot> {
 pub(crate) enum Command {
     Stop,
     Skip,
+    /// The processors the work may use; `None`: automatic.
+    Processors(Option<u16>),
 }
 
+const PROCESSORS: &str = "processors ";
+const AUTO: &str = "auto";
+
 impl Command {
-    pub(crate) const fn line(self) -> &'static str {
+    pub(crate) fn line(self) -> String {
         match self {
-            Command::Stop => "stop\n",
-            Command::Skip => "skip\n",
+            Command::Stop => "stop\n".to_owned(),
+            Command::Skip => "skip\n".to_owned(),
+            Command::Processors(None) => format!("{PROCESSORS}{AUTO}\n"),
+            Command::Processors(Some(n)) => format!("{PROCESSORS}{n}\n"),
         }
     }
 
@@ -118,7 +169,11 @@ impl Command {
         match line {
             "stop" => Ok(Command::Stop),
             "skip" => Ok(Command::Skip),
-            _ => bail!("launcher-channel-command: not understood"),
+            _ => match line.strip_prefix(PROCESSORS).map(|n| (n, n.parse())) {
+                Some((AUTO, _)) => Ok(Command::Processors(None)),
+                Some((_, Ok(n))) if n > 0 => Ok(Command::Processors(Some(n))),
+                _ => bail!("launcher-channel-command: not understood"),
+            },
         }
     }
 }

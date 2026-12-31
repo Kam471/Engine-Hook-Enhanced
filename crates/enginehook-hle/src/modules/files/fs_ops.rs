@@ -87,6 +87,9 @@ pub extern "system" fn GetFileAttributesW(path: *const u16) -> u32 {
     let p = wide(path);
     let result = host!("kernel32.dll", "GetFileAttributesW": extern "system" fn(*const u16) -> u32)(p.ptr());
     if result == INVALID_FILE_ATTRIBUTES {
+        if let Some(attributes) = taken_out::attributes(p.ptr()) {
+            return attributes;
+        }
         failed::win32("GetFileAttributesW", Asked::Attributes, || failed::shown(p.ptr()));
     }
     result
@@ -136,6 +139,7 @@ pub extern "system" fn GetDiskFreeSpaceW(
 
 pub extern "system" fn FindFirstFileW(path: *const u16, data: *mut c_void) -> Handle {
     let p = wide(path);
+    taken_out::listing("FindFirstFileW", p.ptr());
     host!("kernel32.dll", "FindFirstFileW": extern "system" fn(*const u16, *mut c_void) -> Handle)(
         p.ptr(),
         data,
@@ -151,6 +155,7 @@ pub extern "system" fn FindFirstFileExW(
     flags: u32,
 ) -> Handle {
     let p = wide(path);
+    taken_out::listing("FindFirstFileExW", p.ptr());
     host!("kernel32.dll", "FindFirstFileExW": extern "system" fn(*const u16, i32, *mut c_void, i32, *mut c_void, u32) -> Handle)(
         p.ptr(),
         level,

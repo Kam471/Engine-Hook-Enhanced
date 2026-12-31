@@ -34,7 +34,7 @@ fn superseded_store(root: &Path) {
     }
     let s = AssetStore::open_write(root, "assets", &ident()).unwrap();
     for n in (0..200).step_by(2) {
-        s.put_replace_wait(key(n), 2, 900, new_bytes(n)).unwrap();
+        s.put_replace_wait(crate::Owner::NONE, key(n), 2, 900, new_bytes(n)).unwrap();
     }
     s.finish().unwrap();
 }
@@ -149,7 +149,7 @@ fn a_compacted_store_takes_new_entries_and_compacts_again() {
     {
         let s = AssetStore::open_write(dir.path(), "assets", &ident()).unwrap();
         for n in (1..200).step_by(2) {
-            s.put_replace_wait(key(n), 1, 900, old_bytes(n)).unwrap();
+            s.put_replace_wait(crate::Owner::NONE, key(n), 1, 900, old_bytes(n)).unwrap();
         }
         s.put_wait(key(500), 3, 7, vec![5; 70]).unwrap();
         s.finish().unwrap();

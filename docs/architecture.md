@@ -88,7 +88,7 @@ disk: the store, copies and restore, import, the phone's photos; the system laye
 game save provider and the `saves` command call it), `enginehook-pads` (the PC's pads:
 found, read and written to, by family; it knows nothing of the title),
 `enginehook-host` (settings and logs), `enginehook-keys` (keyboard and mouse in place of
-the title's pad: which key does what, and the keys file), `enginehook-settings` (the F10 menu),
+the title's pad and the program's own keys: which key does what, and the keys file), `enginehook-settings` (the F10 menu),
 `enginehook-text` (its words, one file a language), `enginehook-formats` (file
 formats), `enginehook-game` (title data), `enginehook-simd`,
 `enginehook-telemetry` (measurement) and `enginehook-test-card` (the only way a
@@ -174,8 +174,8 @@ files by DirectStorage straight into video memory and decompressed on the GPU. T
 and buffers have a queue each. An upload that touches content still being loaded is kept
 on the CPU until the load is proven done, so no engine queue waits for the disk.
 
-Content the engine drops stays in video memory for its next ask, up to 1 GiB, and the
-oldest goes first. The engine's own memory check does not count it as used.
+Content the engine drops stays in video memory for its next ask, up to 1152 MiB. Small and
+large content have a room each, so large content never pushes small content out. The engine's own memory check does not count it as used.
 
 What the engine evicts gives back a hole inside a heap, not the heap: Windows gets a heap
 back only when nothing is left in it. So on a full card the process holds as much after an
@@ -231,19 +231,20 @@ create -> publish -> upload or load -> ready -> release -> collect
 - The book holds its own reference to the D3D12 object, so the engine cannot free
   it too early.
 
-## Caches
+## The game data on disk
 
-The caches are in the folder `enginehook` inside the cache folder. Each kind has
-its own folder:
+The game data folder, by default the data folder, holds the game's data in the form this
+program reads and what is prepared for this PC. Each kind has its own folder:
 
 | Folder | Content |
 |---|---|
-| `assets` | streamed textures, converted to the PC layout and compressed with GDeflate |
-| `pieces` | parts of the game archives, models among them, converted for fast loading |
-| `p2` | translated shaders (DXIL), the pipelines that the game asked for and those it drew with |
-| `pipelines` | what says that the pipelines are prepared, per card, driver and build. The compiled code itself is in the graphics driver's own cache |
+| `assets/textures` | streamed textures, converted to the PC layout and compressed in blocks (LZ4) |
+| `assets/world` | parts of the game archives, models among them, converted for fast loading |
+| `assets/shaders/p2` | translated shaders (DXIL), the pipelines that the game asked for and those it drew with |
+| `assets/game` | of each file of the game that was taken out on purpose, the parts that no other folder has: indexes, headers, unpacked content |
+| `compiled/pipelines` | what says that the pipelines are prepared, per card, driver and build. The compiled code itself is in the graphics driver's own cache |
 
-`assets` and `pieces` are filled before play, by the first start or by
+`textures` and `world` are filled before play, by the first start or by
 `enginehook prewarm`. Each has one data file and one sorted manifest, which is
 loaded at start and searched in memory. An interrupted conversion continues from
 its last checkpoint. The shaders in `p2` are in numbered pack files with an index and a
@@ -251,12 +252,14 @@ journal, so a torn write at the end does not damage earlier entries.
 
 Rules:
 
-- `cache.toml` names what produced a cache. Another producer gets its own folder
+- `cache.toml` and its copy name what produced a store. When both are lost the store
+  is kept and the start stops.
+  Another producer gets its own folder
   (`<kind>-<16 hex digits>`) and deletes nothing. Old folders go only after a
   complete new fill.
 - Entries are found by the identity of the request, never by scanning content.
 - An entry that fails its checksum is not used.
-- During play, one background thread per cache writes. The frame only reads.
+- During play, one background thread per store writes. The frame only reads.
 
 ## 7. CPU memory the engine allocates
 

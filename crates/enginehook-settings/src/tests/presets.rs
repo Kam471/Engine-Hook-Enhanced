@@ -29,7 +29,7 @@ fn a_preset_sets_every_quality_level_and_nothing_else() {
     settings.step(Field::Preset, true);
     assert_eq!(settings.preset(), Some(Some(0)));
     for (knob, choice) in KNOBS.iter().zip(settings.title) {
-        let ordinary = knob.kind.is_level() && knob.state.adjustable() && knob.advanced.is_none();
+        let ordinary = knob.kind.is_level() && knob.state.adjustable() && !knob.apart;
         assert_eq!(choice.is_some(), ordinary, "{}", knob.key);
     }
     settings.title[0] = Some(3);

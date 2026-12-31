@@ -732,7 +732,7 @@ pub use prepare::burst::{frame, in_play};
 pub(crate) use prepare::disk::adapter_ids;
 pub use prepare::disk::{driver_cache_generation, flush_disk_cache, install_disk_cache, prepare_driver_cache, reread_driver_cache, shaders_version, walk_listed};
 pub use prepare::driver_files::{DRIVER_CACHE_OVER, DRIVER_CACHE_UNREAD, DriverFile, FULL_ENTRIES, driver_files};
-pub use stage::savings::{FINE_HAIR, ask_raw_rays, set_shader_savings, shader_saving_names, UNKNOWN as SHADER_SAVING_UNKNOWN};
+pub use stage::savings::{FINE_HAIR, STEADY_SUN, ask_raw_rays, set_shader_savings, shader_saving_names, UNKNOWN as SHADER_SAVING_UNKNOWN};
 pub use prepare::old_sets::{ShaderSets, delete_old_shader_sets, shader_sets};
 #[cfg(any(feature = "telemetry", feature = "diagnostics", feature = "shader-capture"))]
 pub(crate) use make::derived_root::AMD_EXT_SPACE;
@@ -770,7 +770,6 @@ pub use prepare::precompile::COUNTERS as PRECOMPILE_COUNTERS;
 pub use prepare::precreate::COUNTERS as PRECREATE_COUNTERS;
 pub use stage::stages::COUNTERS as STAGE_COUNTERS;
 pub use stage::stage_store::COUNTERS as STAGE_STORE_COUNTERS;
-pub use stage::replace::COUNTERS as REPLACE_COUNTERS;
 pub use variant::masked::COUNTERS as MASKED_COUNTERS;
 pub use variant::masked_job::COUNTERS as MASKED_JOB_COUNTERS;
 pub use prepare::scheduler::COUNTERS as SCHEDULER_COUNTERS;
@@ -779,7 +778,7 @@ pub(crate) use measure::reads::{Read, Reads};
 pub use variant::variants::COUNTERS as VARIANT_COUNTERS;
 pub use stage::translate::set_host_device;
 pub(crate) use stage::translate::exact_view_starts;
-#[cfg(all(test, feature = "amd"))]
+#[cfg(test)]
 pub(crate) use stage::translate::host_forms;
 #[cfg(test)]
 pub(crate) use stage::translate::with_test_device;

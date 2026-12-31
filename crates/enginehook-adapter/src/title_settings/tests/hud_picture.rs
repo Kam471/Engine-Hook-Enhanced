@@ -22,11 +22,41 @@ fn every_notice() -> Vec<Notice> {
         Notice::Recording { seconds: 754 },
         Notice::Saved("enginehook-frames-20261228-153012.csv".into()),
         Notice::NotSaved,
+        Notice::Unlocked { id: 6 },
+        Notice::Found { count: 55 },
     ]
 }
 
+/// The names of the achievements are the longest words a notice ends with, and
+/// each language has its own.
+#[test]
+fn every_achievement_fits_in_every_language() {
+    let (mut canvas, mut ink) = (Canvas::default(), Ink::new().expect("a drawing context"));
+    let mut wrong = Vec::new();
+    for lang in Lang::ALL {
+        for size in Size::ALL {
+            for known in &enginehook_settings::achievements::ALL {
+                let notices = [Notice::Unlocked { id: known.id }];
+                let mut state = State::default();
+                let hud = Hud { corner: Corner::TopRight, size, counter: None, notices: &notices, panel: None };
+                enginehook_text::in_language(lang, || picture(&mut state, &mut canvas, &mut ink, &hud, ((1920, 1080), 1.0), false));
+                let k = state.scale;
+                assert_eq!(state.shown.iter().filter(|s| matches!(s, Shape::Text { .. })).count(), 2);
+                for shape in &state.shown {
+                    let Shape::Text { most, font, text, .. } = shape else { continue };
+                    let (drawn_at, cut) = fitted(&mut ink, face(*font, k), text, most * k);
+                    if cut.is_some() || drawn_at != face(*font, k) {
+                        wrong.push(format!("{lang:?} {size:?}: {text}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 fn rates() -> Rates {
-    Rates { ms: Some(1000.0 / 142.0), low: Some(118.0), shown: None }
+    Rates { ms: Some(1000.0 / 142.0), low: Some(118.0), shown: Some(284.0) }
 }
 
 #[test]
@@ -151,5 +181,12 @@ fn the_pictures_are_drawn() {
     let hud = Hud { corner: Corner::TopLeft, size: Size::Medium, counter: None, notices: &notices, panel: Some(panel_size((1920, 1080), 1.0, Size::Medium)) };
     let picture = enginehook_contract::screen::png(&screen(&hud, (1920, 1080), 1.0, false), 1920, 1080);
     std::fs::write(folder.join("notices-after-the-panel-1080p.png"), picture).expect("the picture is written");
+    // An achievement, with its picture.
+    let notices = [Notice::Unlocked { id: 14 }, Notice::Found { count: 28 }];
+    for (name, output, light) in [("1080p", (1920, 1080), true), ("4k", (3840, 2160), false)] {
+        let hud = Hud { corner: Corner::TopRight, size: Size::Medium, counter: Some((Level::Fps, rates())), notices: &notices, panel: None };
+        let picture = enginehook_contract::screen::png(&screen(&hud, output, 1.0, light), output.0, output.1);
+        std::fs::write(folder.join(format!("notices-achievement-{name}.png")), picture).expect("the picture is written");
+    }
     println!("pictures: {}", folder.display());
 }

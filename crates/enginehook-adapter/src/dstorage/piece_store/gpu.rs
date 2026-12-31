@@ -1,16 +1,18 @@
 //! Seam `create/streamed-chunks-gpu`, piece reads: a page-list piece whose
 //! destination is a GPU chunk's token address is loaded by DirectStorage from
-//! the `pieces` store's GDeflate entry straight into the chunk's VRAM buffer,
-//! at the token's offset. No CPU read, no inflate, no staging copy.
+//! the `world` store's entry straight into the chunk's VRAM buffer,
+//! at the token's offset. No CPU read, no staging copy of ours.
 //!
 //! - **Decision**: the streamer's page-list read (site
-//!   [`super::pieces::Site::Pages`]); the destination is a token address only when
-//!   the chunk ask made a GPU chunk ([`crate::streamed_chunks::fill`]). A token is
-//!   never a CPU address, so every codec at a token is served here. A piece of a
-//!   chunk that came back with its content is not read.
+//!   [`super::pieces::Site::Pages`]); the destination is a token address only
+//!   when the chunk ask made a GPU chunk ([`crate::streamed_chunks::fill`]). A
+//!   token is never a CPU address, so every codec at a token is served here. A
+//!   piece of a chunk that came back with its content is not read.
 //! - **Entry**: [`super::pieces::KIND_GDEFLATE`], written by the conversion for
-//!   every class-B piece (`piece_store::convert`), keyed like every piece. None is
-//!   [`super::pieces::PIECE_MISSING`]; another kind is [`GPU_ENTRY`].
+//!   every class-B piece (`piece_store::convert`), or
+//!   [`super::pieces::KIND_GPU_BLOCKS`], keyed like
+//!   every piece. None is [`super::pieces::PIECE_MISSING`]; another kind is
+//!   [`GPU_ENTRY`].
 //! - **Completion**: the load's copy-clock value is booked on the chunk's key
 //!   (`ResourceBook::load`) and its proof is enqueued behind the request on the
 //!   title's queue (`Command::Loaded`): the batch's status completes only once
@@ -25,7 +27,8 @@ use enginehook_core::resources::{Content, Key as ResourceKey, QueueUse};
 use enginehook_telemetry::reload::{self, Event, Op};
 use enginehook_telemetry::{count, counters};
 
-use super::pieces::{ENTRY_SHAPE, KIND_GDEFLATE, NOT_INSTALLED, PIECE_MISSING, Served, key};
+use super::pieces::{ENTRY_SHAPE, KIND_GDEFLATE, KIND_GPU_BLOCKS, NOT_INSTALLED, PIECE_MISSING, Served, key};
+use crate::dstorage::road;
 use crate::dstorage::title::request::Read;
 use crate::device::DeviceOwner;
 use crate::streamed_chunks::fill::{self, Buffers, Piece, Source};
@@ -37,7 +40,7 @@ counters! {
     pub GPU_HELD_BYTES = "dstorage/pieces-gpu-held-bytes";
 }
 
-/// A piece at a token address whose store entry is not a GDeflate entry.
+/// A piece at a token address whose store entry is not one for the GPU.
 pub const GPU_ENTRY: Refusal = Refusal::new("stored-piece-gpu-entry");
 /// No device, or no DirectStorage queue on it, for a GPU piece.
 pub const GPU_NO_STORAGE: Refusal = Refusal::new("stored-piece-gpu-no-storage");
@@ -48,13 +51,15 @@ static GPU_FILE: Mutex<Option<u32>> = Mutex::new(None);
 /// The load that serves `read` at `offset` in its GPU chunk from `entry` of
 /// the data file `file` (pure).
 pub fn gpu_load(read: &Read, entry: Place, file: u32, offset: u64) -> Result<Load, Refusal> {
-    if entry.kind != KIND_GDEFLATE {
-        return Err(GPU_ENTRY);
-    }
+    let codec = match entry.kind {
+        KIND_GDEFLATE => StoredCodec::GDeflate,
+        KIND_GPU_BLOCKS => StoredCodec::Blocks,
+        _ => return Err(GPU_ENTRY),
+    };
     if entry.raw_len != read.destination_size || entry.stored_len == 0 {
         return Err(ENTRY_SHAPE);
     }
-    Ok(Load { file, offset: entry.offset, stored_len: entry.stored_len, raw_len: entry.raw_len, codec: StoredCodec::GDeflate, dst: Dst::Buffer { offset } })
+    Ok(Load { file, offset: entry.offset, stored_len: entry.stored_len, raw_len: entry.raw_len, codec, dst: Dst::Buffer { offset } })
 }
 
 /// The reload trace's record of one read issued into `into`.
@@ -66,6 +71,7 @@ pub(in crate::dstorage) fn trace_load(into: u64, load: &Load, proof: &enginehook
         b: u64::from(load.raw_len),
         // The value of the DirectStorage queue the read went to.
         d: proof.loads.iter().copied().max().unwrap_or(0),
+        extra: road::mark(load),
         ..Event::new(Op::Load)
     });
 }
@@ -105,8 +111,17 @@ pub(super) fn serve(read: &Read, archive: u64) -> Result<Served, Refusal> {
         }
         None => return Err(crate::streamed_chunks::gpu::OUTSIDE),
     };
+    use crate::dstorage::on_demand;
+    if on_demand::streams() {
+        return Ok(Served::Stream(chunk, offset));
+    }
     let pieces = super::pieces::store().ok_or(NOT_INSTALLED)?;
-    let entry = pieces.get(key(archive, read.offset, read.source_size, read.destination_size)).ok_or(PIECE_MISSING)?;
+    let key = key(archive, read.offset, read.source_size, read.destination_size);
+    let entry = match pieces.get(key) {
+        Some(entry) => entry,
+        None if on_demand::enabled() => return Ok(Served::Stream(chunk, offset)),
+        None => return Err(PIECE_MISSING),
+    };
     let id = {
         let mut file = GPU_FILE.lock().unwrap_or_else(|p| p.into_inner());
         match *file {
@@ -117,7 +132,7 @@ pub(super) fn serve(read: &Read, archive: u64) -> Result<Served, Refusal> {
             }
         }
     };
-    let load = gpu_load(read, entry, id, offset)?;
+    let load = road::taken(gpu_load(read, entry, id, offset)?, road::Of::World, key, owner)?;
     let proof = owner.book().load(chunk, &load)?;
     trace_load(read.destination as u64, &load, &proof);
     count!(GPU_LOADS);

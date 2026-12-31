@@ -3,8 +3,12 @@
 //! phase, from the processors and the user's `conversion_threads` ([`count`],
 //! pure; [`now`] reads the host).
 //!
-//! - **The user's number** is every phase's count, at most the processors
-//!   there are. It is not lowered for memory: the user may know better.
+//! - **The user's number** is how many processors every phase may use, at most
+//!   those there are. It is not lowered for memory: the user may know better.
+//!   It can change while a phase runs, on the page that shows the conversion:
+//!   while a [`Kept`] lives, the process is held to that many processors
+//!   ([`mod@kept`]) and a phase starts its automatic threads, so that both less
+//!   and more hold at once.
 //! - **Automatic, processors**: some stay free on a small PC ([`free`]). A
 //!   large one keeps the counts the conversion was measured with; every
 //!   worker runs below normal priority, so the desktop goes first there too.
@@ -16,9 +20,11 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+mod kept;
 mod room;
 
-pub use room::Room;
+pub use kept::{Kept, keep};
+pub use room::{Room, held_by_memory};
 
 const MIB: u64 = 1 << 20;
 
@@ -62,21 +68,41 @@ pub fn count(phase: Phase, logical: usize, chosen: Option<usize>) -> usize {
 /// The user's number; 0: automatic.
 static CHOSEN: AtomicUsize = AtomicUsize::new(0);
 
-/// Takes the user's number from the settings (`None`: automatic). Before the
-/// first phase.
+/// Takes the user's number (`None`: automatic): from the settings before the
+/// first phase, or from the page that shows the conversion, at any moment.
 pub fn choose(threads: Option<usize>) {
     CHOSEN.store(threads.unwrap_or(0), Ordering::Relaxed);
+    kept::follow();
 }
 
-fn chosen() -> Option<usize> {
+/// The user's number; `None`: automatic.
+pub fn chosen() -> Option<usize> {
     Some(CHOSEN.load(Ordering::Relaxed)).filter(|&n| n > 0)
 }
 
-/// [`count`] on this PC, now, with the user's number.
-pub fn now(phase: Phase) -> usize {
-    let logical = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let chosen = chosen();
+/// The logical processors of this PC.
+pub fn processors() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get())
+}
+
+/// How many processors `phase` may use now: the user's number, or as many as
+/// it has threads.
+pub fn usable(phase: Phase) -> usize {
+    count(phase, processors(), chosen())
+}
+
+/// The threads `phase` starts on a PC with `logical` processors. `held`: the
+/// process is held to the user's number, so there are enough threads for a
+/// larger one too.
+fn started(phase: Phase, logical: usize, chosen: Option<usize>, held: bool) -> usize {
     let threads = count(phase, logical, chosen);
+    if held { threads.max(count(phase, logical, None)) } else { threads }
+}
+
+/// The threads `phase` starts on this PC, now.
+pub fn now(phase: Phase) -> usize {
+    let (logical, chosen) = (processors(), chosen());
+    let threads = started(phase, logical, chosen, kept::holds());
     let available_mib = available().map(|bytes| bytes / MIB);
     tracing::info!(?phase, threads, ?chosen, logical, ?available_mib, "conversion: threads");
     threads

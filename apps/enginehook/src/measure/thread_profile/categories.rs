@@ -58,6 +58,11 @@ pub fn count_row(row: &'static str, events: Option<u64>) -> (&'static str, &'sta
     events.map_or(("error", row, -1), |n| ("count", row, n as i64))
 }
 
+/// A row of the card's own memory; what Windows did not tell is an `error` row.
+pub fn card_row(row: &'static str, bytes: Option<u64>) -> (&'static str, &'static str, i64) {
+    bytes.map_or(("error", row, -1), |n| ("card", row, n as i64))
+}
+
 /// Header of `memory.tsv`.
 pub const HEADER: &str = "t_s\tsection\tname\tbytes\n";
 
@@ -176,6 +181,7 @@ pub fn write(path: &Path, t: f64, memory: &ProcMem, processes: &[u8]) {
         rows.push(("held", held.name, held.bytes as i64));
         rows.push(("held-chunks", held.name, held.chunks as i64));
     }
+    rows.extend(enginehook_d3d12::machine::memory::memory_watch::card_rows().map(|(row, bytes)| card_row(row, bytes)));
     rows.extend(COUNTS.map(|(row, counter)| count_row(row, crate::measure::counters_dump::events(counter))));
     let body = tsv(t, &rows);
     if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(path) {

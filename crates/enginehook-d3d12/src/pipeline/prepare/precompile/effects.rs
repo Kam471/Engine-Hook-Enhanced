@@ -6,7 +6,7 @@
 //!
 //! 1. The title's programs are asked once which effects each can leave out
 //!    ([`find_effect_programs`]) and the few that can are kept, container
-//!    included, in [`FILE`] beside the cache's folders. While every effect is
+//!    included, in [`FILE`] beside the shader store. While every effect is
 //!    on and there is no such file, nothing here runs.
 //! 2. [`leave_out_effects`] settles what this process leaves out. From here on
 //!    the stage key of such a program is the one of its changed form, for the
@@ -27,10 +27,10 @@
 use enginehook_decompiler::effects::{self, Effects};
 use enginehook_cache::{Sealed, read_sealed, write_sealed};
 
-use super::super::precreate::{self, derive};
+use super::super::{folders, precreate::{self, derive}};
 use super::*;
 
-/// The programs and their containers, beside the cache's folders.
+/// The programs and their containers, beside the shader store.
 const FILE: &str = "screen-effect-programs";
 /// The layout of [`FILE`], part of its tag with the translator's build (whose
 /// matchers chose the programs).
@@ -84,7 +84,7 @@ fn decode(bytes: &[u8]) -> Option<Vec<EffectProgram>> {
 /// The programs an earlier start found under `root` in the title's files that
 /// `stamp` names; `None` when none looked.
 pub fn effect_programs(root: &Path, stamp: &str) -> Result<Option<Vec<EffectProgram>>> {
-    Ok(match read_sealed(&root.join(FILE), tag(stamp)).map_err(|_| io())? {
+    Ok(match read_sealed(&folders::shaders(root).join(FILE), tag(stamp)).map_err(|_| io())? {
         Sealed::Payload(bytes) => decode(&bytes),
         _ => None,
     })
@@ -103,7 +103,7 @@ where
     if programs.is_empty() {
         tracing::warn!(refusal = "screen-effect-programs-not-found", "pipeline: no program of this title draws a screen effect in a known shape: the settings remove none");
     }
-    write_sealed(&root.join(FILE), tag(stamp), &encode(&programs)).map_err(|_| io())?;
+    write_sealed(&folders::shaders(root).join(FILE), tag(stamp), &encode(&programs)).map_err(|_| io())?;
     Ok(programs)
 }
 
@@ -162,7 +162,7 @@ pub fn leave_out_effects(root: &Path, asked: Effects, programs: &[EffectProgram]
 /// What a pass over the present list leaves noted. The list only grows, so its
 /// length says whether a later run named another form.
 fn done(root: &Path, asked: Effects) -> String {
-    let list = std::fs::metadata(crate::pipeline::stage::stage_store::folder(root).join(enginehook_cache::pipeline_logs::RECIPES_FILE)).map_or(0, |m| m.len());
+    let list = std::fs::metadata(folders::store(root).join(enginehook_cache::pipeline_logs::RECIPES_FILE)).map_or(0, |m| m.len());
     format!("left_out = {}\nlist = {list}\nrows = {}\n", asked.bits(), own_rows::id())
 }
 

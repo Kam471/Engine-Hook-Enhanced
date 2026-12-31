@@ -1,6 +1,6 @@
 //! The title-capacity rows: decode, plan, stubs and the named refusals.
 
-use enginehook_d3d12::gpu_build::VIEW_SLOTS;
+use enginehook_d3d12::gpu_build::{AMD_AGS, NVIDIA};
 use enginehook_seam::sitetable::{Field, SiteEntry, SiteTable, blake3_hex};
 
 use super::plan::{self, Count, Form};
@@ -23,30 +23,75 @@ fn planned(table: &SiteTable) -> Result<plan::Plan<'_>, enginehook_contract::ref
 
 #[test]
 fn the_table_plans_both_capacities() {
-    let table = fresh();
-    assert!(table.verify_sites().is_empty());
-    let plan = install::plan_table(&table, &table.image, VIEW_SLOTS).unwrap();
-    let records = plan.records;
-    assert_eq!((records.title_records, records.records, records.record_bytes), (20_000, 40_000, 48));
-    // 20,000 more records of 48 bytes and the 128-byte rounding fit 1 MiB.
-    assert_eq!(records.r4_grow, 0x10_0000);
-    let list = plan.list;
-    assert_eq!((list.title_entries, list.entries, list.entry_bytes), (47_500, 95_000, 32));
-    assert_eq!((list.block, list.array, list.cursor), (0x93F_6820, 0x940_BFF0, 0x957_F170));
-    assert_eq!(list.block_bytes(), 0x157D0 + 95_000 * 32);
-    let refs: Vec<_> = plan.rows.iter().filter(|row| matches!(row.form, Form::ListRef { .. })).collect();
-    assert_eq!(refs.len(), 46);
-    assert!(plan.rows.iter().any(|row| row.form == Form::ListAppend(0x957_F170)));
-    assert!(plan.rows.iter().any(|row| row.form == Form::RecordCount(0x18)));
-    // Both readers of the persistent descriptor count, one shift.
-    let shift = u8::from(VIEW_SLOTS == u32::MAX);
-    assert_eq!((plan.descriptor_shift, plan.descriptor_counts), (shift, [0xA94_393C, 0xA94_3940]));
-    assert!(plan.rows.iter().any(|row| row.form == Form::SlotAlloc));
-    // The release reads the base the allocator reads.
-    assert!(plan.rows.iter().any(|row| row.form == Form::SlotFree(0x75E_74E8)));
-    for register in [Count::Esi, Count::Ecx] {
-        assert!(plan.rows.iter().any(|row| row.form == Form::DescriptorCount { register, target: 0xA94_3940 }));
+    for limit in [AMD_AGS.view_slots, NVIDIA.view_slots] {
+        let table = fresh();
+        assert!(table.verify_sites().is_empty());
+        let plan = install::plan_table(&table, &table.image, limit).unwrap();
+        let records = plan.records;
+        assert_eq!((records.title_records, records.records, records.record_bytes), (20_000, 40_000, 48));
+        // 20,000 more records of 48 bytes and the 128-byte rounding fit 1 MiB.
+        assert_eq!(records.r4_grow, 0x10_0000);
+        let list = plan.list;
+        assert_eq!((list.title_entries, list.entries, list.entry_bytes), (47_500, 95_000, 32));
+        assert_eq!((list.block, list.array, list.cursor), (0x93F_6820, 0x940_BFF0, 0x957_F170));
+        assert_eq!(list.block_bytes(), 0x157D0 + 95_000 * 32);
+        let refs: Vec<_> = plan.rows.iter().filter(|row| matches!(row.form, Form::ListRef { .. })).collect();
+        assert_eq!(refs.len(), 46);
+        assert!(plan.rows.iter().any(|row| row.form == Form::ListAppend(0x957_F170)));
+        assert!(plan.rows.iter().any(|row| row.form == Form::RecordCount(0x18)));
+        // Both readers of the persistent descriptor count, one shift.
+        let shift = u8::from(limit == u32::MAX);
+        assert_eq!((plan.descriptor_shift, plan.descriptor_counts), (shift, [0xA94_393C, 0xA94_3940]));
+        assert!(plan.rows.iter().any(|row| row.form == Form::SlotAlloc));
+        // The release reads the base the allocator reads.
+        assert!(plan.rows.iter().any(|row| row.form == Form::SlotFree(0x75E_74E8)));
+        for register in [Count::Esi, Count::Ecx] {
+            assert!(plan.rows.iter().any(|row| row.form == Form::DescriptorCount { register, target: 0xA94_3940 }));
+        }
     }
+}
+
+#[test]
+fn the_most_jobs_ever_out_are_read_from_the_pools_words() {
+    use super::jobs::{most_out, render};
+    let table = fresh();
+    assert_eq!(planned(&table).unwrap().job_pool, 0x764_A8F0);
+    // The title's own words of a new pool of six, by its rules: take the head of
+    // the list and mark it, give one back at the head with the next generation.
+    let mut words = [0x2_0001u32, 0x2_0002, 0x2_0003, 0x2_0004, 0x2_0005, 0x3_FFFE];
+    let mut head = 0u32;
+    let most = |words: &[u32; 6]| most_out(6, |entry| words[entry as usize]);
+    let take = |words: &mut [u32; 6], head: &mut u32| {
+        let entry = *head;
+        *head = words[entry as usize] & 0x1_FFFF;
+        words[entry as usize] |= 0x1_FFFF;
+        entry
+    };
+    let give = |words: &mut [u32; 6], head: &mut u32, entry: u32| {
+        let word = &mut words[entry as usize];
+        *word = ((*word & !0x1_FFFF) + 0x2_0000) | *head;
+        *head = entry;
+    };
+    assert_eq!(most(&words), 0);
+    let (a, b, c) = (take(&mut words, &mut head), take(&mut words, &mut head), take(&mut words, &mut head));
+    assert_eq!((a, b, c, most(&words)), (0, 1, 2, 3));
+    for entry in [b, a, c] {
+        give(&mut words, &mut head, entry);
+    }
+    assert_eq!(most(&words), 3, "all back, the most stays");
+    for _ in 0..3 {
+        assert!(take(&mut words, &mut head) < 3, "what came back goes out first");
+    }
+    assert_eq!(most(&words), 3);
+    for _ in 0..3 {
+        take(&mut words, &mut head);
+    }
+    assert_eq!((most(&words), head), (6, 0x1_FFFE), "the last entry too");
+    assert_eq!(render(4096, 12, 1024), "job-pool entries=4096 out=12 most=1024(25.0%)");
+    // A row that names another address.
+    let mut table = fresh();
+    set(&mut table, "job_pool_548df", "target", 0x764_A8F8);
+    assert_eq!(planned(&table).err(), Some(BAD_ROW));
 }
 
 /// The slots of an arena block, and what comes before the arena.
@@ -59,10 +104,10 @@ const SETS: u64 = 32_768;
 #[test]
 fn every_arena_block_is_below_the_view_limit() {
     let table = fresh();
-    // The build's own limit, vkd3d-proton's off its descriptor heap path, a
+    // The two limits of the cards' columns, vkd3d-proton's off its descriptor heap path, a
     // heap that holds the layout to its last slot but one, and what the AMD
     // driver of Windows reports: the layout there is the one of no limit.
-    for limit in [VIEW_SLOTS, 1_000_000, 1_572_865, 33_554_432] {
+    for limit in [AMD_AGS.view_slots, NVIDIA.view_slots, 1_572_865, 33_554_432] {
         every_block_is_below(&table, limit);
     }
 }
@@ -105,12 +150,14 @@ fn the_logged_stops_are_the_first_block_past_the_limit() {
 #[test]
 fn the_block_count_readers_change_together() {
     let table = fresh();
-    let plan = install::plan_table(&table, &table.image, VIEW_SLOTS).unwrap();
-    let aimed = install::aimed_rows(&plan, BASE, BASE + 0xB10_0000).unwrap();
-    let new: Vec<_> = plan.rows.iter().zip(&aimed).filter(|(row, _)| matches!(row.form, Form::ArenaBlocks { .. })).collect();
-    assert_eq!(new.len(), 3);
-    for (row, new) in new {
-        assert_eq!(new.is_some(), VIEW_SLOTS != u32::MAX, "{}", row.name);
+    for limit in [AMD_AGS.view_slots, NVIDIA.view_slots] {
+        let plan = install::plan_table(&table, &table.image, limit).unwrap();
+        let aimed = install::aimed_rows(&plan, BASE, BASE + 0xB10_0000).unwrap();
+        let new: Vec<_> = plan.rows.iter().zip(&aimed).filter(|(row, _)| matches!(row.form, Form::ArenaBlocks { .. })).collect();
+        assert_eq!(new.len(), 3);
+        for (row, new) in new {
+            assert_eq!(new.is_some(), limit != u32::MAX, "{}", row.name);
+        }
     }
     // mov eax|ecx, 156; nop: the length of the load it replaces.
     assert_eq!(stubs::blocks_load(0xB8, 156), [0xB8, 156, 0, 0, 0, 0x90]);
@@ -124,9 +171,25 @@ fn the_block_count_readers_change_together() {
 }
 
 #[test]
+fn tern_the_job_pools_ask_the_title_for_their_count() {
+    let mut table = fresh();
+    let jobs: Vec<_> = planned(&table).unwrap().rows.iter().filter(|row| matches!(row.form, Form::JobPlaces { .. })).map(|row| (row.name.to_owned(), row.form)).collect();
+    assert_eq!(jobs.len(), plan::JOB_POOLS);
+    for (name, form) in jobs {
+        let Form::JobPlaces { lookup, most, pool } = form else { unreachable!() };
+        assert_eq!(lookup, 0x50C_EF40);
+        let own = if name == "jobs_5b7b100" { (2000, 0x764_A8F0) } else { (0x1_FFFD, 0x98F_14E8) };
+        assert_eq!((most, pool), own, "{name}");
+    }
+    // One without the other: more jobs could run than somebody can wait for.
+    table.sites.retain(|entry| entry.name != "jobs_waited_for_5b7b080");
+    assert_eq!(planned(&table).err(), Some(BAD_ROW));
+}
+
+#[test]
 fn every_reference_is_aimed_at_the_same_offset_of_the_host_block() {
     let table = fresh();
-    let plan = install::plan_table(&table, &table.image, VIEW_SLOTS).unwrap();
+    let plan = install::plan_table(&table, &table.image, AMD_AGS.view_slots).unwrap();
     let host = BASE + 0xB10_0000;
     let aimed = install::aimed_rows(&plan, BASE, host).unwrap();
     for (row, new) in plan.rows.iter().zip(&aimed) {
@@ -156,7 +219,7 @@ fn every_reference_is_aimed_at_the_same_offset_of_the_host_block() {
 #[test]
 fn the_stubs_keep_the_titles_instructions() {
     let table = fresh();
-    let plan = install::plan_table(&table, &table.image, VIEW_SLOTS).unwrap();
+    let plan = install::plan_table(&table, &table.image, AMD_AGS.view_slots).unwrap();
     let count = stubs::count_stub(0x18, &plan.records, 0x1122_3344_5566_7788);
     // mov eax,[rax+18h]; cmp eax,20000; jne fail; mov eax,40000; shl eax,4; lea ebx,[rax+rax*2]; ret.
     assert_eq!(&count[..4], &[0x8B, 0x40, 0x18, 0x3D]);
@@ -225,12 +288,7 @@ fn the_slot_stubs_hand_back_count_and_stop() {
     assert_eq!(&counted[13..21], &(LIVE as u64).to_le_bytes());
     assert_eq!(&counted[21..26], &[0xF0, 0x49, 0xFF, 0x01, 0xC3]);
     assert_eq!(&counted[26..28], &[0xFF, 0x25]);
-    let free = stubs::slot_free_stub(0xBEEF, LIVE);
-    assert_eq!(&free[..5], &[0x48, 0x89, 0xC8, 0x49, 0xB9]);
-    assert_eq!(&free[5..13], &0xBEEFu64.to_le_bytes());
-    assert_eq!(&free[13..18], &[0x49, 0x2B, 0x01, 0x49, 0xB9]);
-    assert_eq!(&free[26..], &[0xF0, 0x49, 0xFF, 0x09, 0xC3]);
-    assert!(counted.len() <= 48 && free.len() <= 48);
+    assert!(counted.len() <= 48);
     assert_eq!(super::slots::render(1, 3, 4), "descriptor-slots live=1/4(25.0%) peak=3(75.0%)");
 }
 
@@ -318,7 +376,7 @@ fn changed_bytes_or_a_missing_row_are_refused() {
     row.bytes[5] ^= 0x10;
     row.blake3 = blake3_hex(&row.bytes);
     assert_eq!(planned(&table).err(), Some(BAD_ROW));
-    for name in ["record_count_cc83ec", "r4_room_5c5ffa3", "pool_full_4f3fc06", "list_capacity_80d62a", "list_append_25e6326", "region_count_5c5ff1e", "list_count_2478f36", "slot_alloc_55ac2a1", "slot_free_4fb0580", "arena_blocks_5c5ff62", "arena_blocks_43c3a23", "arena_blocks_247b470", "arena_records_247ac75", "arena_token_5c2c0", "job_contexts_5ada160"] {
+    for name in ["record_count_cc83ec", "r4_room_5c5ffa3", "pool_full_4f3fc06", "list_capacity_80d62a", "list_append_25e6326", "region_count_5c5ff1e", "list_count_2478f36", "slot_alloc_55ac2a1", "slot_free_4fb0580", "arena_blocks_5c5ff62", "arena_blocks_43c3a23", "arena_blocks_247b470", "arena_records_247ac75", "arena_token_5c2c0", "job_contexts_5ada160", "job_pool_548df"] {
         let mut table = fresh();
         table.sites.retain(|entry| entry.name != name);
         assert_eq!(planned(&table).err(), Some(BAD_ROW), "{name}");

@@ -61,10 +61,10 @@ fn an_archive_gives_one_entry_that_play_reads_back() {
     let identity = crate::dstorage::piece_store::pieces::identity();
     let store = AssetStore::open_write(dir.path(), crate::dstorage::piece_store::pieces::STORE_KIND, &identity).unwrap();
     let go = AtomicBool::new(false);
-    assert_eq!(convert(&store, &file, 9, &resources, 2, &go, &|_, _| {}), Ok(4));
-    assert_eq!(convert(&store, &file, 10, &[], 2, &go, &|_, _| {}), Ok(0), "an archive without any has an entry too");
+    assert_eq!(convert(&store, &file, 9, Owner::NONE, &resources, 2, &go, &|_, _| {}), Ok(4));
+    assert_eq!(convert(&store, &file, 10, Owner::NONE, &[], 2, &go, &|_, _| {}), Ok(0), "an archive without any has an entry too");
     go.store(true, Ordering::Relaxed);
-    assert_eq!(convert(&store, &file, 11, &resources, 2, &go, &|_, _| {}), Err(CANCELLED));
+    assert_eq!(convert(&store, &file, 11, Owner::NONE, &resources, 2, &go, &|_, _| {}), Err(CANCELLED));
     store.finish().unwrap();
     drop(store);
     let store = AssetStore::open_read(dir.path(), crate::dstorage::piece_store::pieces::STORE_KIND, &identity).unwrap();
@@ -89,7 +89,7 @@ fn a_resource_the_conversion_does_not_know_stops_it_by_name() {
     assert_eq!(resource(&file, &pieces, &mut inflater).unwrap_err().name(), "packed-bvh-gpu-pointer");
     assert_eq!(resource(&file, &pieces[..1], &mut inflater), Err(PIECES), "no GPU part");
     let store = AssetStore::open_write(dir.path(), crate::dstorage::piece_store::pieces::STORE_KIND, &crate::dstorage::piece_store::pieces::identity()).unwrap();
-    let r = convert(&store, &file, 9, &[pieces], 1, &AtomicBool::new(false), &|_, _| {});
+    let r = convert(&store, &file, 9, Owner::NONE, &[pieces], 1, &AtomicBool::new(false), &|_, _| {});
     assert_eq!(r.unwrap_err().name(), "packed-bvh-gpu-pointer");
     assert!(!store.contains(facts_key(9)), "nothing half made is stored");
 }

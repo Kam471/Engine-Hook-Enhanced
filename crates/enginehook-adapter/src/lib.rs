@@ -14,6 +14,8 @@ pub mod pipeline_order;
 pub mod root_srv;
 pub mod texture;
 #[cfg(windows)]
+pub mod title_pools;
+#[cfg(windows)]
 pub mod title_settings;
 pub mod profile_override;
 
@@ -71,6 +73,8 @@ pub mod effect_placement;
 #[cfg(all(windows, feature = "telemetry"))]
 pub mod shadow_lights;
 #[cfg(all(windows, feature = "telemetry"))]
+pub mod image_faults;
+#[cfg(all(windows, feature = "telemetry"))]
 pub mod record_phases;
 pub mod title_counts;
 #[cfg(all(windows, feature = "telemetry"))]
@@ -93,7 +97,6 @@ pub mod output_size;
 pub mod upscaler;
 #[cfg(windows)]
 pub mod max_ray_tracing;
-pub mod speed_limiter;
 #[cfg(windows)]
 pub mod pacing;
 #[cfg(windows)]
@@ -109,6 +112,7 @@ pub mod packed_bvh;
 #[cfg(windows)]
 pub mod cpu_alloc_sites;
 #[cfg(windows)]
+#[cfg(windows)]
 pub mod prompt_icons;
 #[cfg(windows)]
 pub mod texture_detail;
@@ -117,7 +121,11 @@ pub mod title_capacity;
 #[cfg(windows)]
 pub mod title_controls;
 #[cfg(windows)]
+pub mod title_distances;
+#[cfg(windows)]
 pub mod title_graphics_tab;
+#[cfg(windows)]
+pub mod title_sharpening;
 #[cfg(windows)]
 pub mod antilag;
 #[cfg(windows)]
@@ -149,7 +157,15 @@ pub mod streets;
 #[cfg(windows)]
 pub mod pad_effects;
 #[cfg(windows)]
+pub mod speed_limiter;
+#[cfg(windows)]
 pub mod photo_delete;
+#[cfg(windows)]
+pub mod exit_game;
+#[cfg(windows)]
+pub mod title_saves;
+#[cfg(windows)]
+pub mod achievement_origin;
 #[cfg(windows)]
 pub mod screen_effects;
 #[cfg(windows)]

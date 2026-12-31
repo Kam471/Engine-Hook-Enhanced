@@ -1,7 +1,7 @@
 use super::Error;
 use super::cipher::{KEY_UNKNOWN, KeyMaterial, cbc_decrypt};
-use super::toc::{self, ATTR_FILE, ATTR_RANGES, ATTR_RESOURCE, CODEC_ZLIB, Header, MAGIC, Piece, Resource, Toc};
-use super::walk::{self, Census, Class, Located, STORED_SIZE, STRADDLES};
+use super::toc::{self, ATTR_ENCRYPTED, ATTR_FILE, ATTR_RANGES, ATTR_RESOURCE, CODEC_ZLIB, Header, MAGIC, Piece, Resource, Toc};
+use super::walk::{self, Census, Class, Located, Part, STORED_SIZE, STRADDLES};
 
 /// The deterministic generator the golden was made with (xorshift64).
 struct Gen(u64);
@@ -202,11 +202,57 @@ fn the_walk_places_every_piece_of_a_resource() {
     let mut census = Census::default();
     let mut got = Vec::new();
     walk::walk(&mut read, &material(), len as u64, 0, 0, &mut census, &mut |l| got.push((l.offset, l.class, l.resource.map(|r| r.file_type)))).unwrap();
+    let mut head = Vec::new();
+    walk::parts(&mut read, &material(), len as u64, (0, len as u64), 0, &mut Census::default(), &mut |p| head.extend(matches!(p, Part::Head(_)).then_some(p))).unwrap();
+    assert_eq!(head, [Part::Head(0x1000)]);
     // A header whose TOC would end past the file asks for no memory: refused by name.
     let toc = u64::from(u32::from_le_bytes([t[4], t[5], t[6], t[7]]));
     assert_eq!(walk::walk(&mut read, &material(), toc - 1, 0, 0, &mut Census::default(), &mut |_| {}), Err(walk::TOC_PAST_FILE));
     assert_eq!(got, vec![(0x1010, Class::Objects, Some(0x49)), (0x1050, Class::Gpu, Some(0x49))]);
     assert_eq!((census.archives, census.resources, census.pieces), (1, 1, 2));
+}
+
+/// A file entry of `stored` bytes at `offset`.
+fn file_row(offset: u64, stored: u64, logical: u64) -> Vec<u8> {
+    [offset / 16, stored / 16, logical].iter().flat_map(|w| w.to_le_bytes()).collect()
+}
+
+#[test]
+fn the_parts_of_an_archive_are_all_its_bytes() {
+    let resource = |offset: u32, stored: u32| [0x1000, 0, stored / 16, offset / 16, 0x49].iter().flat_map(|w: &u32| w.to_le_bytes()).collect::<Vec<u8>>();
+    // A file, an archive in the archive with a file of its own, an encrypted file.
+    let mut inner = plain_toc(&[(ATTR_FILE, 24, vec![file_row(0x200, 0x40, 0x90)])], 1);
+    let inner_toc = inner.len() as u64;
+    inner.resize(0x300, 0x11);
+    let files = vec![file_row(0x1000, 0x20, 0x20), file_row(0x2000, 0x300, 0x300), file_row(0x3000, 0x50, 0x50)];
+    let mut t = plain_toc(&[(ATTR_FILE, 24, files), (ATTR_ENCRYPTED, 4, vec![vec![0; 4]; 3])], 3);
+    let toc = t.len() as u64;
+    // Only the last entry is encrypted: the first two have no such row.
+    let index = 64 + 24 * 2;
+    assert_eq!(t[index..index + 6], [0, 0, 1, 1, 2, 2]);
+    (t[index + 1], t[index + 3]) = (0xFF, 0xFF);
+    t.resize(0x4000, 0);
+    t[0x2000..0x2300].copy_from_slice(&inner);
+    let parts = |t: &[u8]| {
+        let mut read = |at: u64, buf: &mut [u8]| -> Result<(), Error> {
+            buf.copy_from_slice(t.get(at as usize..at as usize + buf.len()).ok_or(walk::READ)?);
+            Ok(())
+        };
+        let mut got = Vec::new();
+        let mut census = Census::default();
+        walk::parts(&mut read, &material(), t.len() as u64, (0, t.len() as u64), 0, &mut census, &mut |p| got.push(p)).unwrap();
+        (got, census)
+    };
+    let plain = |offset, bytes| Part::Plain { offset, bytes };
+    let (got, census) = parts(&t);
+    assert_eq!(got, [plain(0, toc), plain(0x1000, 0x20), plain(0x2000, inner_toc), plain(0x2200, 0x40), plain(0x2240, 0xC0), plain(0x3000, 0x50), plain(0x3050, 0xFB0)]);
+    assert_eq!((census.archives, census.files, census.encrypted), (2, 3, 1));
+    // A resource without a range table lies as it is; an archive that ends with its last
+    // entry has nothing behind it.
+    let mut t = plain_toc(&[(ATTR_RESOURCE, 20, vec![resource(0x1000, 0x100)])], 1);
+    let toc = t.len() as u64;
+    t.resize(0x1100, 0);
+    assert_eq!(parts(&t).0, [plain(0, toc), plain(0x1000, 0x100)]);
 }
 
 #[test]

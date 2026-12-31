@@ -1,8 +1,8 @@
 //! Levels a live texture holds and its slot gave up.
 //!
 //! The texture stays its slot's: only the bytes of its largest levels are
-//! held for nobody, until the slot wants them again. They stand in the one age
-//! list of the retained index beside dropped content. Past the bound the
+//! held for nobody, until the slot wants them again. They stand in the age
+//! list of the retained index beside the larger dropped content. Past its room the
 //! oldest are chosen ([`ResourceBook::bound_retained`]); a worker makes the
 //! shorter texture ([`ResourceBook::next_shrink`], [`ResourceBook::shrunk`]),
 //! and the slot's own thread exchanges the two ([`ResourceBook::made_shrinks`],

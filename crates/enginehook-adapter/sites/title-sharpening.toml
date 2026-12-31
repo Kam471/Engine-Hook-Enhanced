@@ -1,0 +1,64 @@
+# Site table of the seam policy/title-sharpening.
+
+format = 1
+
+[image]
+blake3 = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93"
+sha256 = "e95020b2fa4a721db3df59fdecf75621730ac559d8835252f6c3b658d5a08993"
+size = 120181760
+
+[[site]]
+seam = "policy/title-sharpening"
+name = "take"
+rva = 0x4506f0
+bytes = "488b05e935680a488b4808488b01ff5048c5fa1080c8020000c5fa1105f3606f0a"
+blake3 = "30f89b569475bea2c8c6b618ed366c577576dc1166f347fd83e82ff36122da01"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "take"
+
+[[site]]
+seam = "policy/title-sharpening"
+name = "current"
+rva = 0x5073a10
+bytes = "488d8148080000c3"
+blake3 = "42ff58b18d5eaada6ba4ebc9eb657dbc62c455a3cc5e9ba5bfff9120364298d4"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "current"
+
+[[site]]
+seam = "policy/title-sharpening"
+name = "test"
+rva = 0x17c0cb4
+bytes = "c5fa1005485b3809"
+blake3 = "615fb78fc957e2c132efda09deef14befaba1e4cbe243a05fc773990fade44d3"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "read"
+
+[[site]]
+seam = "policy/title-sharpening"
+name = "use"
+rva = 0x29063d6
+bytes = "c5fa100526042408"
+blake3 = "8854e4a0a0d3bb15e5ac97c11033b020052e705e21aeb6515e4db7b0e8c6dc6a"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "read"

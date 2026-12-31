@@ -31,7 +31,7 @@ use std::sync::{Mutex, PoisonError};
 use enginehook_contract::refusal::Refusal;
 
 pub use hooks::{
-    check, create_context, destroy_context, dispatch, pick, query, retire_waiting, retire_when_done, retire_when_quiet,
+    check, create_context, destroy_context, dispatch, pick, question, query, retire_waiting, retire_when_done, retire_when_quiet,
     stop_unless_the_model_runs,
 };
 pub use install::{audit, install, install_table};

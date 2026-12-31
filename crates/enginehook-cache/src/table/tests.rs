@@ -5,7 +5,7 @@ pub(super) fn k(n: u32) -> Key {
 }
 
 pub(super) fn e(n: u32) -> Entry {
-    Entry { pack: 0, offset: u64::from(n) * 11, stored_len: n + 1, raw_len: n * 2 + 1, kind: 4, checksum: u64::from(n) ^ 0xABCD }
+    Entry { pack: 0, offset: u64::from(n) * 11, stored_len: n + 1, raw_len: n * 2 + 1, kind: 4, checksum: u64::from(n) ^ 0xABCD, owner: Owner::from_word(u64::from(n)) }
 }
 
 /// A final manifest of the first `n` entries.
@@ -100,7 +100,7 @@ fn a_loaded_manifest_is_smaller_than_its_file_and_writes_it_back() {
     let mut all: Vec<_> = (0..n).map(|i| (k(i), e(i))).collect();
     let image = Table::encode(&Table::empty(), &mut all, 77, true, 3);
     let t = Table::parse(&image).unwrap();
-    assert_eq!((HELD, t.held.len(), t.held.capacity()), (41, n as usize * HELD, n as usize * HELD));
+    assert_eq!((HELD, t.held.len(), t.held.capacity()), (48, n as usize * HELD, n as usize * HELD));
     assert!(Table::encode(&t, &mut Vec::new(), 77, true, 3) == image);
 }
 

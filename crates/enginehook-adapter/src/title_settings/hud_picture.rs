@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use enginehook_d3d12::overlay::hud::{Drawn, Look};
 use enginehook_d3d12::overlay::panel::canvas::{Canvas, Ink};
 use enginehook_d3d12::overlay::panel::draw as panel;
+use enginehook_settings::achievements::pictures::Pictures;
 use enginehook_settings::hub;
 use enginehook_settings::hud::{self, Hud, Kept, Laid, Notice, Rates, Size};
 use enginehook_settings::menu_view::Shape;
@@ -25,6 +26,8 @@ struct State {
     shown: Vec<Shape>,
     laid: Option<Laid>,
     kept: Kept,
+    /// Those of the notices on the screen.
+    pictures: Pictures,
     /// The scale the font's glyphs were made for.
     scale: f32,
 }
@@ -49,7 +52,7 @@ pub(super) fn draw(canvas: &mut Canvas, ink: &mut Ink, look: &Look<'_>) -> Drawn
         let hud = Hud {
             corner,
             size,
-            counter: level.counter().map(|level| (level, Rates { ms: look.frames.mean, low: look.frames.low_1, shown: enginehook_d3d12::streamline::generation::shown_for_one() })),
+            counter: level.counter().map(|level| (level, Rates { ms: look.frames.mean, low: look.frames.low_1, shown: look.frames.shown })),
             notices: &notices,
             panel: (level == PerfOverlay::Full).then(|| panel_size(look.output, look.windows, size)),
         };
@@ -71,12 +74,13 @@ fn picture(state: &mut State, canvas: &mut Canvas, ink: &mut Ink, hud: &Hud<'_>,
     let mut measure = |font, text: &str| ink.width(face(font, k), text) / k;
     let Some(laid) = hud::build(hud, output, windows, &mut state.kept, &mut measure, &mut state.shapes) else {
         state.laid = None;
+        state.pictures.sweep();
         return Drawn::Nothing;
     };
     if !again && state.laid == Some(laid) && state.shapes == state.shown {
         return Drawn::Same;
     }
-    draw_shapes(canvas, ink, &state.shapes, laid.size, k);
+    draw_shapes(canvas, ink, &mut state.pictures, &state.shapes, laid.size, k);
     std::mem::swap(&mut state.shown, &mut state.shapes);
     state.laid = Some(laid);
     Drawn::New(laid.at)

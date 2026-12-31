@@ -19,6 +19,7 @@ use crate::{HleModule, hle_export};
 use enginehook_contract::picture::picture;
 
 mod menu_input;
+mod own_keys;
 mod window_mode;
 
 pub use window_mode::keys_to_mods;
@@ -206,29 +207,12 @@ fn starts_fullscreen() -> bool {
     !cfg!(test) && std::env::var_os("ENGINEHOOK_FULLSCREEN").is_none_or(|v| v != "0")
 }
 
-/// "Start in full screen" of the launcher: what F11 does, once, as the title
+/// "Borderless full screen" as the launcher's window mode: what the key does, once, as the title
 /// makes its window.
 fn start_fullscreen(hwnd: HWND) {
     if starts_fullscreen() {
         ensure_dpi_aware();
         window_mode::toggle(hwnd);
-    }
-}
-
-/// Whether Ctrl is down, as of the message being handled.
-fn ctrl_held() -> bool {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL};
-    // SAFETY: no arguments that can be wrong.
-    unsafe { GetKeyState(i32::from(VK_CONTROL)) < 0 }
-}
-
-fn is_alt_enter(message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
-    let alt = lparam & (1 << 29) != 0;
-    match message {
-        wm::WM_SYSKEYDOWN | wm::WM_SYSKEYUP => alt && wparam == VK_RETURN as usize,
-        wm::WM_SYSCHAR => alt && wparam == 0x0d,
-        _ => false,
     }
 }
 
@@ -529,6 +513,7 @@ fn hook(hwnd: HWND) {
         wm::SetWindowLongPtrW(hwnd, wm::GWLP_WNDPROC, window_proc as *const () as isize);
         if wm::GetParent(hwnd).is_null() && !offscreen() {
             start_fullscreen(hwnd);
+            window_mode::offer(hwnd);
             english_input();
             super::icon::start(hwnd);
             super::theme::apply(hwnd);
@@ -624,35 +609,19 @@ extern "system" fn window_proc(
     let top_level = message == wm::WM_CLOSE && unsafe { wm::GetParent(hwnd) }.is_null();
     if let Some(why) = close_request(message, wparam, top_level) {
         super::gameinput::on_window_unfocused(hwnd);
-        end_title(why, Box::new(|| {}));
+        player_leaves(why);
         return 0;
     }
     if message == wm::WM_SYSCOMMAND && wparam & 0xFFF0 == wm::SC_KEYMENU as usize {
         return 0;
     }
-    // F11: windowed <-> borderless fullscreen (first key-down acts; repeats and
-    // the key-up are swallowed too, so the title never sees F11).
-    if window_mode::is_f11(message, wparam) && !window_mode::of_the_mods(ctrl_held()) && unsafe { wm::GetParent(hwnd) }.is_null() {
-        if matches!(message, wm::WM_KEYDOWN | wm::WM_SYSKEYDOWN) && lparam & (1 << 30) == 0 {
-            window_mode::toggle(hwnd);
-        }
-        return 0;
-    }
-    // The port's F9 overlay and F10 menu (enginehook-settings): F10 arrives
-    // as WM_SYSKEYDOWN. A key the menu takes never reaches the title.
-    if (message == wm::WM_KEYDOWN || message == wm::WM_SYSKEYDOWN)
-        && enginehook_settings::hub::key(
-            wparam as u32,
-            unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x10) } < 0,
-            lparam & (1 << 30) != 0,
-        )
-    {
-        menu_input::follow(hwnd);
+    // The program's own keys and those of its open menu never reach the title.
+    if own_keys::take(hwnd, message, wparam, lparam) || window_mode::asked(hwnd, message) {
         return 0;
     }
     // The click that brings the window to the front presses nothing.
     let to_front = super::gameinput::brought_to_front(message, lparam);
-    // While the F10 menu is open the mouse is not the title's.
+    // While the settings menu is open the mouse is not the title's.
     let menu_open = enginehook_settings::hub::menu_open();
     if menu_open && let Some(answer) = menu_input::hand(hwnd, message, wparam, lparam, to_front) {
         return answer;
@@ -772,26 +741,6 @@ extern "system" fn window_proc(
                 return 0;
             }
         }
-        wm::WM_KEYDOWN if (lparam & (1 << 30)) == 0 && !menu_open => match wparam as u32 {
-            0x76 | 0x77 if window_mode::of_the_mods(ctrl_held()) => {}
-            0x76 if super::gameinput::native_mouse_enabled() => {
-                crate::mousehook::next_vehicle_auto_center();
-                return 0;
-            }
-            0x77 => {
-                super::gameinput::toggle_user_mouse_capture(hwnd);
-                return 0;
-            }
-            0xDB if super::gameinput::native_mouse_enabled() => {
-                super::gameinput::adjust_mouse_sensitivity(1.0 / 1.15);
-                return 0;
-            }
-            0xDD if super::gameinput::native_mouse_enabled() => {
-                super::gameinput::adjust_mouse_sensitivity(1.15);
-                return 0;
-            }
-            _ => {}
-        },
         wm::WM_ACTIVATE => {
             let active = wparam & 0xffff != wm::WA_INACTIVE as usize;
             if !active {
@@ -812,12 +761,6 @@ extern "system" fn window_proc(
             super::gameinput::refresh_cursor_clip(hwnd);
         }
         _ => {}
-    }
-    if is_alt_enter(message, wparam, lparam) {
-        if message == wm::WM_SYSKEYDOWN && lparam & (1 << 30) == 0 && unsafe { wm::GetParent(hwnd) }.is_null() {
-            window_mode::toggle(hwnd);
-        }
-        return 0;
     }
     if message == wm::WM_WINDOWPOSCHANGING
         && lparam != 0
@@ -850,15 +793,42 @@ fn close_request(message: u32, wparam: WPARAM, top_level: bool) -> Option<&'stat
     }
 }
 
+/// The player's way out, by the window or by the title's own menu: the same
+/// shutdown, and only the first request counts. Returns at once; the title
+/// plays on until what [`before_player_leaves`] was given is through.
+pub fn player_leaves(why: &'static str) {
+    end_title_after(why, BEFORE_LEAVING.get().copied(), Box::new(|| {}));
+}
+
+/// What the player's way out waits for before the title is told to suspend,
+/// with limits of its own: a suspended title makes no save any more.
+static BEFORE_LEAVING: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+/// Registers that wait; once per process.
+pub fn before_player_leaves(wait: fn()) {
+    let _ = BEFORE_LEAVING.set(wait);
+}
+
+/// Whether this is the first request to end.
+fn first_request(ending: &AtomicBool) -> bool {
+    !ending.swap(true, Ordering::SeqCst)
+}
+
+/// The title's own request to end. No wait: the thread that asks may be the
+/// one that would finish a save.
 pub(crate) fn end_title(why: &'static str, then: Box<dyn FnOnce() + Send>) {
+    end_title_after(why, None, then);
+}
+
+fn end_title_after(why: &'static str, wait: Option<fn()>, then: Box<dyn FnOnce() + Send>) {
     static ENDING: AtomicBool = AtomicBool::new(false);
-    if ENDING.swap(true, Ordering::SeqCst) {
+    if !first_request(&ENDING) {
         return;
     }
     tracing::info!(
         constrained = CONSTRAINED.len(),
         routines = ROUTINES.len(),
-        "{why}: suspending the title"
+        "{why}: the title ends"
     );
     let then = std::sync::Arc::new(Mutex::new(Some(then)));
     let finish = move |how: &str| {
@@ -871,12 +841,16 @@ pub(crate) fn end_title(why: &'static str, then: Box<dyn FnOnce() + Send>) {
     };
     let late = finish.clone();
     std::thread::spawn(move || {
+        if let Some(wait) = wait {
+            wait();
+        }
+        tracing::info!("suspending the title");
+        std::thread::spawn(move || {
+            std::thread::sleep(SUSPEND_DEADLINE);
+            late("title did not finish suspending in time");
+        });
         constrain_then_suspend(&CONSTRAINED, &ROUTINES);
         finish("title suspended");
-    });
-    std::thread::spawn(move || {
-        std::thread::sleep(SUSPEND_DEADLINE);
-        late("title did not finish suspending in time");
     });
 }
 
@@ -904,7 +878,7 @@ pub(crate) fn relaunch(args: Vec<std::ffi::OsString>) {
     let spawned = std::env::current_exe().and_then(|exe| {
         let mut command = std::process::Command::new(exe);
         command.args(&args);
-        // The F7 auto-center choice lives in this process; the relaunched
+        // The auto-center choice lives in this process; the relaunched
         // title starts with the same choice.
         command.env("ENGINEHOOK_VEHICLE_AUTO_CENTER", crate::mousehook::vehicle_auto_center().name());
         if duplicated {

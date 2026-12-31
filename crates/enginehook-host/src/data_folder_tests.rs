@@ -212,20 +212,20 @@ fn a_program_in_the_game_folder_is_told_what_to_move_and_nothing_is_touched() {
     let found = in_game(&config, &config.game()).unwrap().unwrap();
     assert!(!found.can_choose && found.folder == Folder::Data);
     assert!(found.text.contains("what EngineHook made (saves, logs)") && found.text.contains("leave the game's own files"), "{}", found.text);
-    assert!(config.logs().is_err() && config.cache_subdir("x").is_err());
+    assert!(config.logs().is_err() && config.game_data_subdir("x").is_err());
     assert_eq!(game.holds(), before);
 }
 
 #[test]
-fn a_cache_in_the_game_folder_is_the_same_and_a_missing_drive_is_not() {
+fn game_data_in_the_game_folder_is_the_same_and_a_missing_drive_is_not() {
     let (pc, game) = (Pc::new(), Game::new());
-    let cache = game.dir.join("cache");
+    let ours = game.dir.join("ours");
     let env = |k: &str| match k {
-        "ENGINEHOOK_CACHE_DIR" => Some(OsString::from(&cache)),
+        "ENGINEHOOK_GAME_DATA_DIR" => Some(OsString::from(&ours)),
         _ => None,
     };
     let error = pc.open(env).unwrap_err().to_string();
-    assert!(error.contains("the cache folder is in the game folder") && !cache.exists(), "{error}");
+    assert!(error.contains("the game data folder is in the game folder") && !ours.exists(), "{error}");
     if cfg!(windows) && !Path::new(r"Q:\").exists() {
         open_at(&pc, Path::new(r"Q:\game"), &pc.data(), None).unwrap();
     }

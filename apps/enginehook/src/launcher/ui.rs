@@ -13,12 +13,14 @@ use enginehook_settings::menu::Action as Deed;
 use enginehook_settings::model::Field;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse as vk;
 
+use super::achievements;
 use super::app::App;
 use super::browse::Browse;
 use super::guide::{self, Step};
 use super::options::{Group, Item, place_of};
+use super::mods;
 use super::pad::Press;
-use super::page_settings;
+use super::{page_prepare, page_settings};
 use super::pages::{self, Frame, Open, View};
 use super::scene::{Family, Hot, Id, Input, Page, Scene, Way};
 use super::session::Kind;
@@ -53,6 +55,7 @@ pub(super) enum Do {
 pub(super) enum Wanted {
     Logs,
     Data,
+    Mods,
 }
 
 pub(super) struct Ui {
@@ -63,6 +66,8 @@ pub(super) struct Ui {
     open: Option<Open>,
     /// The row of the Keys page that waits for a key.
     waits: Option<usize>,
+    /// The row a size is typed in, and what is typed so far.
+    types: Option<(usize, String)>,
     /// What is searched in the settings.
     find: String,
     unsupported: bool,
@@ -85,6 +90,8 @@ pub(super) struct Ui {
     led: bool,
     /// The launcher's own list of folders, while it is open.
     pub browse: Option<Browse>,
+    /// The page of the preparation says why it takes so long.
+    why: bool,
     /// The last change moved something under the hand (a scroll, a letter):
     /// the window draws it at once, without a fade.
     pub quick: bool,
@@ -107,6 +114,7 @@ impl Ui {
             scroll: 0,
             open: None,
             waits: None,
+            types: None,
             find: String::new(),
             unsupported: false,
             sure: None,
@@ -120,6 +128,7 @@ impl Ui {
             guide,
             led: false,
             browse: None,
+            why: false,
             quick: false,
         }
     }
@@ -134,7 +143,7 @@ impl Ui {
     /// Where the player is. The window fades from one place to another;
     /// what changes inside a place (the focus, a value, a count) is drawn at once.
     pub fn place(&self) -> Place {
-        (self.page, self.group, self.guide, self.browse.is_some(), self.app.preparing.is_some(), self.open.map(|open| open.row))
+        (self.page, self.group, self.guide, self.browse.is_some(), self.app.busy(), self.open.map(|open| open.row))
     }
 
     fn view(&self, hot: Hot) -> View<'_> {
@@ -145,11 +154,13 @@ impl Ui {
             scroll: self.scroll,
             open: self.open,
             waits: self.waits,
+            types: self.types.as_ref().map(|(row, text)| (*row, text.as_str())),
             find: self.find.clone(),
             unsupported: self.unsupported,
             sure: self.sure,
             guide: self.guide,
             browse: self.browse.as_ref(),
+            why: self.why,
             hot,
         }
     }
@@ -157,6 +168,7 @@ impl Ui {
     /// The state changed without an input (the disks were looked at, a
     /// preparation ended): the guide follows it.
     pub fn settle(&mut self) {
+        self.why &= self.app.preparing.is_some();
         if self.guide.is_some() {
             if self.app.misplaced.is_some() || guide::over(&self.app) {
                 // Nothing to lead to: the Play page says the rest.
@@ -180,11 +192,12 @@ impl Ui {
     /// Nothing but the page in hand can be used: a preparation, the guide,
     /// the list of folders.
     fn bound(&self) -> bool {
-        self.app.preparing.is_some() || self.guide.is_some() || self.browse.is_some()
+        self.app.busy() || self.guide.is_some() || self.browse.is_some()
     }
 
     /// Searches for `find`; empty: the group again.
     fn search(&mut self, find: String) -> Do {
+        self.types = None;
         (self.scroll, self.open, self.sure, self.quick) = (0, None, None, true);
         if !find.trim().is_empty() {
             self.page = Page::Settings;
@@ -195,6 +208,14 @@ impl Ui {
 
     /// A letter Windows made of the last key. `None`: not ours.
     pub fn letter(&mut self, letter: char) -> Option<Do> {
+        if let Some((_, text)) = &mut self.types {
+            // "7680x4320" is the longest size there is.
+            if (letter.is_ascii_digit() || matches!(letter, 'x' | 'X')) && text.len() < 9 {
+                text.push(letter.to_ascii_lowercase());
+            }
+            (self.quick, self.input) = (true, Input::Keys);
+            return Some(Do::Draw);
+        }
         let in_field = self.focus == Some(Id::Find);
         let writes = in_field || letter.is_alphanumeric();
         let here = (self.page == Page::Settings || in_field) && !self.bound() && self.open.is_none() && self.waits.is_none();
@@ -214,9 +235,23 @@ impl Ui {
     }
 
     pub fn show_page(&mut self, page: Page, group: usize) {
+        self.types = None;
         (self.page, self.group, self.scroll, self.open, self.waits, self.sure) = (page, group, 0, None, None, None);
         self.find.clear();
         (self.app.shaders.confirm, self.app.driver_cache.confirm, self.app.asks) = (false, false, false);
+        self.app.repack.confirm = false;
+        self.app.mods.no_question();
+        self.app.achievements.asks = false;
+    }
+
+    /// Whether what is dropped on the window is meant as the game's folder. On
+    /// the Mods page it is a mod, and the page says where that goes.
+    pub fn drop_is_the_game(&mut self) -> bool {
+        let game = self.page != Page::Mods;
+        if !game {
+            self.app.say(true, mods::words::dropped().to_owned());
+        }
+        game
     }
 
     /// Whether the next key or mouse button is a new binding.
@@ -234,6 +269,27 @@ impl Ui {
             None => self.app.say(true, words::key_not_readable().to_owned()),
         }
         Do::Draw
+    }
+
+    /// Ends the typing of a size and takes it; nothing typed changes nothing.
+    fn take_typed(&mut self) {
+        if let Some((_, text)) = self.types.take().filter(|(_, text)| !text.is_empty()) {
+            self.app.take_own_size(&text);
+        }
+    }
+
+    /// A key while a size is typed. `None`: it becomes a letter.
+    fn key_in_size(&mut self, key: u16) -> Option<Do> {
+        let (_, text) = self.types.as_mut()?;
+        match key {
+            vk::VK_ESCAPE => self.types = None,
+            vk::VK_RETURN => self.take_typed(),
+            vk::VK_BACK => _ = text.pop(),
+            vk::VK_DELETE => text.clear(),
+            _ => return None,
+        }
+        self.quick = true;
+        Some(Do::Draw)
     }
 
     /// The pointer is at a place (`None`: gone).
@@ -265,6 +321,7 @@ impl Ui {
 
     pub fn press(&mut self, x: i32, y: i32) -> Do {
         (self.input, self.pointer) = (Input::Mouse, Some((x, y)));
+        self.take_typed();
         let hit = self.scene().at(x, y).filter(|t| t.enabled).map(|t| t.id);
         if self.open.is_some() && !matches!(hit, Some(Id::Choice(_))) {
             self.open = None;
@@ -281,6 +338,7 @@ impl Ui {
     fn stop_of(&self, id: Id) -> Id {
         match id {
             Id::Less(i) | Id::More(i) | Id::Reset(i) => Id::Row(i),
+            Id::Mods(press) => Id::Mods(press.row()),
             Id::ClearFind => Id::Find,
             // Who searches and looks at another page goes on writing.
             Id::Tab(_) | Id::Group(_) if self.focus == Some(Id::Find) => Id::Find,
@@ -327,7 +385,7 @@ impl Ui {
     fn follow(&mut self) {
         let scene = self.scene();
         let Some(((area, _), target)) = scene.list.zip(self.focus.and_then(|id| scene.find(id))) else { return };
-        if !matches!(target.id, Id::Row(_) | Id::Deed(_) | Id::Pick(_) | Id::Unset(_) | Id::Entry(_) | Id::BrowseUp) {
+        if !matches!(target.id, Id::Row(_) | Id::Deed(_) | Id::Pick(_) | Id::Unset(_) | Id::Entry(_) | Id::BrowseUp ) && !matches!(target.id, Id::Mods(press) if press.is_row()) && !matches!(target.id, Id::Achievements(achievements::Press::Tile(_))) {
             return;
         }
         let (above, below) = (area.y - target.area.y, target.area.bottom() - area.bottom());
@@ -345,12 +403,30 @@ impl Ui {
         Some(done)
     }
 
+    /// The same key again because it is held down: Enter and Space press what
+    /// has the focus once, so a question is answered by a new press.
+    pub fn key_held(&mut self, key: u16, shift: bool) -> Option<Do> {
+        let writes = matches!(self.focus, Some(Id::GamePath | Id::Find)) && self.open.is_none();
+        match key {
+            vk::VK_RETURN => Some(Do::Nothing),
+            vk::VK_SPACE if !writes => Some(Do::Nothing),
+            _ => self.key(key, shift),
+        }
+    }
+
     fn press_key(&mut self, key: u16, shift: bool) -> Option<Do> {
         if key == vk::VK_F11 {
             return Some(Do::FullScreen);
         }
         if self.open.is_some() {
             return Some(self.key_in_list(key));
+        }
+        if self.types.is_some() {
+            match key {
+                // On to the next stop, as out of any field.
+                vk::VK_TAB | vk::VK_UP | vk::VK_DOWN => self.take_typed(),
+                _ => return self.key_in_size(key),
+            }
         }
         let preparing = self.app.preparing.is_some();
         let in_field = self.focus == Some(Id::GamePath);
@@ -360,6 +436,8 @@ impl Ui {
                 let next = self.scene().next_stop(self.focus, !shift);
                 self.go(next)
             }
+            vk::VK_ESCAPE if self.app.download.is_some() => self.act(Id::LeaveDownload),
+            vk::VK_F5 if self.app.download.is_some() => Do::Nothing,
             // Only its button stops a preparation.
             vk::VK_ESCAPE | vk::VK_F5 if preparing => Do::Nothing,
             vk::VK_ESCAPE => self.back(false),
@@ -389,11 +467,7 @@ impl Ui {
             vk::VK_RIGHT => self.step(Way::Right),
             vk::VK_DELETE => {
                 if let Some((Id::Row(row), item)) = self.focus.zip(self.focused_item()) {
-                    if let Item::Key(action) = item {
-                        self.app.set_key(action, None);
-                    } else {
-                        self.app.reset(item);
-                    }
+                    self.app.reset(item);
                     self.focus = Some(Id::Row(row));
                 }
                 Do::Draw
@@ -413,6 +487,14 @@ impl Ui {
             // The row waits for a key of the keyboard: only "back" is the pad's.
             return if press == Press::Back { self.take_key(Some(vk::VK_ESCAPE as u8)) } else { Do::Draw };
         }
+        if self.types.is_some() {
+            match press {
+                Press::Accept => self.take_typed(),
+                Press::Back => self.types = None,
+                _ => {}
+            }
+            return Do::Draw;
+        }
         let key = |ui: &mut Ui, key: u16| ui.press_key(key, false).unwrap_or(Do::Draw);
         match press {
             Press::View => Do::FullScreen,
@@ -423,6 +505,7 @@ impl Ui {
             },
             Press::Way(way) => self.step(way),
             Press::Accept => key(self, vk::VK_RETURN),
+            Press::Back if self.app.download.is_some() => self.act(Id::LeaveDownload),
             Press::Back if self.app.preparing.is_some() => Do::Draw,
             Press::Back => self.back(true),
             Press::Third if self.browse.is_some() && self.open.is_none() => self.act(Id::BrowseTake),
@@ -454,7 +537,7 @@ impl Ui {
 
     /// The rail's entry of the page in sight.
     fn rail_entry(&self) -> Id {
-        if self.page == Page::Play { Id::Tab(Page::Play) } else { Id::Group(self.group) }
+        if self.page == Page::Settings { Id::Group(self.group) } else { Id::Tab(self.page) }
     }
 
     /// Goes to an entry of the rail and shows its page.
@@ -471,7 +554,9 @@ impl Ui {
     fn home(&self) -> Option<Id> {
         let scene = self.scene();
         let usable = |id: Id| scene.find(id).is_some_and(|t| t.enabled && t.stop);
-        let wished: &[Id] = if self.browse.is_some() {
+        let wished: &[Id] = if self.app.download.is_some() {
+            &[Id::AgainDownload, Id::LeaveDownload]
+        } else if self.browse.is_some() {
             &[Id::Entry(0), Id::BrowseUp, Id::BrowseTake, Id::BrowseCancel]
         } else if self.app.preparing.is_some() {
             &[Id::Stop]
@@ -490,6 +575,8 @@ impl Ui {
         let scene = self.scene();
         match self.page {
             Page::Settings => scene.next_of(None, true, |id| matches!(id, Id::Row(_) | Id::Deed(_) | Id::Unset(_) | Id::Pick(_))),
+            Page::Mods => mods::page::first(&scene),
+            Page::Achievements => Some(achievements::page::first(&self.app.achievements)),
             Page::Play => [Id::Play, Id::Pick(Folder::Game)].into_iter().find(|id| scene.find(*id).is_some_and(|t| t.enabled)).or_else(|| scene.next_of(None, true, |id| !in_rail(id))),
         }
     }
@@ -509,6 +596,14 @@ impl Ui {
                     self.app.step(item, forward);
                 }
                 self.go(Some(focus))
+            }
+            Id::Mods(row) if upright && self.app.mods.beside(row, forward).is_some() => {
+                let next = self.app.mods.beside(row, forward);
+                self.go(next.map(Id::Mods))
+            }
+            Id::Achievements(achievements::Press::Tile(at)) if achievements::page::beside(at, way).is_some() => {
+                let next = achievements::page::beside(at, way);
+                self.go(next.map(|at| Id::Achievements(achievements::Press::Tile(at))))
             }
             Id::Entry(_) | Id::BrowseUp if upright => {
                 let next = scene.next_of(Some(focus), forward, |id| matches!(id, Id::Entry(_) | Id::BrowseUp));
@@ -551,6 +646,12 @@ impl Ui {
         if self.app.asks {
             return self.act(Id::Dismiss);
         }
+        if self.app.mods.asked_by().is_some() {
+            return self.act(Id::Mods(mods::Press::Code(mods::Code::No)));
+        }
+        if self.app.achievements.asks {
+            return self.act(Id::Achievements(achievements::Press::Keep));
+        }
         if let Some(browse) = &mut self.browse {
             self.quick = true;
             return match browse.up() {
@@ -573,8 +674,8 @@ impl Ui {
         }
         match self.page {
             // A pad goes back a level at a time: the rows, the rail, Play.
-            Page::Settings if pad && !self.focus.is_some_and(in_rail) => self.go(Some(self.rail_entry())),
-            Page::Settings => {
+            Page::Settings | Page::Mods | Page::Achievements if pad && !self.focus.is_some_and(in_rail) => self.go(Some(self.rail_entry())),
+            Page::Settings | Page::Mods | Page::Achievements => {
                 self.show_page(Page::Play, 0);
                 self.go(Some(Id::Tab(Page::Play)))
             }
@@ -684,6 +785,7 @@ impl Ui {
             Id::OpenLog => return self.app.failure.as_ref().and_then(|f| f.log.clone()).map_or(Do::Nothing, Do::OpenText),
             Id::OpenLogs => return Do::OpenFolder(Wanted::Logs),
             Id::OpenData => return Do::OpenFolder(Wanted::Data),
+            Id::TryAgain => return Do::Start(self.app.started),
             Id::Dismiss => {
                 if std::mem::take(&mut self.app.asks) {
                     // The question goes; what it covered is there again.
@@ -714,16 +816,49 @@ impl Ui {
                 self.focus = Some(if id == Id::CleanCache { Id::KeepCache } else { Id::CleanCache });
             }
             Id::CleanNow => return Do::Start(Kind::Clean),
+            Id::Repack | Id::RepackNot => {
+                self.app.repack.confirm = id == Id::Repack;
+                self.focus = Some(if id == Id::Repack { Id::RepackNot } else { Id::Repack });
+            }
+            Id::RepackNow => return Do::Start(Kind::Repack),
             Id::Stop | Id::Skip => {
                 if let Some(session) = &self.app.preparing {
                     if id == Id::Stop { session.stop() } else { session.skip() }
                 }
             }
+            Id::LeaveDownload => {
+                self.app.leave_download();
+                self.focus = self.home();
+            }
+            Id::AgainDownload => {
+                if let Some(download) = &mut self.app.download {
+                    download.again();
+                }
+                self.focus = None;
+            }
+            Id::Why => self.why = !self.why,
+            Id::Share(share) => self.app.give_processors(share.threads(page_prepare::processors())),
             Id::OldShaders | Id::KeepOld => {
                 self.app.shaders.confirm = id == Id::OldShaders;
                 // The safe answer first.
                 self.focus = Some(if id == Id::OldShaders { Id::KeepOld } else { Id::OldShaders });
             }
+            Id::Mods(mods::Press::OpenFolder) => return Do::OpenFolder(Wanted::Mods),
+            Id::Mods(press) => {
+                let asked = self.app.mods.asked_by();
+                self.app.press_mods(press);
+                if press == mods::Press::TurnOn {
+                    // Its button goes away with what it ended.
+                    self.focus = Some(Id::Mods(mods::Press::Row(0)));
+                } else if self.app.mods.asked_by().is_some() {
+                    // The safe answer first.
+                    self.focus = Some(Id::Mods(mods::Press::Code(mods::Code::No)));
+                } else if let Some(row) = asked {
+                    self.focus = Some(Id::Mods(row));
+                    self.follow();
+                }
+            }
+            Id::Achievements(press) => self.focus = Some(Id::Achievements(achievements::page::act(&mut self.app, press))),
             Id::DeleteOld => return Do::DeleteOldShaders,
             Id::Less(row) | Id::More(row) | Id::Row(row) if self.leads(row).is_some() => {
                 return self.leads(row).map_or(Do::Draw, |to| self.show_field(to));
@@ -736,6 +871,8 @@ impl Ui {
             Id::Row(row) => match self.item(row) {
                 Some(Item::Folder(_) | Item::OldShaders) | None => {}
                 Some(Item::Key(_)) => self.waits = Some(row),
+                // A pad writes nothing: it gets the list of the usual sizes.
+                Some(Item::OwnSize) if !matches!(self.input, Input::Pad(_)) => self.types = Some((row, String::new())),
                 Some(item) if item.switch(&self.app).is_some() => self.app.step(item, true),
                 Some(item) => self.open = Some(Open { row, at: item.current(&self.app).unwrap_or(0) }),
             },

@@ -278,7 +278,7 @@ fn lacks(dir: &Path, wanted: &[&str]) -> bool {
 /// which it needs. The menu's row then counts from the next start
 /// ([`generation_later`]).
 pub fn start(asked: bool, maker: Maker, apart: bool, generate: bool) {
-    if !crate::gpu_build::NVIDIA {
+    if !crate::gpu_build::is_nvidia() {
         return none(OTHER_CARD);
     }
     if !asked {

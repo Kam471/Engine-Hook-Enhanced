@@ -16,6 +16,7 @@ use windows_sys::Win32::Foundation::{HANDLE, HANDLE_FLAG_INHERIT, SetHandleInfor
 use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType};
 
 use super::Snapshot;
+use super::load::Load;
 use super::wire::{self, Command, Lines, Message};
 
 /// At most this often a line is written, and only when something moved.
@@ -43,10 +44,14 @@ pub(crate) fn connect(handles: Option<&str>) -> Result<bool> {
     let (wrote, written) = channel();
     let thread = |name: &str| std::thread::Builder::new().name(name.into());
     thread("launcher-progress").spawn(move || {
-        report(progress, super::snapshot, &finished);
+        report(progress, super::snapshot, super::load_now, &finished);
         let _ = wrote.send(());
     })?;
-    thread("launcher-commands").spawn(move || listen(commands, &FINISHED, super::ask_stop, super::ask_skip))?;
+    thread("launcher-commands").spawn(move || listen(commands, &FINISHED, |command| match command {
+        Command::Stop => super::ask_stop(),
+        Command::Skip => super::ask_skip(),
+        Command::Processors(n) => super::ask_processors(n),
+    }))?;
     ensure!(LINK.set(Link { finish: Mutex::new(finish), written: Mutex::new(written) }).is_ok(), "launcher-channel-twice");
     Ok(true)
 }
@@ -82,9 +87,9 @@ fn adopt(handle: usize) -> Result<File> {
 
 /// Writes what moved, until the preparation is over or the launcher is gone
 /// (then [`listen`] hears it too).
-fn report(mut to: impl Write, now: impl Fn() -> Option<Snapshot>, finished: &Receiver<()>) {
+fn report(mut to: impl Write, now: impl Fn() -> Option<Snapshot>, load: impl Fn() -> Option<Load>, finished: &Receiver<()>) {
     let mut write = |message: &Message| to.write_all(message.encode().as_bytes());
-    let mut last = None;
+    let (mut last, mut last_load) = (None, None);
     let mut open = write(&Message::Hello);
     while open.is_ok() {
         let over = finished.recv_timeout(EVERY) != Err(RecvTimeoutError::Timeout);
@@ -95,6 +100,14 @@ fn report(mut to: impl Write, now: impl Fn() -> Option<Snapshot>, finished: &Rec
             open = write(&Message::At(at.clone()));
         }
         last = at;
+        let used = load();
+        if used != last_load
+            && open.is_ok()
+            && let Some(used) = used
+        {
+            open = write(&Message::Load(used));
+        }
+        last_load = used;
         if over {
             let _ = write(&Message::Done);
             return;
@@ -104,23 +117,22 @@ fn report(mut to: impl Write, now: impl Fn() -> Option<Snapshot>, finished: &Rec
 
 /// Does what the launcher asks. Its end, or a word that is not understood,
 /// stops the preparation: nobody could see or stop it any more.
-fn listen(from: impl Read, finished: &AtomicBool, stop: impl Fn(), skip: impl Fn()) {
+fn listen(from: impl Read, finished: &AtomicBool, act: impl Fn(Command)) {
     let mut lines = Lines::of(from);
     loop {
         let command = lines.next().and_then(|line| line.as_deref().map(Command::decode).transpose());
         match command.context("the launcher's words") {
-            Ok(Some(Command::Skip)) => skip(),
-            Ok(Some(Command::Stop)) => stop(),
+            Ok(Some(command)) => act(command),
             Ok(None) => {
                 if !finished.load(Relaxed) {
                     tracing::info!("preparation: the launcher closed, stopping");
-                    stop();
+                    act(Command::Stop);
                 }
                 return;
             }
             Err(error) => {
                 enginehook_contract::sink::urgent(&format!("Error: {error:#}\n"));
-                stop();
+                act(Command::Stop);
                 return;
             }
         }

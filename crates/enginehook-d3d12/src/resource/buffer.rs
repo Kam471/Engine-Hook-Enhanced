@@ -7,8 +7,10 @@ use std::ffi::c_void;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use enginehook_contract::commit_wait::Refused;
 use enginehook_contract::plan::{BufferFlags, BufferPlan, Purpose};
 use enginehook_contract::refusal::Refusal;
+use windows::Win32::Foundation::E_OUTOFMEMORY;
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_CPU_PAGE_PROPERTY_UNKNOWN, D3D12_HEAP_FLAG_CREATE_NOT_ZEROED, D3D12_HEAP_PROPERTIES,
     D3D12_HEAP_TYPE,
@@ -20,7 +22,7 @@ use windows::Win32::Graphics::Direct3D12::{
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC};
 
-use super::alloc::{Allocation, Allocator, PlacedResource};
+use super::alloc::{Allocation, Allocator, PlacedResource, commit_limit};
 use super::cpu_write::BufferWrite;
 use crate::error::{Error, Step};
 use crate::heap::HeapKind;
@@ -94,22 +96,38 @@ pub fn committed_buffer(
     };
     let _doing = enginehook_telemetry::doing::otherwise(enginehook_telemetry::doing::Doing::Buffer);
     let desc = buffer_desc(size, flags);
-    let mut resource: Option<ID3D12Resource> = None;
-    // SAFETY: `heap` and `desc` are initialised C structs that outlive the
-    // call and `resource` is a valid out slot. Only CREATE_NOT_ZEROED is named
-    // (the buffer-only heap flags are the runtime's own alias and are
-    // E_INVALIDARG when passed explicitly).
-    enginehook_telemetry::timed!(super::alloc::COMMITTED_CREATE_TIME, unsafe {
-        device.CreateCommittedResource(
-            &heap,
-            D3D12_HEAP_FLAG_CREATE_NOT_ZEROED,
-            &desc,
-            state,
-            None,
-            &mut resource as *mut Option<ID3D12Resource>,
-        )
-    })
-    .map_err(|e| Error::Hr { step: Step::CommittedResource, code: e.code() })?;
+    let create = || {
+        let mut resource: Option<ID3D12Resource> = None;
+        // SAFETY: `heap` and `desc` are initialised C structs that outlive the
+        // call and `resource` is a valid out slot. Only CREATE_NOT_ZEROED is named
+        // (the buffer-only heap flags are the runtime's own alias and are
+        // E_INVALIDARG when passed explicitly).
+        enginehook_telemetry::timed!(super::alloc::COMMITTED_CREATE_TIME, unsafe {
+            device.CreateCommittedResource(
+                &heap,
+                D3D12_HEAP_FLAG_CREATE_NOT_ZEROED,
+                &desc,
+                state,
+                None,
+                &mut resource as *mut Option<ID3D12Resource>,
+            )
+        })
+        .map(|()| resource)
+        .map_err(|e| e.code())
+    };
+    let resource = match create() {
+        Err(E_OUTOFMEMORY) => {
+            let (answer, told) = commit_limit::again(size, E_OUTOFMEMORY, || {
+                create().map_err(|code| if code == E_OUTOFMEMORY { Refused::Commit(code) } else { Refused::Other(code) })
+            });
+            if let Some(told) = told {
+                tracing::warn!(target: "enginehook::resource", "a buffer of {} KiB of its own: {told}", size >> 10);
+            }
+            answer
+        }
+        answer => answer,
+    }
+    .map_err(|code| Error::Hr { step: Step::CommittedResource, code })?;
     #[cfg(feature = "shader-capture")]
     if let Some(resource) = &resource {
         crate::measure::capture::note_resource(resource, None, Default::default(), 0);

@@ -15,6 +15,8 @@
 //! a nearby PC value. Samplers are created at bring-up and when the global LOD bias changes
 //! (all 128 again), never per draw.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use enginehook_telemetry::{count, counters};
 use enginehook_contract::sampler as table;
 use windows::Win32::Graphics::Direct3D12::{
@@ -182,18 +184,33 @@ fn filter(desc: &ConsoleSamplerDesc) -> Result<table::HostFilter, &'static str> 
     })
 }
 
+/// The user's anisotropy; 0: the title's own.
+static CHOSEN: AtomicU32 = AtomicU32::new(0);
+
+/// Sets the anisotropy of this run's samplers ([`table::anisotropy`]); `None`
+/// leaves every sampler as the title made it. Called at the start, before the
+/// title makes its first one. Outside `1..=16` it is refused by name.
+pub fn choose_anisotropy(chosen: Option<u32>) -> Result<(), &'static str> {
+    if chosen.is_some_and(|chosen| !(1..=16).contains(&chosen)) {
+        return Err(table::ANISOTROPY);
+    }
+    CHOSEN.store(chosen.unwrap_or(0), Ordering::Relaxed);
+    Ok(())
+}
+
 /// The desktop sampler of the shared table's answer. `base_level_only`
 /// (mip none) reads the view's base level: `MinLOD = MaxLOD = 0`.
 pub fn native(filter: table::HostFilter, address: [u32; 3], bias: f32, max_anisotropy: u32, comparison: u32, border: [f32; 4], lod: (f32, f32)) -> D3D12_SAMPLER_DESC {
     let (min_lod, max_lod) = if filter.base_level_only { (0.0, 0.0) } else { lod };
     let [u, v, w] = address.map(|a| D3D12_TEXTURE_ADDRESS_MODE(a as i32));
+    let chosen = Some(CHOSEN.load(Ordering::Relaxed)).filter(|chosen| *chosen != 0);
     D3D12_SAMPLER_DESC {
         Filter: D3D12_FILTER(filter.word as i32),
         AddressU: u,
         AddressV: v,
         AddressW: w,
         MipLODBias: bias,
-        MaxAnisotropy: max_anisotropy,
+        MaxAnisotropy: table::anisotropy(filter.word, max_anisotropy, chosen),
         ComparisonFunc: D3D12_COMPARISON_FUNC(comparison as i32),
         BorderColor: border,
         MinLOD: min_lod,

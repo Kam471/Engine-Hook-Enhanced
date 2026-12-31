@@ -70,3 +70,18 @@ fn a_truncated_blob_is_corrupt() {
     std::fs::write(&path, &good[..10]).unwrap();
     assert_eq!(read_sealed(&path, 3).unwrap(), Sealed::Corrupt);
 }
+
+#[test]
+fn a_look_answers_for_any_tag_and_leaves_a_damaged_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("blob");
+    assert_eq!(peek_sealed(&path).unwrap(), None);
+    write_sealed(&path, 7, b"payload").unwrap();
+    assert_eq!(peek_sealed(&path).unwrap().as_deref(), Some(&b"payload"[..]));
+    let whole = fs::read(&path).unwrap();
+    for damaged in [&whole[..20], &whole[..whole.len() - 1]] {
+        fs::write(&path, damaged).unwrap();
+        assert_eq!(peek_sealed(&path).unwrap(), None);
+        assert_eq!(fs::read(&path).unwrap(), damaged);
+    }
+}

@@ -1,6 +1,6 @@
 //! `enginehook texture-catalog <exe>`: the catalog of every streamed texture
-//! of the title's `.ttpf` stores against the `assets` cache, offline and
-//! read-only (no GPU device, nothing written to the cache). It writes
+//! of the title's `.ttpf` stores against the converted ones, offline and
+//! read-only (no GPU device, nothing written to the data folder). It writes
 //! `textures.tsv` (one row per texture), `stores.tsv`, `catalog.md` (the
 //! aggregate report) and prints the report. See
 //! `enginehook_adapter::dstorage::texture_store::catalog_scan` for what is sampled.
@@ -19,8 +19,8 @@ pub(crate) fn run(exe: &Path, out: &Path, threads: usize, percent: u32, assets: 
     let assets = match assets {
         Some(a) => a,
         None => {
-            let cache = enginehook_host::Config::load()?.cache_subdir(enginehook_host::layout::CONVERTED)?;
-            enginehook_adapter::dstorage::texture_store::stamp::store_dir(&cache).map_err(|r| anyhow::anyhow!("texture-catalog: {}", r.name()))?
+            let folder = enginehook_host::Config::load()?.game_data_subdir(enginehook_host::layout::ASSETS)?;
+            enginehook_adapter::dstorage::texture_store::stamp::store_dir(&folder).map_err(|r| anyhow::anyhow!("texture-catalog: {}", r.name()))?
         }
     };
     let dll_dir = match dll_dir {

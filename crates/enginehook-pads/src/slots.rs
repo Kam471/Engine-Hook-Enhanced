@@ -11,6 +11,9 @@ use crate::orders::Orders;
 use crate::trigger::Side;
 #[cfg(windows)]
 use crate::Can;
+#[cfg(windows)]
+use crate::beside::Beside;
+#[cfg(windows)]
 use crate::settings::{self, Mode};
 use crate::{PADS, PadState};
 #[cfg(windows)]
@@ -22,6 +25,7 @@ use crate::{generic, playstation, stadia, xinput};
 #[derive(Default)]
 pub struct Pads {
     xinput: xinput::Slots,
+    beside: Beside,
     pads: [Option<PadState>; PADS],
     hid_slots: [Option<u64>; PADS],
     /// The HID pads' states, refilled every read; kept for its capacity.
@@ -51,24 +55,17 @@ impl Pads {
         } else {
             settings::sony()
         };
-        let generic = settings::generic();
-        let hid_mode = if sony == Mode::Off && generic {
-            Mode::Auto
-        } else {
-            sony
-        };
         self.xinput_there = xinput.map(|pad| pad.is_some());
-        let hid = &mut self.hid;
-        self.pads = slots(hid_mode, xinput, &mut self.hid_slots, || {
-            hid.clear();
-            if sony != Mode::Off {
-                playstation::pads_into(hid);
-            }
-            if generic {
-                generic::pads_into(hid);
-            }
-            hid
-        });
+        let there = xinput.iter().flatten().count();
+        let wanted = self.beside.wanted(sony, settings::generic(), there);
+        self.hid.clear();
+        if wanted.sony {
+            playstation::pads_into(&mut self.hid);
+        }
+        if wanted.others {
+            generic::pads_into(&mut self.hid);
+        }
+        self.pads = slots(xinput, &mut self.hid_slots, &self.hid);
         if let Some(stadia) = stadia::latest()
             && let Some(free) = self.pads.iter_mut().find(|p| p.is_none())
         {
@@ -94,10 +91,29 @@ impl Pads {
             Some(id) if id & generic::ID == 0 => playstation::can(id),
             Some(_) => Can::default(),
             None => Can {
-                trigger_motors: self.xinput_there[slot] && !self.xinput.through_shim(slot) && settings::trigger_motors(),
+                trigger_motors: self.xinput_there[slot] && !self.xinput.through_shim(slot) && settings::motors().triggers,
                 ..Can::default()
             },
         }
+    }
+
+    /// Whether a PlayStation pad that we read ourselves sits in `slot`.
+    pub fn playstation(&self, slot: usize) -> bool {
+        self.hid_slots[slot].is_some_and(|id| id & generic::ID == 0)
+    }
+
+    /// Whether the pad in `slot` is one of XInput's: an Xbox pad, or what another
+    /// program makes of one.
+    pub fn xinput(&self, slot: usize) -> bool {
+        self.xinput_there[slot] && self.hid_slots[slot].is_none()
+    }
+
+    /// Whether the buttons of the player's pad in `slot` bear PlayStation's shapes: a
+    /// pad of that kind, or an XInput one while such a pad is on the PC that nobody
+    /// here reads: Steam or DS4Windows hand it on as an Xbox pad.
+    pub fn shapes(&self, slot: usize) -> bool {
+        let handed_on = || self.xinput(slot) && !(0..PADS).any(|slot| self.playstation(slot)) && playstation::attached();
+        self.can(slot).shapes || handed_on()
     }
 
     /// Sets the motors of the pad in `slot`; `xinput`: an XInput pad may be
@@ -133,7 +149,6 @@ impl Pads {
             return;
         }
         let can = self.can(slot);
-        crate::orders::felt(slot, can.trigger_effects && settings::trigger_effects());
         if let Some(id) = seat.filter(|_| can.light || can.trigger_effects) {
             playstation::order(id, orders);
         }
@@ -197,6 +212,11 @@ pub fn monitor(seconds: u64) {
         println!("XInput pads: none.");
     } else {
         println!("XInput pads (read first) in slots {}.", xinput.join(", "));
+        match settings::sony() {
+            Mode::Off => println!("PlayStation pads: off (ENGINEHOOK_DUALSENSE=0)."),
+            Mode::Both => println!("PlayStation pads: always read (ENGINEHOOK_DUALSENSE=1)."),
+            Mode::Auto => println!("PlayStation pads: {}.", xinput::origin::verdict_now(xinput.len()).words()),
+        }
     }
     if !settings::generic() {
         println!("Generic HID pads: off (ENGINEHOOK_GENERIC_PADS=0).");
@@ -205,21 +225,12 @@ pub fn monitor(seconds: u64) {
     generic::monitor(seconds);
 }
 
-fn slots<P>(
-    mode: Mode,
+/// The HID `pads` in the slots XInput leaves free, each where it was.
+fn slots(
     mut xinput: [Option<PadState>; PADS],
     assigned: &mut [Option<u64>; PADS],
-    hid: impl FnOnce() -> P,
-) -> [Option<PadState>; PADS]
-where
-    P: AsRef<[(u64, PadState)]>,
-{
-    if mode == Mode::Off || mode == Mode::Auto && xinput.iter().any(Option::is_some) {
-        assigned.fill(None);
-        return xinput;
-    }
-    let pads = hid();
-    let pads = pads.as_ref();
+    pads: &[(u64, PadState)],
+) -> [Option<PadState>; PADS] {
     for (slot, owner) in xinput.iter_mut().zip(assigned.iter_mut()) {
         if slot.is_none()
             && let Some((_, state)) = pads.iter().find(|(id, _)| Some(*id) == *owner)
@@ -248,39 +259,19 @@ mod tests {
     use crate::{A, B, X, Y};
 
     #[test]
-    fn automatic_input_prefers_the_remapper_in_any_slot_and_falls_back_to_hid() {
-        let physical = PadState {
-            buttons: A,
-            ..PadState::default()
-        };
-        let remapped = PadState {
-            buttons: Y,
-            ..PadState::default()
-        };
+    fn hid_pads_come_and_go_beside_xinput() {
+        let physical = PadState { buttons: A, ..PadState::default() };
+        let xbox = PadState { buttons: Y, ..PadState::default() };
         let mut assigned = [None; PADS];
         let none = [None; PADS];
-        let xinput = [None, None, Some(remapped), None];
-
-        assert_eq!(
-            slots(Mode::Auto, none, &mut assigned, || vec![(1, physical)])[0],
-            Some(physical)
-        );
-        assert_eq!(
-            slots(Mode::Auto, xinput, &mut assigned, || -> Vec<_> {
-                panic!("HID not needed")
-            }),
-            xinput
-        );
-        assert_eq!(
-            slots(Mode::Off, none, &mut assigned, || -> Vec<_> {
-                panic!("HID disabled")
-            }),
-            none
-        );
-        assert_eq!(
-            slots(Mode::Auto, none, &mut assigned, || vec![(2, physical)])[0],
-            Some(physical)
-        );
+        assert_eq!(slots(none, &mut assigned, &[(1, physical)])[0], Some(physical));
+        let xinput = [None, None, Some(xbox), None];
+        assert_eq!(slots(xinput, &mut assigned, &[]), xinput, "not wanted beside it");
+        assert_eq!(assigned, none.map(|_: Option<PadState>| None));
+        assert_eq!(slots(xinput, &mut assigned, &[(1, physical)]), [Some(physical), None, Some(xbox), None]);
+        // An Xbox pad that comes takes its own slot: the other moves.
+        let taken = [Some(xbox), None, None, None];
+        assert_eq!(slots(taken, &mut assigned, &[(1, physical)]), [Some(xbox), Some(physical), None, None]);
     }
 
     #[test]
@@ -307,15 +298,15 @@ mod tests {
         let xinput = [None, Some(x), None, None];
         let mut assigned = [None; PADS];
         assert_eq!(
-            slots(Mode::Both, xinput, &mut assigned, || vec![(7, a), (8, b)]),
+            slots(xinput, &mut assigned, &[(7, a), (8, b)]),
             [Some(a), Some(x), Some(b), None]
         );
         assert_eq!(
-            slots(Mode::Both, xinput, &mut assigned, || vec![(8, b)]),
+            slots(xinput, &mut assigned, &[(8, b)]),
             [None, Some(x), Some(b), None]
         );
         assert_eq!(
-            slots(Mode::Both, xinput, &mut assigned, || vec![(8, b), (9, a)]),
+            slots(xinput, &mut assigned, &[(8, b), (9, a)]),
             [Some(a), Some(x), Some(b), None]
         );
     }

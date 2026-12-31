@@ -176,8 +176,9 @@ const MASK: D3D12_ROOT_CONSTANTS =
     D3D12_ROOT_CONSTANTS { ShaderRegister: 0, RegisterSpace: QUAD_MASK_SPACE, Num32BitValues: 1 };
 
 /// The stages that read it.
-const READERS: D3D12_SHADER_VISIBILITY =
-    if crate::gpu_build::MASK_IN_EVERY_STAGE { D3D12_SHADER_VISIBILITY_ALL } else { D3D12_SHADER_VISIBILITY_PIXEL };
+fn readers() -> D3D12_SHADER_VISIBILITY {
+    if crate::gpu_build::card().mask_in_every_stage { D3D12_SHADER_VISIBILITY_ALL } else { D3D12_SHADER_VISIBILITY_PIXEL }
+}
 
 /// Serializes `desc` with the mask constant as its last parameter.
 fn append(desc: &D3D12_VERSIONED_ROOT_SIGNATURE_DESC) -> Result<Vec<u8>> {
@@ -188,7 +189,7 @@ fn append(desc: &D3D12_VERSIONED_ROOT_SIGNATURE_DESC) -> Result<Vec<u8>> {
             params.push(D3D12_ROOT_PARAMETER {
                 ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
                 Anonymous: D3D12_ROOT_PARAMETER_0 { Constants: MASK },
-                ShaderVisibility: READERS,
+                ShaderVisibility: readers(),
             });
             // The version arm the copy carries (a union field write).
             copy.Anonymous.Desc_1_0.NumParameters = params.len() as u32;
@@ -200,7 +201,7 @@ fn append(desc: &D3D12_VERSIONED_ROOT_SIGNATURE_DESC) -> Result<Vec<u8>> {
             params.push(D3D12_ROOT_PARAMETER1 {
                 ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
                 Anonymous: D3D12_ROOT_PARAMETER1_0 { Constants: MASK },
-                ShaderVisibility: READERS,
+                ShaderVisibility: readers(),
             });
             // The version arm the copy carries (1.1 and 1.2 share the
             // parameter fields' type; union field writes).

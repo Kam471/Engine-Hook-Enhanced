@@ -49,6 +49,7 @@ compile_error!(
 );
 
 mod error;
+pub mod idle;
 pub use error::{Error, Result, Step};
 
 /// Whether this crate was built for tests: a program made with it (`cargo
@@ -57,13 +58,12 @@ pub use error::{Error, Result, Step};
 pub const TEST_BUILD: bool = cfg!(any(test, feature = "test-vendor-ags"));
 
 pub mod acceleration;
-#[cfg(feature = "amd")]
 mod ags;
 /// AMD Anti-Lag 2 through the Radeon driver's own interface.
 pub mod antilag;
 /// A small timed piece of work at the start, where the build has one.
 mod card_probe;
-#[cfg(all(windows, feature = "nvidia"))]
+#[cfg(windows)]
 pub mod shader_heap;
 pub mod command;
 /// The console objects the title holds, on the object base: device, queue,
@@ -71,7 +71,6 @@ pub mod command;
 pub mod console;
 pub mod descriptor;
 pub mod device;
-#[cfg(feature = "amd")]
 mod driver_cache;
 pub mod dxbc;
 pub mod gpu_build;

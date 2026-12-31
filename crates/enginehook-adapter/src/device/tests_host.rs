@@ -1,5 +1,6 @@
 //! The one way a test builds a whole device owner: on the software adapter,
-//! one test at a time, with the console device given back at the end.
+//! one test at a time, with the card's work waited for and the console device
+//! given back at the end.
 //!
 //! The console device's one reference belongs to the engine, so dropping the
 //! owner does not end it. In a test there is no engine: a console left behind
@@ -8,6 +9,11 @@
 //! one, and every later test failed to open it (`DXGI_ERROR_DEVICE_RESET`).
 //! Taking turns keeps the memory of a run at one owner's whatever the number
 //! of test threads; an owner takes a tenth of a second.
+//!
+//! The title's owner lives as long as the process, so nothing in it waits for
+//! the card before it goes. A test's owner ends and frees its memory: a copy
+//! still under way then wrote into it (an access violation on a thread of the
+//! software adapter), so the fixture waits for the card first.
 
 use std::ffi::c_void;
 use std::sync::{Mutex, MutexGuard};
@@ -15,6 +21,11 @@ use std::sync::{Mutex, MutexGuard};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW};
 use windows::core::w;
+
+use enginehook_contract::proof::DIRECT_ROUTE;
+use enginehook_contract::refusal::Refusal;
+use enginehook_d3d12::console::queue::FrameOrder;
+use enginehook_d3d12::fence::STALL_MS;
 
 use super::{DeviceOwner, build};
 
@@ -59,8 +70,23 @@ impl TestHost {
     }
 }
 
+/// Waits until the card ran everything `owner` handed it: the uploads on both
+/// their routes, then the direct queue.
+fn finish(owner: &DeviceOwner) -> Result<(), Refusal> {
+    let uploader = owner.backend().uploader();
+    let last = uploader.flush()?;
+    for route in [0, DIRECT_ROUTE] {
+        uploader.wait_copy(last | route, STALL_MS)?;
+    }
+    owner.order().drain().map_err(|why| why.wait_refusal(Refusal::new("test-owner-busy")))
+}
+
 impl Drop for TestHost {
     fn drop(&mut self) {
+        let finished = finish(&self.owner);
+        if !std::thread::panicking() {
+            assert_eq!(finished, Ok(()), "the card's work ends before its memory goes");
+        }
         let console = self.owner.console_device() as *const c_void;
         // SAFETY: the console box `build` made, whose one reference goes to
         // the engine: here nobody else gives it back. Slot 2 of its table is

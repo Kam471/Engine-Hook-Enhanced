@@ -6,6 +6,8 @@ pub(crate) mod crash;
 #[cfg(all(windows, feature = "diagnostics"))]
 pub(crate) mod crash_driver;
 #[cfg(windows)]
+pub(crate) mod faults;
+#[cfg(windows)]
 pub(crate) mod crash_memory;
 #[cfg(all(windows, feature = "diagnostics"))]
 pub(crate) mod profile;

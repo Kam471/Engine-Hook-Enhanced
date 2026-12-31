@@ -1,5 +1,5 @@
-//! What this card does with a small known piece of work, once at the start of
-//! the NVIDIA flavour, and the size of the driver's program heap
+//! What this card does with a small known piece of work, once at the start on
+//! a card whose column asks for it (NVIDIA's), and the size of the driver's program heap
 //! ([`shader_heap`]). The card's clocks are in every build's log
 //! (`machine/card/card_clocks.rs`).
 //!
@@ -13,8 +13,6 @@
 //!
 //! It runs on a thread and a queue of its own, on buffers of its own that are
 //! gone when it ends. Nothing here runs in a frame.
-
-#![cfg(feature = "nvidia")]
 
 use std::ffi::c_void;
 use std::fmt::Write as _;

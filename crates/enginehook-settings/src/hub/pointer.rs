@@ -5,8 +5,8 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
-use super::{Hub, MENU_OPEN, follow, press_key, with};
-use crate::input::{Pad, PadKeys};
+use super::{ACHIEVEMENTS, Hub, MENU_OPEN, SHOWS_ACHIEVEMENTS, follow, press_key, with};
+use crate::input::{Key, Pad, PadKeys};
 use crate::menu_view::{self, Area, Hit, MenuView, Placed, Scene};
 use crate::model::Settings;
 
@@ -65,6 +65,8 @@ fn hdr_waits(settings: &Settings) -> bool {
 /// at `windows` scaling, and keeps where everything is for the mouse. `None`
 /// while the menu is closed.
 pub fn scene(output: (u32, u32), windows: f32, scene: &mut Scene) -> Option<Placed> {
+    // Outside the hub's lock: they may have to wait for the disk.
+    let achievements = ACHIEVEMENTS.get().filter(|_| SHOWS_ACHIEVEMENTS.load(Ordering::Acquire)).and_then(|read| read());
     with(|hub| {
         if !hub.menu.open {
             return None;
@@ -75,7 +77,7 @@ pub fn scene(output: (u32, u32), windows: f32, scene: &mut Scene) -> Option<Plac
             live: hub.live.as_ref().map(|levels| &levels[..]),
             // Before this run asked for anything, what is live is the title's.
             own: hub.own.as_ref().or(hub.live.as_ref()).map(|levels| &levels[..]),
-            unavailable: &hub.unavailable,
+            achievements: achievements.as_ref(),
             status: (hub.status.as_deref())
                 .or(hub.upscaler.as_ref().and_then(|live| live.note.as_deref()))
                 .or(hub.held)
@@ -122,11 +124,18 @@ pub fn pointer(share: (f32, f32)) {
             Some(Hit::Row(row) | Hit::Less(row) | Hit::More(row) | Hit::Reset(row) | Hit::Choice(row, _)) => row,
             _ => hub.menu.row,
         };
-        // A row says it is under the mouse by its focus alone.
-        let hover = now.filter(|hit| !matches!(hit, Hit::Row(_) | Hit::Ground));
-        if (row, hover) != (hub.menu.row, hub.menu.hover) {
-            hub.menu.sure &= row == hub.menu.row;
-            (hub.menu.row, hub.menu.hover, hub.menu.by_pad) = (row, hover, false);
+        let before = (hub.menu.row, hub.menu.hover);
+        hub.menu.row = row;
+        // A value's row says it is under the mouse by its focus alone.
+        let hover = now.filter(|hit| match hit {
+            Hit::Ground => false,
+            Hit::Row(_) => hub.menu.on_action(),
+            _ => true,
+        });
+        if (row, hover) != before {
+            hub.menu.sure &= row == before.0;
+            hub.menu.down &= row == before.0 && hover.is_some();
+            (hub.menu.hover, hub.menu.by_pad) = (hover, false);
             touch();
         }
     });
@@ -143,14 +152,25 @@ pub fn press(share: (f32, f32)) {
             let to = menu_view::scroll_at(&hub.menu, y);
             hub.menu.scroll_to(to);
         }
-        let effect = hub.menu.press(hit, &mut hub.settings);
-        follow(hub, effect);
+        let before = hub.settings.clone();
+        let mut effect = hub.menu.press(hit, &mut hub.settings);
+        if matches!(hit, Hit::Less(_) | Hit::More(_)) {
+            let super::Hub { menu, settings, .. } = hub;
+            super::past_the_refused(menu, settings, &before, &mut effect, |menu, settings| menu.press(hit, settings));
+        }
+        hub.menu.down = hub.menu.open && matches!(hit, Hit::Row(_)) && hub.menu.on_action();
+        follow(hub, before, effect);
     });
 }
 
 /// The left button went up, or the window lost the mouse.
 pub fn release() {
-    with(|hub| hub.hands.drags = false);
+    with(|hub| {
+        hub.hands.drags = false;
+        if std::mem::take(&mut hub.menu.down) {
+            touch();
+        }
+    });
 }
 
 /// The wheel turned by `notches`, away from the user positive.
@@ -179,6 +199,10 @@ pub fn pad(held: impl FnOnce() -> Pad, now: u64) -> bool {
         if let Some(key) = hub.hands.pad.step(held, now) {
             hub.menu.by_pad = true;
             press_key(hub, key);
+            hub.menu.down = key == Key::Enter && hub.menu.open && hub.menu.on_action();
+            touch();
+        } else if hub.menu.by_pad && !held.accept && std::mem::take(&mut hub.menu.down) {
+            touch();
         }
     });
     true

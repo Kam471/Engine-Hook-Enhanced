@@ -21,7 +21,7 @@ pub(super) type Layer = ([u8; 4], Vec<Contour>);
 
 /// The outlines of a path in [`art`]'s notation: `M`, `L` and `Q` as in SVG, each
 /// outline closed by a `Z`; `None` when it is not one.
-fn outlines(path: &str) -> Option<Vec<Contour>> {
+pub(super) fn outlines(path: &str) -> Option<Vec<Contour>> {
     path.split_terminator('Z').map(outline).collect()
 }
 

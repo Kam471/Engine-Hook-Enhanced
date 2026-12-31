@@ -168,6 +168,17 @@ fn only_a_sampler_heap_slot_is_a_destination() {
     assert_eq!(destination(None, 0x1000).err(), Some(SAMPLER_DESTINATION), "no heap");
 }
 
+#[test]
+fn an_anisotropy_outside_the_devices_range_is_refused() {
+    for wrong in [0, 17] {
+        assert_eq!(choose_anisotropy(Some(wrong)), Err(table::ANISOTROPY));
+    }
+    // Left to the title, as in every other test of this process.
+    assert_eq!(choose_anisotropy(None), Ok(()));
+    let native = sampler_desc(&built(0x55, [1, 1, 1], 8, 1, 0.0), false).unwrap();
+    assert_eq!((native.Filter.0, native.MaxAnisotropy), (0x55, 8));
+}
+
 /// Mip NONE reads the view's base level: a point mip with both LOD clamps 0.
 #[test]
 fn mip_none_is_the_base_level() {

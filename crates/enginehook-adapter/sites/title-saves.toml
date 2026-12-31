@@ -1,0 +1,50 @@
+# Site table of the seam policy/title-saves.
+
+format = 1
+
+[image]
+blake3 = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93"
+sha256 = "e95020b2fa4a721db3df59fdecf75621730ac559d8835252f6c3b658d5a08993"
+size = 120181760
+
+[[site]]
+seam = "policy/title-saves"
+name = "queue_asked"
+rva = 0x573670
+bytes = "833df196350700"
+blake3 = "8e66d575b5b8df1dc816eee3ee07cfda5c848cf2b489e6867320ac4165179ce3"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "detour"
+
+[[site]]
+seam = "policy/title-saves"
+name = "autosave"
+rva = 0x1580e80
+bytes = "833d3d698708060f8503000000b001c3"
+blake3 = "758c6661ea7486a42ee80e7b87c373509990fc4dd1a8cdb0683f1f99e5ab935c"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "read"
+
+[[site]]
+seam = "policy/title-saves"
+name = "saving"
+rva = 0x28b7e40
+bytes = "8b057ef9530783c0fb83f8020f92c0c3"
+blake3 = "cbaf5c95b600cdaccf68d438128976857fa727ad162239572a9306bdbca005d1"
+kind = "patch"
+point = "probe"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "read"

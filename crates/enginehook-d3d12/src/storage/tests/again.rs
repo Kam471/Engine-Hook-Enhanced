@@ -11,14 +11,36 @@ use super::*;
 const RAW: usize = 64 << 10;
 
 /// The bytes of a default buffer, copied out by the uploader.
-fn bytes(device: &ID3D12Device, buffer: &ID3D12Resource, size: usize) -> Vec<u8> {
+pub(in crate::storage) fn bytes(device: &ID3D12Device, buffer: &ID3D12Resource, size: usize) -> Vec<u8> {
+    copied(device, buffer, size, |list, to| {
+        // SAFETY: both buffers outlive the recording.
+        unsafe { list.CopyBufferRegion(to, 0, buffer, 0, size as u64) };
+    })
+}
+
+/// The rows of `tests::texture_128`: 128 pixels of 4 bytes at a pitch of 512.
+pub(in crate::storage) fn texture_bytes(device: &ID3D12Device, texture: &ID3D12Resource) -> Vec<u8> {
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM;
+    copied(device, texture, RAW, |list, to| {
+        let place = |resource: &ID3D12Resource, kind, at| D3D12_TEXTURE_COPY_LOCATION { pResource: std::mem::ManuallyDrop::new(Some(resource.clone())), Type: kind, Anonymous: at };
+        let rows = D3D12_SUBRESOURCE_FOOTPRINT { Format: DXGI_FORMAT_R8G8B8A8_UNORM, Width: 128, Height: 128, Depth: 1, RowPitch: 512 };
+        let from = place(texture, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 });
+        let footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT { Offset: 0, Footprint: rows };
+        let to = place(to, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: footprint });
+        // SAFETY: both resources outlive the recording.
+        unsafe { list.CopyTextureRegion(&to, 0, 0, 0, &from, None) };
+        drop(std::mem::ManuallyDrop::into_inner(from.pResource));
+        drop(std::mem::ManuallyDrop::into_inner(to.pResource));
+    })
+}
+
+/// `size` bytes of `src` through a readback buffer that `copy` fills.
+fn copied(device: &ID3D12Device, src: &ID3D12Resource, size: usize, copy: impl Fn(&ID3D12GraphicsCommandList, &ID3D12Resource)) -> Vec<u8> {
     let readback = crate::resource::buffer::committed_buffer(device, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST, size as u64, D3D12_RESOURCE_FLAG_NONE).unwrap();
     let up = crate::resource::tests::bound_uploader(device);
-    let (src, dst) = (buffer.clone(), readback.clone());
     let done = up
-        .record(up.lease_for(buffer, crate::resource::upload::Region::WHOLE, crate::resource::upload::Class::Visible), |list| {
-            // SAFETY: both buffers outlive the recording.
-            unsafe { list.raw().CopyBufferRegion(&dst, 0, &src, 0, size as u64) };
+        .record(up.lease_for(src, crate::resource::upload::Region::WHOLE, crate::resource::upload::Class::Visible), |list| {
+            copy(list.raw(), &readback);
             Ok(None)
         })
         .unwrap();
@@ -34,7 +56,7 @@ fn bytes(device: &ID3D12Device, buffer: &ID3D12Resource, size: usize) -> Vec<u8>
 }
 
 /// The image of entry `e` of [`pack`].
-fn image(e: usize) -> Vec<u8> {
+pub(in crate::storage) fn image(e: usize) -> Vec<u8> {
     (0..RAW).map(|i| (i * 31 + e * 7) as u8).collect()
 }
 
@@ -84,10 +106,11 @@ impl Bench {
         self.storage.load(&load, Target::of(&self.buffer, load.dst)).unwrap()
     }
 
-    /// The disk answers again: the short file's id names a whole one.
+    /// The disk answers again: the short file's id names a whole one. The two
+    /// change places: the short one stays open, as every file does, for
+    /// DirectStorage's unread error record points to it.
     fn heal(&self) {
-        let whole = self.lane().file(self.shifted).unwrap();
-        self.storage.common.files.lock().unwrap()[self.broken as usize].0 = whole;
+        self.storage.common.files.lock().unwrap().swap(self.broken as usize, self.shifted as usize);
     }
 }
 

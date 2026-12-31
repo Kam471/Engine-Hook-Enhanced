@@ -1,6 +1,7 @@
 //! XInput pads: the pads Windows itself reads.
 
 pub(crate) mod battery;
+pub(crate) mod origin;
 mod shim;
 mod trigger_motors;
 mod writer;

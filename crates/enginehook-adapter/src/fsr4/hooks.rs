@@ -20,7 +20,7 @@ use enginehook_d3d12::upscale::ffx::{
 use enginehook_d3d12::upscale::model::{self as upscale_model, Model};
 use windows::Win32::Graphics::Direct3D12::ID3D12Device;
 
-use super::decode::{DispatchFacts, RESOURCES, create_plan, dispatch_facts, dispatch_known, query_known};
+use super::decode::{DispatchFacts, RESOURCES, create_plan, dispatch_facts, dispatch_known, query_known, sharpen};
 use super::install::FIDELITYFX_TECHNIQUE;
 use super::{CHOSEN, Choice, SEAM, choice, dlss};
 
@@ -88,7 +88,7 @@ fn prepare<'a>(slot: &'a mut Option<State>, choice: &Choice, device: &ID3D12Devi
     Ok(state)
 }
 
-/// Before the title starts: whether the card runs the saved FSR 4 model, by the
+/// Before the title starts: whether the card runs FSR 4 and its saved model, by the
 /// preparation of the title's own create (the DLLs stay loaded for it). A
 /// refusal stops here, with what the player can change: the title's create
 /// would stop for it minutes later. The choice is never changed for them.
@@ -101,7 +101,9 @@ pub fn stop_unless_the_model_runs(choice: &Choice, device: &ID3D12Device) {
 
 /// What a player reads in the launcher when the saved model stops the start.
 pub(super) fn start_help(refusal: Refusal, model: &str) -> String {
-    if refusal == upscale_model::MODEL_UNSUPPORTED {
+    if refusal == upscale_model::CARD_UNSUPPORTED {
+        "this graphics card does not run FSR 4: choose another Upscaler in the launcher's settings, under Display".to_owned()
+    } else if refusal == upscale_model::MODEL_UNSUPPORTED {
         format!("this graphics card does not run the FSR 4 model {model}: set FSR 4 model to Auto in the launcher's settings")
     } else {
         crate::upscaler::in_words(refusal).to_owned()
@@ -111,7 +113,7 @@ pub(super) fn start_help(refusal: Refusal, model: &str) -> String {
 /// Whether a create under `choice` works on `device` at `render` -> `display`:
 /// the preparation of the title's own create, then a context made and
 /// destroyed unused. `running` is what the DLL is given back to when the
-/// answer is no.
+/// answer is no. On a card without FSR 4 the DLLs do not stay loaded.
 pub fn check(
     choice: &Choice,
     running: Option<&Choice>,
@@ -132,10 +134,60 @@ pub fn check(
             _ => Err(CALL_FAILED),
         }
     });
+    if tried == Err(upscale_model::CARD_UNSUPPORTED)
+        && let Some(state) = guard.take_if(|state| state.live == 0 && state.retired.is_empty())
+    {
+        // SAFETY: no context is live or waits to be destroyed.
+        unsafe { state.sdk.unload() };
+    }
     if let (Err(_), Some(running), Some(state)) = (&tried, running.filter(|running| running.dlss.is_none()), guard.as_mut()) {
         state.model = apply_model(&state.sdk, running.model, device)?;
     }
     tried
+}
+
+/// The question whether the card has an FSR 4 at all, for a run under another
+/// upscaler. Nothing is loaded until it is called; it then asks on a thread of its
+/// own and calls `none` when the card has not. The DLLs of `dll_dir` do not stay
+/// loaded, whatever the answer. A card that cannot be asked says nothing: the
+/// menu's [`check`] answers.
+pub fn question(
+    dll_dir: std::path::PathBuf,
+    device: &ID3D12Device,
+    none: impl FnOnce() + Send + 'static,
+) -> impl FnOnce() + Send + 'static {
+    /// The device over the thread's edge.
+    struct Carried(ID3D12Device);
+    // SAFETY: a free-threaded D3D12 interface.
+    unsafe impl Send for Carried {}
+    let device = Carried(device.clone());
+    let ask = move || {
+        let device = &device;
+        if has_none(&dll_dir, &device.0) {
+            none();
+        }
+    };
+    move || {
+        if let Err(error) = std::thread::Builder::new().name("fsr4-question".into()).spawn(ask) {
+            tracing::warn!(%error, "upscale: whether the card has FSR 4 was not asked");
+        }
+    }
+}
+
+/// What [`question`] asks. Under the lock every create and every change of a
+/// model holds; not asked once an FSR 4 choice was prepared here.
+pub(super) fn has_none(dll_dir: &std::path::Path, device: &ID3D12Device) -> bool {
+    let state = lock();
+    if state.is_some() {
+        return false;
+    }
+    match upscale_model::offer(dll_dir, device, false) {
+        Ok(offer) => offer == upscale_model::Offer::Nothing,
+        Err(refusal) => {
+            tracing::info!(refusal = refusal.name(), "upscale: whether the card has FSR 4 is not known");
+            false
+        }
+    }
 }
 
 /// The engine's own pick (the displaced entry), set by the detour.
@@ -485,6 +537,7 @@ pub extern "C" fn dispatch(context: *mut usize, desc: *const Header) -> u32 {
             return RETURN_OK;
         }
     }
+    sharpen(&mut copy.0, enginehook_settings::hub::fsr_sharpness());
     let mut guard = lock();
     let state = guard.as_mut().unwrap_or_else(|| stop(SEAM, CONTEXT_UNKNOWN));
     // SAFETY: the title's `obj+0x128`.

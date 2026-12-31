@@ -8,15 +8,15 @@ use enginehook_seam::sitetable::{ImageIdentity, SiteEntry, SiteTable};
 use enginehook_seam::{call_stub, jump_stub, near_data, patch};
 
 use super::plan::{self, Form, Plan};
-use super::{blocks, slots, stubs};
+use super::{blocks, given_back, jobs, pools, slots, stubs};
 use super::{
-    BAD_BYTES, BAD_IMAGE, BAD_ROW, BAD_TABLE, NO_ROOM, PATCH_FAILED, REACH, SEAM_ARENA, SEAM_DESCRIPTORS, SEAM_JOBS, SEAM_LIST, SEAM_RECORDS,
-    instance_list_full, record_config, record_pool_full, set_facts,
+    BAD_BYTES, BAD_IMAGE, BAD_ROW, BAD_TABLE, NO_ROOM, PATCH_FAILED, REACH, SEAM_ARENA, SEAM_DESCRIPTORS, SEAM_JOB_POOL, SEAM_JOBS, SEAM_LIST,
+    SEAM_POOLS, SEAM_RECORDS, instance_list_full, record_config, record_pool_full, set_facts,
 };
 
 const ROWS: &str = include_str!("../../sites/title-capacity.toml");
 const REFUSALS: Names = Names { image: BAD_IMAGE, row: BAD_ROW, bytes: BAD_BYTES };
-const SEAMS: [&str; 5] = [SEAM_RECORDS, SEAM_LIST, SEAM_DESCRIPTORS, SEAM_ARENA, SEAM_JOBS];
+const SEAMS: [&str; 7] = [SEAM_RECORDS, SEAM_LIST, SEAM_DESCRIPTORS, SEAM_ARENA, SEAM_JOBS, SEAM_JOB_POOL, SEAM_POOLS];
 
 /// The table's rows of its seams, all of them.
 fn entries(table: &SiteTable) -> Result<Vec<&SiteEntry>, Refusal> {
@@ -44,7 +44,7 @@ pub fn aimed_rows(plan: &Plan<'_>, image_base: usize, host: usize) -> Result<Vec
                 let disp = plan::aimed(image_base, row.rva, row.bytes.len(), target, &plan.list, host).ok_or(REACH)?;
                 Ok(Some(stubs::aimed_ref(row.bytes, disp_at, disp)))
             }
-            Form::JobContexts(contexts) => Ok(Some(stubs::job_contexts(contexts))),
+            Form::JobContexts(count) => Ok(Some(stubs::pool_count(count))),
             Form::ListCapacity => Ok(Some(stubs::capacity_store(row.bytes, plan.list.entries))),
             Form::ArenaBlocks { load, .. } => Ok(plan.arena.blocks.map(|count| stubs::blocks_load(load, count))),
             _ => Ok(None),
@@ -72,6 +72,7 @@ pub fn install_table(table: &SiteTable, image_base: usize, observed: &ImageIdent
     set_facts(plan.records.records, list.entries, list.entry_bytes, array);
     slots::set_facts(plan.descriptor_counts.map(|rva| image_base + rva), plan.descriptor_shift);
     blocks::set_facts(image_base, &plan.arena);
+    jobs::set_facts(image_base + plan.job_pool);
     // The measuring build counts the slots; the product build only checks
     // the allocator's answer.
     let live_slots = enginehook_telemetry::enabled().then(|| slots::LIVE.as_ptr() as usize);
@@ -111,12 +112,16 @@ pub fn install_table(table: &SiteTable, image_base: usize, observed: &ImageIdent
                     jump_stub(at, row.bytes, &stub).map(drop).map_err(failed)?
                 }
                 (Form::SlotFree(base), None) => {
-                    if let Some(live) = live_slots {
-                        call_stub(at, row.bytes, &stubs::slot_free_stub(image_base + base, live)).map_err(failed)?
-                    }
+                    given_back::set(image_base + base);
+                    let hook = given_back::given as *const () as usize;
+                    jump_stub(at, row.bytes, &stubs::far_jump(hook)).map(drop).map_err(failed)?
+                }
+                (Form::JobPlaces { lookup, most, .. }, None) => {
+                    let hook = pools::jobs(row.name, image_base + lookup, most).ok_or(BAD_ROW)?;
+                    call_stub(at, row.bytes, &stubs::far_jump(hook)).map_err(failed)?
                 }
                 // The title's own count fits, or the row only names an address.
-                (Form::ArenaBlocks { .. } | Form::ArenaRecords(_) | Form::ArenaToken(_), None) => {}
+                (Form::ArenaBlocks { .. } | Form::ArenaRecords(_) | Form::ArenaToken(_) | Form::JobPool(_), None) => {}
                 _ => return Err(BAD_ROW),
             }
         }
@@ -134,11 +139,15 @@ pub fn install_table(table: &SiteTable, image_base: usize, observed: &ImageIdent
         plan.arena.blocks.unwrap_or(plan.arena.title_blocks),
         plan.arena.title_blocks,
     );
+    let mut at = Vec::with_capacity(plan::JOB_POOLS);
     for row in &plan.rows {
-        if let Form::JobContexts(contexts) = row.form {
-            tracing::info!("title-capacity: {contexts} job batch contexts");
+        match row.form {
+            Form::JobContexts(contexts) => tracing::info!("title-capacity: {contexts} job batch contexts"),
+            Form::JobPlaces { pool, .. } => at.push((row.name, image_base + pool)),
+            _ => {}
         }
     }
+    pools::set(&at);
     Ok(())
 }
 

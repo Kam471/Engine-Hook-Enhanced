@@ -28,6 +28,8 @@ const TRIGGER_PRESSED: f32 = 0.3;
 const TRIGGER_FREE: f32 = 0.15;
 
 static LAST: AtomicU8 = AtomicU8::new(LastUsed::Unknown as u8);
+/// The pad last in use bears PlayStation's shapes.
+static SHAPES: AtomicBool = AtomicBool::new(false);
 static MOUSE_DX: AtomicI32 = AtomicI32::new(0);
 static MOUSE_DY: AtomicI32 = AtomicI32::new(0);
 static MOUSE_NOTCHED: AtomicBool = AtomicBool::new(false);
@@ -131,6 +133,9 @@ impl PadWatch {
 pub(super) struct Devices {
     down: [u64; 4],
     pads: [PadWatch; PADS],
+    /// The slot of the pad in use, and when it was last pressed or moved.
+    slot: Option<usize>,
+    slot_at: u64,
     /// The way of the mouse since it last rested, and when it last moved.
     way: (f32, f32),
     way_at: u64,
@@ -164,13 +169,46 @@ impl Devices {
         Use { pressed: new || hands.notched, moved, held: hands.down != [0; 4] }
     }
 
+    /// Which pad is in use after what each did in this poll. Between pads the
+    /// rule is that between devices: the one in use keeps its place for
+    /// [`SETTLE_US`] after it was pressed or moved, and while something on it
+    /// is held a mere movement of another changes nothing. A pad that is gone
+    /// leaves its place at once.
+    fn choose_slot(&mut self, does: &[Use; PADS], now: u64) {
+        let used = |slot: &usize| does[*slot].pressed || does[*slot].moved;
+        let mine = self.slot.filter(|&slot| self.pads[slot].there);
+        if let Some(slot) = mine
+            && (used(&slot) || now.saturating_sub(self.slot_at) < SETTLE_US)
+        {
+            if used(&slot) {
+                self.slot_at = now;
+            }
+            return;
+        }
+        let held = mine.is_some_and(|slot| does[slot].held);
+        if let Some(next) = (0..PADS).find(|slot| does[*slot].pressed || does[*slot].moved && !held) {
+            (self.slot, self.slot_at) = (Some(next), now);
+        }
+    }
+
+    /// The slot of the pad in the player's hands: the one last used, or the
+    /// first there is; `None` while `last` is no pad.
+    pub(super) fn pad_in_use(&self, last: LastUsed, pads: &[Option<PadState>; PADS]) -> Option<usize> {
+        if last != LastUsed::Pad {
+            return None;
+        }
+        self.slot.filter(|&slot| pads[slot].is_some()).or_else(|| pads.iter().position(Option::is_some))
+    }
+
     /// The device to show after a poll at `now`, in microseconds.
     pub(super) fn step(&mut self, last: LastUsed, hands: &Hands, pads: &[Option<PadState>; PADS], now: u64) -> LastUsed {
         let hand = self.hands(hands, now);
-        let pad = self.pads.iter_mut().zip(pads).map(|(watch, pad)| watch.step(*pad)).fold(Use::default(), |a, b| Use {
-            pressed: a.pressed || b.pressed,
-            moved: a.moved || b.moved,
-            held: a.held || b.held,
+        let does: [Use; PADS] = std::array::from_fn(|slot| self.pads[slot].step(pads[slot]));
+        self.choose_slot(&does, now);
+        let pad = does.iter().fold(Use::default(), |all, one| Use {
+            pressed: all.pressed | one.pressed,
+            moved: all.moved | one.moved,
+            held: all.held | one.held,
         });
         let rests = |at: Option<u64>, does: Use| {
             !does.held && !does.pressed && !does.moved && at.is_none_or(|at| now.saturating_sub(at) >= SETTLE_US)
@@ -213,6 +251,17 @@ pub(super) fn last_used() -> LastUsed {
         2 => LastUsed::Keyboard,
         _ => LastUsed::Unknown,
     }
+}
+
+/// The pad in use bears PlayStation's shapes, or does not.
+pub(super) fn note_shapes(shapes: bool) {
+    SHAPES.store(shapes, Ordering::Relaxed);
+}
+
+/// The buttons of the pad last in use bear PlayStation's shapes; `false`
+/// before any pad was there.
+pub fn pad_has_shapes() -> bool {
+    SHAPES.load(Ordering::Relaxed)
 }
 
 /// The player plays with keyboard and mouse: a pad was not the last used.

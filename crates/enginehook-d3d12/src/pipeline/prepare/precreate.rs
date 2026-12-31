@@ -103,6 +103,7 @@ use windows::Win32::Graphics::Direct3D12::{
 };
 use windows::core::PCSTR;
 
+use super::folders;
 use super::compiling::{Compile, Form, Shape, Stages};
 use super::marks::Mark;
 use super::super::make::driver_key::{self, DriverKey};
@@ -161,17 +162,15 @@ pub(in crate::pipeline) struct GraphicsKeys {
 /// The list's own identity: its stage keys and fields, not the translator
 /// build (see the module text).
 pub(in crate::pipeline) const LIST_IDENTITY: &str = "translation-keyed/1";
-/// The folder of an earlier version's list under the cache root.
-pub(in crate::pipeline) const LIST_KIND: &str = "pso-list";
 
 /// `enginehook prewarm`: adds the records of the list a release brings
-/// ([`shipped`]) and of the `*.pso-list` files under the cache `root` to the list
+/// ([`shipped`]) and of the `*.pso-list` files under the game data folder `root` to the list
 /// ([`merge`]), before the walk reads it.
 pub(in crate::pipeline) fn merge_extra_lists(root: &Path, shipped: Option<&shipped::ShippedList>) -> std::io::Result<merge::Merged> {
     stored::merge_extras(root, shipped)
 }
 
-/// Takes the list from the pipeline logs just `opened` under the cache `root`, for
+/// Takes the list from the pipeline logs just `opened` under the game data folder `root`, for
 /// this process's creates to add to, and opens the variant store that reads it.
 /// Called once by [`super::disk`]. `finished`: what the last walk was refused, when
 /// one finished for this process; `prepares`: this process walks. Answers what is
@@ -184,7 +183,7 @@ pub(in crate::pipeline) fn open_list(
     writer: &'static Writer,
     opened: &mut Opened,
 ) -> Option<Vec<Record>> {
-    let folder = super::super::stage::stage_store::folder(root);
+    let folder = folders::store(root);
     let list = stored::open(root, &folder, writer, opened);
     // Before the recorder, whose thread tells it what is listed.
     let late = super::used_before::take_over(root, writer, opened, &list);
@@ -261,7 +260,7 @@ pub(in crate::pipeline) fn start(
         let records = kind.of(limited(super::super::variant::interface::without_masked(listed), limit));
         // The generation is in the application's name, which AGS alone gives.
         if kind == Kind::Whole
-            && crate::gpu_build::AGS
+            && crate::gpu_build::card().ags
             && let Some(dir) = mark.path().parent()
             && outlived::outlived(&device, stages_store(), &records, |r| Left::of(r, &refused).is_some(), known.prepared())
         {
@@ -438,7 +437,7 @@ pub(in crate::pipeline) fn flush() {
     }
 }
 
-/// Every record of the list under the cache `root` (stage keys of this host)
+/// Every record of the list under the game data folder `root` (stage keys of this host)
 /// but the interface's masked ones ([`super::super::variant::interface`]), read without changing
 /// anything; a list that cannot be read is empty, by name.
 pub(in crate::pipeline) fn listed_records(root: &Path) -> Vec<Record> {
@@ -892,10 +891,7 @@ pub(in crate::pipeline) fn make_listed_from(
 
 /// The stored stage under `key`, if it is the hardware stage `want`.
 fn stage(shaders: Option<&StageStore>, key: &StageKey, want: ShaderStage) -> Option<std::sync::Arc<[u8]>> {
-    // The create's own answer for the key: a listed native replacement in
-    // place of the stored translation (a refused one is not pre-created; the
-    // create stops with its name).
-    let stage = super::super::stage::replace::resolve(key, stages::stored_stage(shaders, key)?).ok()?;
+    let stage = stages::stored_stage(shaders, key)?;
     (stage.stage == want && !stage.dxil.is_empty()).then_some(stage.dxil)
 }
 

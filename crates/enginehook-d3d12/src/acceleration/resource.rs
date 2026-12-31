@@ -92,7 +92,7 @@ pub(super) fn create_buffer(
     made(if heap == D3D12_HEAP_TYPE_UPLOAD { Origin::AccelUpload } else { Origin::AccelDefault }, bytes);
     // Acceleration structures and their scratch are GPU-written card memory:
     // they stay resident before streamed content (`residency::written_priority`).
-    if let Some(priority) = crate::residency::written_priority(flags, heap, D3D12_MEMORY_POOL_UNKNOWN) {
+    if let Some(priority) = crate::residency::written_priority(flags, heap, D3D12_MEMORY_POOL_UNKNOWN, bytes) {
         let pageable: ID3D12Pageable = resource
             .cast()
             .map_err(|e| Error::Hr { step: Step::ResidencyPriority, code: e.code() })?;

@@ -31,7 +31,7 @@ fn old_layout(root: &Path, units: u32) -> std::path::PathBuf {
         if n % 5 == 0 {
             packs[p].extend_from_slice(&[0xDD; 9]);
         }
-        let entry = Entry { pack: p as u16, offset: packs[p].len() as u64, stored_len: bytes.len() as u32, raw_len: 4000 + n, kind: (n % 3) as u8, checksum: checksum(&bytes) };
+        let entry = Entry { pack: p as u16, offset: packs[p].len() as u64, stored_len: bytes.len() as u32, raw_len: 4000 + n, kind: (n % 3) as u8, checksum: checksum(&bytes), owner: crate::Owner::NONE };
         packs[p].extend_from_slice(&bytes);
         index.insert(key(n), entry);
     }

@@ -3,12 +3,13 @@
 //! the test says: what the view goes on, and what lives until when. Nothing here
 //! could end if a view waited for the disk: the same thread lands it afterwards.
 
+use enginehook_core::budget::Rooms;
 use enginehook_d3d12::texture::Resident;
 use enginehook_d3d12::texture::residency::{Side, copy_mips};
 
 use super::*;
 use crate::dstorage::textures::finalise::{View, close};
-use crate::dstorage::textures::residency::{publish_new, showable};
+use crate::dstorage::textures::residency::{held_from, publish_new, showable};
 use crate::dstorage::textures::slot_view::{NOT_RESIDENT, write};
 
 const ALL: u16 = MIPS as u16;
@@ -89,10 +90,10 @@ impl Slot {
         for texture in gone.iter().chain([&whole]) {
             e.release(texture.raw);
         }
-        e.owner().book().bound_retained(0).unwrap();
+        e.owner().book().bound_retained(Rooms::NONE).unwrap();
         assert_eq!(e.alive(), 1, "the slot's texture only");
         e.release(now.raw);
-        e.owner().book().bound_retained(0).unwrap();
+        e.owner().book().bound_retained(Rooms::NONE).unwrap();
     }
 }
 
@@ -199,6 +200,35 @@ fn views_written_while_the_load_lands_always_find_their_levels() {
         assert!(start.elapsed().as_secs() < 5, "whoever asks sends the held copies");
     }
     lands.join().unwrap();
+    s.close(View::Write(0), word).unwrap();
+    assert_eq!(deferred(), [old.raw]);
+    s.ends(&[old]);
+}
+
+/// What a raise copies instead of reading: the levels of the same asset that are
+/// proven on the card, not the ones beside them that are still on their way.
+#[test]
+fn a_raise_takes_the_levels_that_stand_and_no_others() {
+    let mut s = Slot::new();
+    let old = s.now;
+    let held = |s: &Slot, now: Current, asset| held_from(s.e.owner(), now.key, asset, 0, MIPS).unwrap();
+    assert_eq!(held(&s, old, ASSET), Some(2));
+    assert_eq!(held(&s, old, Content(8)), None, "another asset's levels");
+    assert_eq!(held_from(s.e.owner(), old.key, ASSET, 4, MIPS), Ok(Some(5)), "the first asked level is read");
+    // The two largest levels wait for the disk, the copied ones do not.
+    let landing = Landing::into(&s.e, s.whole);
+    let word = s.raise(Some(old), 0);
+    let new = s.now;
+    s.e.texture(new.key, |t| t.resident().name(ASSET));
+    let start = std::time::Instant::now();
+    while held(&s, new, ASSET).is_none() {
+        assert!(start.elapsed().as_secs() < 5, "the copy of the held levels ends without the disk");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(held(&s, new, ASSET), Some(2));
+    landing.lands();
+    s.e.copies_done();
+    assert_eq!(held(&s, new, ASSET), Some(1));
     s.close(View::Write(0), word).unwrap();
     assert_eq!(deferred(), [old.raw]);
     s.ends(&[old]);

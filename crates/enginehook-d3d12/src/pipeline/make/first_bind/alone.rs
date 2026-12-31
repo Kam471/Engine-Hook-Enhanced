@@ -1,4 +1,4 @@
-//! NVIDIA flavour: the first bind of a host pipeline is one thread's alone.
+//! NVIDIA's cards: the first bind of a host pipeline is one thread's alone.
 //!
 //! The title records its lists on several threads, so two of them can bind a
 //! new pipeline at the same moment. D3D12 allows it; other projects (Clancy,
@@ -8,7 +8,7 @@
 //!
 //! A bind of a pipeline no bind has returned from yet runs under a lock chosen
 //! by the host pipeline's address. Every later one costs one load and a
-//! compare. Every other flavour binds without this file (`first_bind.rs`).
+//! compare. On every other card nothing here runs (`first_bind.rs`).
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};

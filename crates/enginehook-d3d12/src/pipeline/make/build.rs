@@ -72,9 +72,21 @@ impl Pipeline {
         // One that the process made already is answered from the book: putting it
         // off would save nothing. Asked first, because "not yet" is also told to
         // the seam that runs the title's create.
-        let held = |name: &Name| super::book::of(device).is_some_and(|book| book.base(name.key).is_some());
-        if name.as_ref().is_some_and(|name| !held(name) && super::super::prepare::deferred::not_yet(name.key.0)) {
-            return Ok(None);
+        let held = name.as_ref().is_some_and(|name| super::book::of(device).is_some_and(|book| book.base(name.key).is_some()));
+        if !held {
+            use super::super::prepare::{deferred, sessions};
+            if deferred::not_yet(name.as_ref().map(|name| name.key.0)) {
+                return Ok(None);
+            }
+            if let Some(name) = name.as_ref().filter(|name| deferred::let_go(name.key.0)) {
+                let built = deferred::letting_go(|| Self::build(device, plan, &ids, None, Some(name)))?;
+                if let Some(record) = built.links.get(enginehook_core::pipelines::Form::Base) {
+                    sessions::asked(name.key, record);
+                }
+                enginehook_telemetry::count!(book::PSO_LET_GO);
+                deferred::put_off();
+                return Ok(None);
+            }
         }
         Self::create_named(device, plan, &ids, None, name).map(Some)
     }
@@ -91,19 +103,28 @@ impl Pipeline {
         let name = name.filter(|_| !crate::measure::capture::wanted(plan.stages));
         // Named by the plan: one the process made before is answered here,
         // before any stage is read or a description is built.
-        let pso = book::pipeline(device, name.as_ref(), || {
-            // A mesh plan has no field in `D3D12_GRAPHICS_PIPELINE_STATE_DESC`,
-            // so it is created from the host pipeline-state stream. The routing
-            // is before any translation: that path owns the emitter order,
-            // including the console mesh's probe translation and the linked
-            // re-emit that a program needing the pixel stage's inputs takes.
-            if plan.stages.iter().any(|shader| shader.stage == ShaderStage::Mesh) {
-                Self::build_mesh(device, plan, ids, name.as_ref())
-            } else {
-                Self::build_graphics(device, plan, ids, given, name.as_ref())
-            }
-        })?;
+        let pso = book::pipeline(device, name.as_ref(), || Self::build(device, plan, ids, given, name.as_ref()))?;
         Ok(Pipeline { pso, inputs: name.map(|name| name.key.0) })
+    }
+
+    /// The driver's pipeline of a checked plan.
+    fn build(
+        device: &ID3D12Device,
+        plan: &GraphicsPipelinePlan<'_>,
+        ids: &Ids,
+        given: Option<&[Option<super::super::prepare::precreate::StageKey>]>,
+        name: Option<&Name>,
+    ) -> Result<Built> {
+        // A mesh plan has no field in `D3D12_GRAPHICS_PIPELINE_STATE_DESC`,
+        // so it is created from the host pipeline-state stream. The routing
+        // is before any translation: that path owns the emitter order,
+        // including the console mesh's probe translation and the linked
+        // re-emit that a program needing the pixel stage's inputs takes.
+        if plan.stages.iter().any(|shader| shader.stage == ShaderStage::Mesh) {
+            Self::build_mesh(device, plan, ids, name)
+        } else {
+            Self::build_graphics(device, plan, ids, given, name)
+        }
     }
 
     /// The driver's pipeline of a vertex or rectangle-list plan.

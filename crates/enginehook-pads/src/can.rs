@@ -11,4 +11,6 @@ pub struct Can {
     /// Its triggers may have a motor each, which can only shake. Whether
     /// the pad really has them is known once one is to run.
     pub trigger_motors: bool,
+    /// Its buttons bear PlayStation's shapes, not letters.
+    pub shapes: bool,
 }

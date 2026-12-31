@@ -1,5 +1,5 @@
 //! The shipped list, without a device: its bytes, its making from the logs of a
-//! cache folder, and the join into a player's.
+//! game data folder, and the join into a player's.
 
 use std::path::{Path, PathBuf};
 
@@ -17,7 +17,7 @@ mod take;
 
 const TITLE: Title = [0x5A; 32];
 /// What the cards of these tests answer.
-const DEVICE: Device = (crate::gpu_build::VENDOR, crate::gpu_build::AGS, 0, false, false);
+const DEVICE: Device = (crate::gpu_build::AMD_AGS.vendor, crate::gpu_build::AMD_AGS.ags, 0, false, false);
 
 /// A root signature of ours, told apart by `n`.
 fn root(n: u32) -> Root {

@@ -55,17 +55,27 @@ pub const NEEDS_NEWER: Text = text("mods.left-out.newer", "\"{mod}\" is not used
 pub const NEEDS_MOD: Text = text("mods.left-out.requires", "\"{mod}\" is not used: it needs the mod \"{other}\", which is missing or off.");
 pub const CONFLICTS_WITH: Text = text("mods.left-out.conflict", "\"{mod}\" is not used: it says it cannot run together with \"{other}\", which comes first in your order.");
 pub const SAME_ID: Text = text("mods.left-out.same-id", "\"{mod}\" is not used: the folder \"{other}\" holds a mod with the same id (\"{id}\").");
-pub const ONLY_CODE: Text = text("mods.left-out.code", "\"{mod}\" is not used: it is a program ({file}), and EngineHook does not load code from mods.");
+pub const ONLY_CODE: Text = text("mods.left-out.code", "\"{mod}\" is not used: it is a program ({file}), and EngineHook never loads code from a mod's folder or zip. See \"Mods with their own code\" in docs/modding.md.");
 pub const ONLY_ARCHIVE_PATCHES: Text = text("mods.left-out.static", "\"{mod}\" is not used: it only changes the game's archives on disk, which EngineHook never does.");
 pub const NOTHING_INSIDE: Text = text("mods.left-out.empty", "\"{mod}\" is not used: no file of the game was found in it. Files go under data/, stream/ or files/ (see docs/modding.md).");
+pub const NO_FILE_LEFT: Text = text("mods.left-out.no-file", "\"{mod}\" is not used: none of its files can be.");
 pub const ZIP_NOT_READ: Text = text("mods.left-out.zip", "\"{mod}\" is not used: the zip cannot be unpacked ({what}). Unpack it by hand into a folder of its own.");
 pub const FOLDER_NOT_READ: Text = text("mods.left-out.folder", "\"{mod}\" is not used: its folder cannot be read ({what}).");
+
+// What becomes of a mod at the next start, in a few words (the launcher's list).
+pub const STATE_USED: Text = text("mods.state.used", "Used");
+pub const STATE_IN_ORDER: Text = text("mods.state.in-order", "Used, number {place} of {count} in the order");
+pub const STATE_NOT_YET: Text = text("mods.state.not-yet", "Not used yet");
+pub const STATE_OFF: Text = text("mods.state.off", "Off");
+pub const STATE_HELD: Text = text("mods.state.held", "Off until you turn mods on again");
+pub const STATE_NOT_THIS_START: Text = text("mods.state.not-this-start", "Off for this start");
+pub const STATE_LEFT_OUT: Text = text("mods.state.left-out", "Not used");
 
 // Parts of a mod that are set aside while the rest is used.
 pub const FILE_ESCAPES: Text = text("mods.file.escapes", "\"{mod}\": the file \"{file}\" is left out, its path would leave the mod's folder.");
 pub const FILE_LINK: Text = text("mods.file.link", "\"{mod}\": \"{file}\" is left out, it is a link to another place.");
 pub const FILE_NAME_LONG: Text = text("mods.file.long", "\"{mod}\": the file \"{file}\" is left out, the game cannot take a path longer than {limit} bytes.");
-pub const FILE_CODE: Text = text("mods.file.code", "\"{mod}\": \"{file}\" is a program and is not loaded; the rest of the mod is used.");
+pub const FILE_CODE: Text = text("mods.file.code", "\"{mod}\": \"{file}\" is a program and is not loaded from a mod's folder or zip; the rest of the mod is used.");
 pub const FILE_ARCHIVE: Text = text("mods.file.archive", "\"{mod}\": \"{file}\" replaces a whole archive of the game and is not used; the rest of the mod is used.");
 pub const FILE_RANGE_PATCH: Text = text("mods.file.range", "\"{mod}\": \"{file}\" changes bytes of a game file on disk and is not used; the rest of the mod is used.");
 pub const TOO_MANY_FILES: Text = text("mods.file.many", "\"{mod}\": only its first {limit} files are used.");
@@ -80,11 +90,13 @@ pub const NOT_YET_KIND: Text = text("mods.kind.not-yet", "\"{mod}\": its {count}
 // Two mods, one file.
 pub const SAME_FILE: Text = text("mods.conflict.file", "\"{winner}\" and \"{loser}\" both change {file}: \"{winner}\" is used, because it comes later in your order.");
 
+pub const FILES_TAKEN: Text = text("mods.conflict.files", "{count} of its files are taken from \"{other}\" instead, which comes later in the order.");
+
 // The folder as a whole.
-pub const HELD_OFF: Text = text("mods.held", "The last game with mods did not end in order (it stopped or crashed), so all mods are off for now. To turn them on again, delete the file held-off in the folder .enginehook of your mods folder.");
+pub const HELD_OFF: Text = text("mods.held", "The last game with mods did not end in order (it stopped or crashed), so all mods are off for now. To turn them on again, open the launcher's Mods page, or delete the file held-off in the folder .enginehook of your mods folder.");
 pub const NO_MODS_ONCE: Text = text("mods.no-mods-once", "This start runs without mods; your choices are kept.");
-pub const LOOSE_CODE: Text = text("mods.loose-code", "\"{file}\" in the mods folder is a program and is not loaded: EngineHook does not load code from mods.");
-pub const ORDER_NOT_READ: Text = text("mods.order.not-read", "load_order.json cannot be read (line {line}: {what}); mods are used in the order of their folder names.");
+pub const LOOSE_CODE: Text = text("mods.loose-code", "\"{file}\" in the mods folder is a program and is never started.");
+pub const ORDER_NOT_READ: Text = text("mods.order.not-read", "load_order.json cannot be read (line {line}: {what}): the switches and the order in it do not count, and mods are used in the order of their folder names.");
 pub const ORDER_CYCLE: Text = text("mods.order.cycle", "These mods each ask to load after the other: {mods}. They are used in the order of your list.");
 
 // The check of one mod (`--check-mod`).

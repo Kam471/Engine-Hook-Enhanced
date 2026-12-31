@@ -56,6 +56,8 @@ impl FrameBoundary for OwnerBoundary {
             stop(SEAM_FRAME, Refusal::new("device-missing"));
         };
         owner.book().freed().frame_presented();
+        crate::title_capacity::pools::look();
+        crate::title_capacity::given_back::frame(owner.order().as_ref());
         super::collector::ask(SEAM_FRAME);
         match owner.backend().publish_gauge() {
             Ok(()) => count!(FRAME_APPLIED),

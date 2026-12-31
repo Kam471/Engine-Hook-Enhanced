@@ -81,6 +81,19 @@ fn anisotropic_rows() {
 }
 
 #[test]
+fn a_chosen_anisotropy_is_for_the_samplers_that_filter_so() {
+    for own in 0..=16 {
+        for word in [0x00, 0x14, 0x15, 0x54, 0x55, 0x94, 0xd5, 0x155, 0x1d5] {
+            assert_eq!(anisotropy(word, own, None), own, "left to the title");
+            let taken = matches!(word, 0x54 | 0x55) && own > 1;
+            for chosen in [1, 2, 16] {
+                assert_eq!(anisotropy(word, own, Some(chosen)), if taken { chosen } else { own }, "{word:#x} {own}");
+            }
+        }
+    }
+}
+
+#[test]
 fn mip_none_reads_the_base_level_and_z_follows_mag_min() {
     let f = host_filter(&filter(Xy::Linear, Xy::Linear, Mip::None)).unwrap();
     assert_eq!((f.word, f.base_level_only), (0x14, true));

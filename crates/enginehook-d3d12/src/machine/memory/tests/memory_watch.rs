@@ -1,5 +1,7 @@
 //! The figures' lines and when a warning is written; no device.
 
+use enginehook_core::budget::MARGIN_MIN;
+
 use super::*;
 use crate::residency::MemorySegment;
 
@@ -31,12 +33,13 @@ fn the_line_keeps_card_ram_and_commit_apart() {
         paged_out: 0,
         waiting: 14,
         held_percent: 25,
+        refused: [0, 1200, 0, 3],
     };
     assert_eq!(
         line(&video(15 * GIB, 13 * GIB, 2 * GIB), Told { limit: 13 * GIB + GIB / 2, used: 13 * GIB, free: GIB / 4 }, &plenty(), Some(&flow), [2, 2 * GIB, GIB, GIB / 2, GIB + GIB / 4]),
         "memory: VRAM 13.0 of 15.0 GiB (title's limit 13.5, room 0.50, free in texture blocks 0.25), shared 2.0; \
          RAM process 12.0, free 8.0 of 32.0 GiB; commit process 26.0, left 20.0 of 58.0 GiB; \
-         last 60 s: game read 45.0 MiB/s, PC paged in 1.0 out 0.0 MiB/s, loads waiting 14, title without room 25%; \
+         last 60 s: game read 45.0 MiB/s, PC paged in 1.0 out 0.0 MiB/s, loads waiting 14, title without room 25%, no room for first-at-lowest 1200x, raise 3x; \
          handles 5123; card window #2 1.00 of 2.00 GiB (game 0.50, most 1.25)"
     );
 }
@@ -63,14 +66,19 @@ fn each_limit_has_its_own_cause() {
     let fine = video(15 * GIB, 15 * GIB, 2 * GIB);
     assert_eq!(named(fine, plenty()), []);
     assert_eq!(named(video(15 * GIB, 15 * GIB + 1, 2 * GIB), plenty()), [Cause::Card]);
+    // What Windows may leave while another program is in front, down to nothing.
+    assert_eq!(named(video(MARGIN_MIN + 1, GIB, GIB), plenty()), []);
+    assert_eq!(named(video(MARGIN_MIN, GIB, GIB), plenty()), [Cause::Given]);
+    assert_eq!(named(video(GIB, 4 * GIB, GIB), plenty()), [Cause::Card, Cause::Given]);
+    assert_eq!(named(video(0, GIB, GIB), plenty()), [Cause::Given]);
     assert_eq!(named(video(15 * GIB, 14 * GIB, SHARED_HIGH + 1), plenty()), [Cause::Shared]);
     assert_eq!(named(fine, System { commit_left: COMMIT_LOW - 1, ..plenty() }), [Cause::Commit]);
     assert_eq!(named(fine, System { ram_free: RAM_LOW - 1, ..plenty() }), [Cause::Ram]);
     let window = Window { id: 2, limit: 2 * GIB, committed: 2 * GIB - 1, own: GIB, evicted: 0 };
     assert!(Cause::Window.holds(&fine, &plenty(), Some(&window)));
     assert!(!Cause::Window.holds(&fine, &plenty(), Some(&Window { committed: GIB, ..window })));
-    // Figures nobody answered are no warning.
-    assert_eq!(named(VideoMemory::default(), System::default()), []);
+    // Figures the system did not answer are no warning; the card's are not looked at then (`Watch::tick`).
+    assert_eq!(named(fine, System::default()), []);
 }
 
 /// The numbers of a machine with 32 GiB whose page file is 12 GiB.
@@ -85,8 +93,8 @@ fn a_short_commit_says_who_holds_it() {
 #[test]
 fn a_cause_is_named_when_it_starts_and_not_again_too_soon() {
     let mut warned = Warned::default();
-    let on = [false, false, true, false, false];
-    let off = [false; 5];
+    let on = CAUSES.map(|cause| cause == Cause::Commit);
+    let off = [false; CAUSES.len()];
     assert_eq!(warned.news(1_000, on), [Cause::Commit]);
     assert_eq!(warned.news(2_000, on), [], "it goes on: nothing new");
     assert_eq!(warned.news(AGAIN_MS * 9, on), [], "however long it goes on");
@@ -145,4 +153,20 @@ fn only_a_game_that_stays_over_its_budget_gives_its_empty_blocks_back() {
     assert_eq!(after(&[8 * GIB, 8 * GIB, 6 * GIB]), 0, "a peak goes by");
     assert!(after(&[8 * GIB; 10]) >= GROOM_AFTER);
     assert_eq!(readings_over(5, 8 * GIB, 0), 0, "no budget known");
+}
+
+#[test]
+fn moved_card_memory_is_said_from_one_whole_block_on() {
+    let video = video(7 * GIB, 6 * GIB, 0);
+    let card = |moved| Card { moved, all: 8 * GIB, size: 9 * GIB, ..Card::default() };
+    assert_eq!(moved_text(&card(None), &video), None, "the kernel did not say");
+    assert_eq!(moved_text(&card(Some([0; 5])), &video), None);
+    assert_eq!(moved_text(&card(Some([0, 0, 1, MOVED_TOLD - 2, 0])), &video), None);
+    assert_eq!(
+        moved_text(&card(Some([0, 0, 120 << 20, 80 << 20, 0])), &video).as_deref(),
+        Some(
+            "Windows moved 200 MiB of the game's card memory out to slower system memory \
+             (by priority: normal 120, high 80; game 6.0 of 7.0 GiB, all programs 8.0, free 1.0); told once"
+        )
+    );
 }

@@ -5,7 +5,7 @@
 //! that member, or, once this run asked it, the title's own value read
 //! before the first ask (`hub`).
 
-use enginehook_text::t;
+use enginehook_text::{Text, t};
 
 pub use crate::cap::FpsCap;
 use crate::effects::Effect;
@@ -15,7 +15,8 @@ use crate::speed::SpeedKnob;
 use crate::trigger_rumble::TriggerRumble;
 pub use crate::first_person::FirstPersonFov;
 pub use crate::nvidia::{DlssModel, FrameGeneration, FrameMaker, RayReconstruction, Reflex};
-pub use crate::texture_detail::TextureDetail;
+pub use crate::share::Share;
+use crate::distances::{Distances, GrassDistance, WorldDistances};
 use crate::knobs::{KNOB_COUNT, KNOBS};
 use crate::profiles::Profile;
 
@@ -178,12 +179,12 @@ impl Upscaler {
 
     /// The menu's one-line description of this choice (at most
     /// [`crate::knobs::ABOUT_MAX`] characters).
-    pub fn about(self) -> &'static str {
+    pub const fn about(self) -> Text {
         match self {
-            Upscaler::Native => t::F10_UPSCALER_NATIVE_ABOUT.get(),
-            Upscaler::Rockstar => t::F10_UPSCALER_ROCKSTAR_ABOUT.get(),
-            Upscaler::Temporal => t::F10_UPSCALER_FSR4_ABOUT.get(),
-            Upscaler::Dlss => t::F10_UPSCALER_DLSS_ABOUT.get(),
+            Upscaler::Native => t::F10_UPSCALER_NATIVE_ABOUT,
+            Upscaler::Rockstar => t::F10_UPSCALER_ROCKSTAR_ABOUT,
+            Upscaler::Temporal => t::F10_UPSCALER_FSR4_ABOUT,
+            Upscaler::Dlss => t::F10_UPSCALER_DLSS_ABOUT,
         }
     }
 
@@ -593,17 +594,13 @@ pub const OVERLAY_SCALES: [u8; 3] = [1, 2, 3];
 /// PC's processors is lowered to them where it is used.
 pub const MAX_CONVERSION_THREADS: u16 = 256;
 
-/// The function keys a frame log can be on, by number: those the program
-/// takes for nothing else (F7 to F11 are its own). The sixth is the default.
-pub const FRAME_LOG_KEYS: [u8; 7] = [1, 2, 3, 4, 5, 6, 12];
-
 /// Every setting.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub fps_cap: FpsCap,
     pub present: PresentMode,
     pub internal: InternalResolution,
-    /// A size wider than 16:9 in place of `internal`'s (next start).
+    /// A size of the player's own in place of `internal`'s (next start).
     pub wide: crate::wide::WideOutput,
     pub upscaler: Upscaler,
     /// Render scale in percent (one of [`RENDER_SCALES`]); used only when
@@ -637,7 +634,8 @@ pub struct Settings {
     /// File only: NVIDIA Streamline is loaded at all (next launch). Written only
     /// when off.
     pub streamline: bool,
-    /// Which of `internal`, `upscaler`, `render_scale` and `fsr4_model` wait
+    /// Which of `internal`, `upscaler`, `render_scale`, `fsr4_model` and
+    /// `low_video_memory` wait
     /// for the game's next start ([`Settings::decide`]).
     pub undecided: crate::first_start::Undecided,
     pub perf_overlay: PerfOverlay,
@@ -665,9 +663,6 @@ pub struct Settings {
     /// [`MAX_CONVERSION_THREADS`]; `None` is automatic (from the PC's
     /// processors and free memory, `enginehook_host::conversion_threads`).
     pub conversion_threads: Option<u16>,
-    /// File only: the function key that starts and ends a frame log
-    /// ([`FRAME_LOG_KEYS`]: its number), `None` for no key (next launch).
-    pub frame_log_key: Option<u8>,
     /// The language the title runs in (next launch); it prevails over a
     /// save's profile.
     pub language: Language,
@@ -684,8 +679,16 @@ pub struct Settings {
     pub first_person: bool,
     /// How wide the first person view sees (at once).
     pub first_person_fov: FirstPersonFov,
-    /// How much detail the title asks of every streamed texture (at once).
-    pub texture_detail: TextureDetail,
+    /// How much of its own detail the title asks of every streamed texture (at
+    /// once; seam `policy/texture-detail`). At 50 a texture gives up its finest
+    /// level at half the distance: one level less nearly everywhere. The
+    /// title's own lowest scale is 50 too.
+    pub texture_detail: Share,
+    /// Lower values of the title's own for a card with little memory
+    /// ([`crate::low_memory`]).
+    pub low_video_memory: bool,
+    /// How far grass, ground and surroundings keep their detail (at once).
+    pub distances: Distances,
     /// The PS5's Adaptive Speed Limiter with its notch in R2, on a DualSense (at once).
     pub speed_limiter: bool,
     /// The pads' grips, in percent of the title's own levels (at once).
@@ -693,24 +696,24 @@ pub struct Settings {
     /// The vehicle in the trigger motors of an Xbox pad (at once).
     pub trigger_rumble: TriggerRumble,
     /// `copy_queue`: where the upload copy work runs (a comparison under
-    /// vkd3d-proton). Not in the menu; written only when not `auto`.
+    /// vkd3d-proton). Not in the menu; the file has it as an example until it is set.
     pub copy_queue: CopyRoute,
     /// `early_submit`: a list the title hands on goes to the submit thread at
     /// once (next launch). A trial, off until it has been
-    /// measured. Not in the menu; written only when on.
+    /// measured. Not in the menu; an example in the file until it is on.
     pub early_submit: bool,
     /// `recorders_priority`: the title's recording workers run at the
     /// priority of its job workers (next launch).
-    /// On. Not in the menu; written only when off.
+    /// On. Not in the menu; an example in the file until it is off.
     pub recorders_priority: bool,
     /// `render_priority`: the title's render thread runs at the priority of
     /// its job workers, no more a step below the recording workers raised by
     /// `recorders_priority` (next launch). On. Not in
-    /// the menu; written only when off.
+    /// the menu; an example in the file until it is off.
     pub render_priority: bool,
     /// `rt_gather`: our walk gathers the ray tracing instances in the place
     /// of the title's (next launch). On. Not in the menu;
-    /// written only when off.
+    /// an example in the file until it is off.
     pub rt_gather: bool,
     /// File only: the title fixes (next launch, [`crate::fixes`]).
     pub fixes: crate::fixes::Fixes,
@@ -721,6 +724,10 @@ pub struct Settings {
     pub hdr: bool,
     /// The RenoDX controls over that picture (at once, [`crate::hdr`]).
     pub hdr_look: crate::hdr::HdrLook,
+    /// The name of every hidden achievement and what to do for it are shown
+    /// before it is unlocked. Off: they tell some of the story. The launcher
+    /// and the F10 menu ask before it goes on.
+    pub show_hidden_achievements: bool,
 }
 
 /// What a key missing from the file means, and what Del puts back: values that
@@ -747,7 +754,7 @@ impl Default for Settings {
             fine_hair: false,
             reflex: Reflex::On,
             streamline: true,
-            undecided: crate::first_start::Undecided::NONE,
+            undecided: crate::first_start::Undecided::DEFAULT,
             perf_overlay: PerfOverlay::Fps,
             overlay_corner: crate::hud::Corner::TopLeft,
             counter_size: crate::hud::Size::Medium,
@@ -757,16 +764,17 @@ impl Default for Settings {
             console_profile: None,
             fsr4_dll_dir: String::new(),
             conversion_threads: None,
-            frame_log_key: Some(FRAME_LOG_KEYS[5]),
             language: Language::Auto,
             subtitles: true,
             anti_lag: false,
             first_person: false,
             first_person_fov: FirstPersonFov::Title,
-            texture_detail: TextureDetail::Full,
+            texture_detail: Share::Full,
             speed_limiter: true,
             rumble: 100,
             trigger_rumble: TriggerRumble::default(),
+            low_video_memory: false,
+            distances: Distances::default(),
             copy_queue: CopyRoute::Auto,
             early_submit: false,
             recorders_priority: true,
@@ -776,6 +784,7 @@ impl Default for Settings {
             effects: crate::effects::Effects::default(),
             hdr: false,
             hdr_look: crate::hdr::HdrLook::default(),
+            show_hidden_achievements: false,
         }
     }
 }
@@ -825,12 +834,18 @@ pub enum Field {
     /// The key of the first person view on or off.
     FirstPerson,
     FirstPersonFov,
-    /// The detail of every streamed texture ([`TextureDetail`]).
+    /// The detail of every streamed texture ([`Settings::texture_detail`]).
     TextureDetail,
     /// The PS5's Adaptive Speed Limiter on or off.
     SpeedLimiter,
     Rumble,
     TriggerRumble,
+    /// Lower values for a card with little memory ([`crate::low_memory`]).
+    LowVideoMemory,
+    /// How far the grass reaches ([`GrassDistance`]).
+    GrassDistance,
+    /// How far the detailed ground and surroundings reach ([`WorldDistances`]).
+    WorldDistances,
     /// One screen effect kept or removed ([`Effect`]).
     Effect(Effect),
     /// The title's HDR10 picture on or off.
@@ -861,11 +876,12 @@ impl Field {
             Field::FrameGeneration if crate::nvidia::missing().generation_later => Applies::NextLaunch,
             // The limiter asks for the cap every frame, the present lane for the
             // present mode every present.
-            Field::FpsCap | Field::Present | Field::RayReconstruction | Field::FrameGeneration | Field::SharpHud | Field::Reflex | Field::PerfOverlay | Field::OverlayCorner | Field::CounterSize | Field::OverlayScale | Field::InterfaceLanguage | Field::FirstPerson | Field::FirstPersonFov | Field::TextureDetail | Field::SpeedLimiter | Field::Rumble | Field::TriggerRumble | Field::NeuralRendering | Field::Neural(_) | Field::Hdr(_) => {
+            Field::FpsCap | Field::Present | Field::RayReconstruction | Field::FrameGeneration | Field::SharpHud | Field::Reflex | Field::PerfOverlay | Field::OverlayCorner | Field::CounterSize | Field::OverlayScale | Field::InterfaceLanguage | Field::FirstPerson | Field::FirstPersonFov | Field::TextureDetail | Field::GrassDistance | Field::WorldDistances | Field::SpeedLimiter | Field::Rumble | Field::TriggerRumble | Field::NeuralRendering | Field::Neural(_) | Field::Hdr(_) => {
                 Applies::Now
             }
             // Many members at once: the latest of them, the others come before.
             Field::Preset => Self::latest(crate::knobs::preset_members()),
+            Field::LowVideoMemory => Self::latest(crate::low_memory::rows()),
             Field::Profile => Self::latest(Profile::ALL.into_iter().flat_map(Profile::choices).map(|(index, _)| index)),
         }
     }
@@ -907,6 +923,12 @@ impl Settings {
     /// The title's own upscaler needs its thick strands and their blur.
     pub fn draws_fine_hair(&self) -> bool {
         self.fine_hair && self.streamline && self.upscaler == Upscaler::Dlss
+    }
+
+    /// Whether this start has the sun's shadows without noise: the row, and DLSS to
+    /// make the picture. The title's own upscaler makes its soft edges of the noise.
+    pub fn has_steady_sun(&self) -> bool {
+        self.speed.value(crate::speed::SpeedKnob::SteadySun) != 0.0 && self.streamline && self.upscaler == Upscaler::Dlss
     }
 
     /// Moves `field` one choice forward or back. A title member steps
@@ -986,7 +1008,10 @@ impl Settings {
             Field::TriggerRumble => self.trigger_rumble = step(&TriggerRumble::ALL, self.trigger_rumble, forward),
             Field::FirstPerson => self.first_person = !self.first_person,
             Field::FirstPersonFov => self.first_person_fov = step(&FirstPersonFov::ALL, self.first_person_fov, forward),
-            Field::TextureDetail => self.texture_detail = step(&TextureDetail::ALL, self.texture_detail, forward),
+            Field::TextureDetail => self.texture_detail = step(&Share::ALL, self.texture_detail, forward),
+            Field::LowVideoMemory => self.low_video_memory = !self.low_video_memory,
+            Field::GrassDistance => self.distances.grass = step(&GrassDistance::ALL, self.distances.grass, forward),
+            Field::WorldDistances => self.distances.world = step(&WorldDistances::ALL, self.distances.world, forward),
             Field::HdrOutput => self.hdr = !self.hdr,
             Field::Hdr(knob) => self.hdr_look.step(knob, forward),
             Field::Neural(knob) => self.neural_look.step(knob, forward),
@@ -1055,7 +1080,10 @@ impl Settings {
             Field::TriggerRumble => TriggerRumble::ALL.iter().map(|&v| with(&|s| s.trigger_rumble = v)).collect(),
             Field::FirstPerson => [false, true].iter().map(|&v| with(&|s| s.first_person = v)).collect(),
             Field::FirstPersonFov => FirstPersonFov::ALL.iter().map(|&v| with(&|s| s.first_person_fov = v)).collect(),
-            Field::TextureDetail => TextureDetail::ALL.iter().map(|&v| with(&|s| s.texture_detail = v)).collect(),
+            Field::TextureDetail => Share::ALL.iter().map(|&v| with(&|s| s.texture_detail = v)).collect(),
+            Field::LowVideoMemory => [false, true].iter().map(|&v| with(&|s| s.low_video_memory = v)).collect(),
+            Field::GrassDistance => GrassDistance::ALL.iter().map(|&v| with(&|s| s.distances.grass = v)).collect(),
+            Field::WorldDistances => WorldDistances::ALL.iter().map(|&v| with(&|s| s.distances.world = v)).collect(),
             Field::HdrOutput => [false, true].iter().map(|&v| with(&|s| s.hdr = v)).collect(),
             Field::Hdr(knob) => knob.choices().iter().map(|&v| with(&|s| s.hdr_look.set(knob, v))).collect(),
             Field::Neural(knob) => knob.choices().iter().map(|&v| with(&|s| s.neural_look.set(knob, v))).collect(),
@@ -1090,11 +1118,12 @@ impl Settings {
         }
     }
 
-    /// Puts every advanced row back to the title's own; the others stay.
+    /// Puts every setting of the Advanced page back to its default; the others
+    /// stay.
     pub fn reset_advanced(&mut self) {
-        for (slot, knob) in self.title.iter_mut().zip(KNOBS) {
-            if knob.advanced.is_some() {
-                *slot = None;
+        for row in crate::menu::Tab::Advanced.rows(true) {
+            if let crate::menu::Row::Set(field) = row {
+                self.reset(field);
             }
         }
     }
@@ -1106,11 +1135,14 @@ impl Settings {
     }
 
     /// The button of the Graphics page: every title setting back to the title,
-    /// the texture detail and every screen effect to their default.
+    /// the texture detail, the distances, the rows for speed and every screen effect
+    /// to their default.
     pub fn reset_graphics(&mut self) {
         self.give_back();
         self.effects = crate::effects::Effects::default();
-        self.texture_detail = TextureDetail::default();
+        self.texture_detail = Share::default();
+        self.reset(Field::LowVideoMemory);
+        self.distances = Distances::default();
         self.speed = crate::speed::Speed::default();
     }
 
@@ -1119,6 +1151,7 @@ impl Settings {
     pub fn changed(&self, field: Field) -> bool {
         match field {
             Field::Title(index) => self.title.get(index).is_some_and(Option::is_some),
+            Field::LowVideoMemory => self.low_video_memory != crate::low_memory::default_on(),
             Field::Preset => crate::knobs::preset_members().any(|index| self.title[index].is_some()),
             Field::Profile => self.title.iter().any(Option::is_some),
             _ => {
@@ -1168,6 +1201,13 @@ impl Settings {
             Field::Hdr(knob) => self.hdr_look.set(knob, knob.default()),
             Field::Neural(knob) => self.neural_look.set(knob, 100),
             Field::Speed(knob) => self.speed.set(knob, 0),
+            // The card's, and the next start looks at the card again.
+            Field::LowVideoMemory => {
+                self.low_video_memory = crate::low_memory::default_on();
+                self.undecided.insert(field);
+            }
+            Field::GrassDistance => self.distances.grass = default.distances.grass,
+            Field::WorldDistances => self.distances.world = default.distances.world,
             Field::Effect(effect) => self.effects.set(effect, default.effects.on(effect)),
             Field::Title(index) => {
                 if let Some(slot) = self.title.get_mut(index) {

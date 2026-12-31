@@ -4,6 +4,7 @@
 //! focus and disabled states, are all here.
 
 use enginehook_host::config::file::Folder;
+use enginehook_settings::achievements::pictures::Picture;
 use windows_sys::Win32::UI::WindowsAndMessaging::HICON;
 
 use super::canvas::{Canvas, Fit, Font, Rect};
@@ -12,6 +13,8 @@ use super::palette::{self as p, Colour};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Page {
     Play,
+    Mods,
+    Achievements,
     Settings,
 }
 
@@ -32,6 +35,8 @@ pub(super) enum Id {
     OpenLog,
     /// Takes the message at the top away.
     Dismiss,
+    /// Starts once more what has just failed.
+    TryAgain,
     Play,
     /// The two answers to graphics nobody tested; [`Id::Dismiss`] is the third.
     StartAnyway,
@@ -46,9 +51,19 @@ pub(super) enum Id {
     CleanCache,
     CleanNow,
     KeepCache,
+    /// Asks before it packs the converted files again; then the two answers.
+    Repack,
+    RepackNow,
+    RepackNot,
     /// While it prepares.
     Stop,
     Skip,
+    /// While files of a card's maker come, and once they did not.
+    LeaveDownload,
+    AgainDownload,
+    /// Why it takes so long, and back; how many processors it may use.
+    Why,
+    Share(super::page_prepare::Share),
     /// Asks before it deletes; then the two answers.
     OldShaders,
     DeleteOld,
@@ -81,6 +96,10 @@ pub(super) enum Id {
     BrowseUp,
     BrowseTake,
     BrowseCancel,
+    /// A control of the Mods page.
+    Mods(super::mods::Press),
+    /// Something of the Achievements page.
+    Achievements(super::achievements::Press),
 }
 
 /// What the player's hands are on, by what was used last. It changes at any
@@ -146,6 +165,8 @@ pub(super) enum Shape {
     Arc { area: Rect, width: i32, head: i32, colour: Colour },
     Clip(Option<Rect>),
     Icon(Rect),
+    /// An achievement's picture; `faint`: less of it.
+    Picture { area: Rect, picture: Picture, faint: bool },
     /// A box at part `alpha` of 256 of its colour.
     Shade { area: Rect, radius: i32, colour: Colour, alpha: u32 },
     /// A stroke between two places, in tenths of a unit.
@@ -428,7 +449,8 @@ impl Scene {
         canvas.fill(whole, 0, p::GROUND);
         for shape in &self.shapes {
             match shape {
-                Shape::Text { area, .. } if canvas.outside(*area) => {}
+                Shape::Text { area, .. } | Shape::Picture { area, .. } if canvas.outside(*area) => {}
+                Shape::Picture { area, picture, faint } => canvas.picture(*area, *picture, if *faint { 0.45 } else { 1.0 }),
                 Shape::Fill { area, radius, colour } => canvas.fill(*area, *radius, *colour),
                 Shape::Frame { area, radius, width, colour } => canvas.frame(*area, *radius, *width, *colour),
                 Shape::Text { area, text, font, fit, colour } => canvas.text(*area, text, *font, *fit, *colour),
@@ -444,5 +466,6 @@ impl Scene {
             }
         }
         canvas.clip(None);
+        canvas.drawn();
     }
 }

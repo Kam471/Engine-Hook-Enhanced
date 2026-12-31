@@ -146,13 +146,23 @@ pub extern "system" fn write_instances(request: *const u8) -> *const u8 {
     unsafe {
         super::gather::ends(request, layout)
     };
+    #[cfg(feature = "telemetry")]
+    // SAFETY: the same; its sources do not change before the call returns.
+    if let Some(odd) = unsafe { instance_rows::odd(request, &layout) } {
+        crate::xdxr::build_watch::odd_rows(&odd);
+    }
     // A request of no sources never comes to the loop.
     NAMED.with_borrow_mut(Vec::clear);
     let record = enginehook_telemetry::timed!(super::INSTANCES_WRITE, writer(request));
     // The title skips the build of a null record itself.
     if !record.is_null() {
         // SAFETY: the record the title was just answered.
-        let noted = NAMED.with_borrow(|named| instances_written(&NODES, &unsafe { List::read(record, &layout, named) }?));
+        let noted = NAMED.with_borrow(|named| {
+            let list = unsafe { List::read(record, &layout, named) }?;
+            #[cfg(feature = "telemetry")]
+            crate::xdxr::build_watch::listed(list.descs, list.addresses.iter().copied());
+            instances_written(&NODES, &list)
+        });
         if let Err(refusal) = noted {
             stop_with(SEAM, refusal, &[("request", hex(request as u64)), ("record", hex(record as u64))]);
         }

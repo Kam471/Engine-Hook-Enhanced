@@ -1,9 +1,9 @@
-//! One list recorded by several build flavours, without a device.
+//! One list recorded by several flavours, without a device.
 
 use std::path::Path;
 
 use super::*;
-use crate::gpu_build::NVIDIA;
+use crate::gpu_build::with_each_card;
 use crate::pipeline::prepare::precreate::list::Compute;
 use crate::pipeline::prepare::precreate::merge;
 use crate::pipeline::prepare::precreate::record::seen;
@@ -60,28 +60,30 @@ fn made(blob: &[u8], want: Form) -> Vec<u8> {
 
 /// A flavour whose list every build can read, and is not this one's.
 fn other() -> Form {
-    if OWN == AMD { STANDARD } else { AMD }
+    if own_form() == AMD { STANDARD } else { AMD }
 }
 
 #[test]
 fn a_root_signature_goes_to_another_flavour_and_back() {
-    for words in [1, 8, 30] {
-        let own = derived(words);
-        assert!(matches!(form(&own, OWN), Some(Cow::Borrowed(_))), "its own form is not made again");
-        if NVIDIA {
-            assert!(form(&own, STANDARD).is_none() && form(&own, AMD).is_none(), "the title's promises are gone");
-            continue;
+    with_each_card(|_| {
+        for words in [1, 8, 30] {
+            let own = derived(words);
+            assert!(matches!(form(&own, own_form()), Some(Cow::Borrowed(_))), "its own form is not made again");
+            if own_form().nvidia {
+                assert!(form(&own, STANDARD).is_none() && form(&own, AMD).is_none(), "the title's promises are gone");
+                continue;
+            }
+            let there = made(&own, other());
+            assert_ne!(there, own);
+            assert_eq!(made(&there, own_form()), own, "the bytes a create of this build makes");
+            // The table is one DWORD, wherever the signature came from.
+            let dwords = |want| RootLayout::from_blob(&made(&own, want)).unwrap().dwords;
+            assert_eq!(dwords(AMD), dwords(STANDARD) + 1);
+            // The third flavour's, whichever recorded it.
+            assert_eq!(made(&there, CARD), made(&own, CARD));
+            assert!(form(&made(&own, CARD), own_form()).is_none());
         }
-        let there = made(&own, other());
-        assert_ne!(there, own);
-        assert_eq!(made(&there, OWN), own, "the bytes a create of this build makes");
-        // The table is one DWORD, wherever the signature came from.
-        let dwords = |want| RootLayout::from_blob(&made(&own, want)).unwrap().dwords;
-        assert_eq!(dwords(AMD), dwords(STANDARD) + 1);
-        // The third flavour's, whichever recorded it.
-        assert_eq!(made(&there, CARD), made(&own, CARD));
-        assert!(form(&made(&own, CARD), OWN).is_none());
-    }
+    });
 }
 
 /// `blob` as a build before the views by register recorded it: each appended
@@ -123,62 +125,68 @@ fn before_registers(blob: &[u8]) -> Vec<u8> {
 /// ones a create makes now, whichever flavour recorded them.
 #[test]
 fn a_signature_of_constant_views_alone_gets_every_class() {
-    for words in [1, 8, 30, 55] {
-        let own = derived(words);
-        let before = before_registers(&own);
-        assert_ne!(before, own, "{words} words");
-        assert_eq!(form(&before, OWN).as_deref(), Some(&own[..]), "{words} words");
-    }
-    if !NVIDIA {
-        let own = derived(8);
-        assert_eq!(made(&before_registers(&made(&own, other())), OWN), own, "another flavour's");
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join(list::FILE);
-    let (own, before) = (derived(8), before_registers(&derived(8)));
-    write(&path, &[root(&before), compute(1, &before, 1), root(&own), compute(2, &own, 1), compute(3, &own, 2)]);
-    let read = list::host(list::read(&path, ID).unwrap());
-    assert_eq!(names(&read), [1, 3], "each pipeline once");
-    assert!(read.records.iter().all(|r| r.root().is_none_or(|root| root == key(&own))));
+    with_each_card(|_| {
+        for words in [1, 8, 30, 55] {
+            let own = derived(words);
+            let before = before_registers(&own);
+            assert_ne!(before, own, "{words} words");
+            assert_eq!(form(&before, own_form()).as_deref(), Some(&own[..]), "{words} words");
+        }
+        if !own_form().nvidia {
+            let own = derived(8);
+            assert_eq!(made(&before_registers(&made(&own, other())), own_form()), own, "another flavour's");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(list::FILE);
+        let (own, before) = (derived(8), before_registers(&derived(8)));
+        write(&path, &[root(&before), compute(1, &before, 1), root(&own), compute(2, &own, 1), compute(3, &own, 2)]);
+        let read = list::host(list::read(&path, ID).unwrap());
+        assert_eq!(names(&read), [1, 3], "each pipeline once");
+        assert!(read.records.iter().all(|r| r.root().is_none_or(|root| root == key(&own))));
+    });
 }
 
 #[test]
 fn a_full_root_signature_is_not_guessed() {
-    // With so many words the last parameters no longer fit in one flavour.
-    for words in 52..=60 {
-        let own = derived(words);
-        for want in [STANDARD, AMD, CARD] {
-            if let Some(there) = form(&own, want)
-                && !want.nvidia
-                && let Some(back) = form(&there, OWN)
-            {
-                assert_eq!(back.as_ref(), own, "{words} words to {want:?}");
+    with_each_card(|_| {
+        // With so many words the last parameters no longer fit in one flavour.
+        for words in 52..=60 {
+            let own = derived(words);
+            for want in [STANDARD, AMD, CARD] {
+                if let Some(there) = form(&own, want)
+                    && !want.nvidia
+                    && let Some(back) = form(&there, own_form())
+                {
+                    assert_eq!(back.as_ref(), own, "{words} words to {want:?}");
+                }
             }
         }
-    }
-    // What the runtime does not read stays as it is.
-    assert_eq!(form(&[1, 2, 3], other()).as_deref(), Some(&[1u8, 2, 3][..]));
+        // What the runtime does not read stays as it is.
+        assert_eq!(form(&[1, 2, 3], other()).as_deref(), Some(&[1u8, 2, 3][..]));
+    });
 }
 
 /// A signature the derivation never saw shows no flavour: it keeps its bytes,
 /// and with them its key.
 #[test]
 fn a_root_signature_without_a_mark_keeps_its_bytes() {
-    let view = D3D12_ROOT_PARAMETER {
-        ParameterType: D3D12_ROOT_PARAMETER_TYPE_CBV,
-        Anonymous: D3D12_ROOT_PARAMETER_0 { Descriptor: D3D12_ROOT_DESCRIPTOR { ShaderRegister: 0, RegisterSpace: 0 } },
-        ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
-    };
-    let desc = D3D12_VERSIONED_ROOT_SIGNATURE_DESC {
-        Version: D3D_ROOT_SIGNATURE_VERSION_1_0,
-        Anonymous: D3D12_VERSIONED_ROOT_SIGNATURE_DESC_0 {
-            Desc_1_0: D3D12_ROOT_SIGNATURE_DESC { NumParameters: 1, pParameters: &view, ..Default::default() },
-        },
-    };
-    let blob = serialize_versioned_root_signature(&desc).unwrap();
-    for want in [STANDARD, AMD, CARD] {
-        assert_eq!(form(&blob, want).as_deref(), Some(&blob[..]), "{want:?}");
-    }
+    with_each_card(|_| {
+        let view = D3D12_ROOT_PARAMETER {
+            ParameterType: D3D12_ROOT_PARAMETER_TYPE_CBV,
+            Anonymous: D3D12_ROOT_PARAMETER_0 { Descriptor: D3D12_ROOT_DESCRIPTOR { ShaderRegister: 0, RegisterSpace: 0 } },
+            ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+        };
+        let desc = D3D12_VERSIONED_ROOT_SIGNATURE_DESC {
+            Version: D3D_ROOT_SIGNATURE_VERSION_1_0,
+            Anonymous: D3D12_VERSIONED_ROOT_SIGNATURE_DESC_0 {
+                Desc_1_0: D3D12_ROOT_SIGNATURE_DESC { NumParameters: 1, pParameters: &view, ..Default::default() },
+            },
+        };
+        let blob = serialize_versioned_root_signature(&desc).unwrap();
+        for want in [STANDARD, AMD, CARD] {
+            assert_eq!(form(&blob, want).as_deref(), Some(&blob[..]), "{want:?}");
+        }
+    });
 }
 
 fn root(blob: &[u8]) -> Record {
@@ -204,8 +212,8 @@ fn names(list: &List) -> Vec<u128> {
 /// this build's root blob, the other's)`. Pipelines 1 and 2 are in both forms,
 /// 3 in the other's only, 4 in this one's only.
 fn mixed(dir: &Path) -> (std::path::PathBuf, Vec<u8>, Vec<u8>) {
-    let there = if NVIDIA { made_for_card_from_standard() } else { made(&derived(8), other()) };
-    let own = made(&there, OWN);
+    let there = if own_form().nvidia { made_for_card_from_standard() } else { made(&derived(8), other()) };
+    let own = made(&there, own_form());
     let path = dir.join(list::FILE);
     write(
         &path,
@@ -223,7 +231,7 @@ fn mixed(dir: &Path) -> (std::path::PathBuf, Vec<u8>, Vec<u8>) {
     (path, own, there)
 }
 
-/// A standard signature, in the `nvidia` build that cannot derive one: the
+/// A standard signature, on NVIDIA's column, that cannot derive one: the
 /// parameters every flavour derives alike, without a mark.
 fn made_for_card_from_standard() -> Vec<u8> {
     let words = D3D12_ROOT_PARAMETER1 {
@@ -256,66 +264,74 @@ fn made_for_card_from_standard() -> Vec<u8> {
 
 #[test]
 fn a_list_two_flavours_wrote_is_read_as_this_builds_own() {
-    let dir = tempfile::tempdir().unwrap();
-    let (path, own, _) = mixed(dir.path());
-    let list = list::host(list::read(&path, ID).unwrap());
-    assert_eq!(names(&list), [11, 12, 13, 24], "each pipeline once");
-    assert_eq!((list.repeated, list.foreign), (2, 0));
-    assert!(list.records.iter().all(|r| r.root().is_none_or(|root| root == key(&own))));
-    let roots: Vec<&Root> = list.records.iter().filter_map(|r| if let Record::Root(root) = r { Some(root) } else { None }).collect();
-    assert_eq!(roots.len(), 1);
-    assert_eq!((roots[0].key, &roots[0].blob), (key(&own), &own));
-    // The recipe is the one this build's own create has: what its library was
-    // seen to hold stays known.
-    let ids: Vec<Id> = list.records.iter().map(Record::id).collect();
-    assert_eq!(list.ids, ids);
+    with_each_card(|_| {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, own, _) = mixed(dir.path());
+        let list = list::host(list::read(&path, ID).unwrap());
+        assert_eq!(names(&list), [11, 12, 13, 24], "each pipeline once");
+        assert_eq!((list.repeated, list.foreign), (2, 0));
+        assert!(list.records.iter().all(|r| r.root().is_none_or(|root| root == key(&own))));
+        let roots: Vec<&Root> = list.records.iter().filter_map(|r| if let Record::Root(root) = r { Some(root) } else { None }).collect();
+        assert_eq!(roots.len(), 1);
+        assert_eq!((roots[0].key, &roots[0].blob), (key(&own), &own));
+        // The recipe is the one this build's own create has: what its library was
+        // seen to hold stays known.
+        let ids: Vec<Id> = list.records.iter().map(Record::id).collect();
+        assert_eq!(list.ids, ids);
+    });
 }
 
 #[test]
 fn a_mixed_list_is_healed_once_and_every_flavour_keeps_its_pipelines() {
-    let dir = tempfile::tempdir().unwrap();
-    let (path, own, there) = mixed(dir.path());
-    let before = list::read(&path, ID).unwrap();
-    let flavours = [STANDARD, AMD, CARD];
-    let seen = |records: &[Record], want: Form| -> HashSet<Id> {
-        let roots = Roots::in_form(records, want);
-        records.iter().filter(|r| r.root().is_some()).filter_map(|r| { let mut r = r.clone(); roots.apply(&mut r).then(|| r.id()) }).collect()
-    };
-    let kept = |records: &[Record]| -> Vec<Record> { records.iter().zip(once(records)).filter_map(|(r, stays)| stays.then(|| r.clone())).collect() };
-    let after = List { records: kept(&before.records), ..List::default() };
-    assert_eq!(names(&after).len(), 4);
-    for want in flavours {
-        assert_eq!(seen(&before.records, want), seen(&after.records, want), "{want:?}");
-    }
-    let roots: Vec<u128> = after.records.iter().filter(|r| r.root().is_none()).map(Record::name).collect();
-    assert_eq!(roots, [key(&there), key(&own)], "no root signature goes");
-    if NVIDIA {
-        assert_eq!(names(&after)[0], 11, "the record every flavour can read stays");
-    }
-    assert_eq!(kept(&after.records).len(), after.records.len(), "once");
+    with_each_card(|_| {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, own, there) = mixed(dir.path());
+        let before = list::read(&path, ID).unwrap();
+        let flavours = [STANDARD, AMD, CARD];
+        let seen = |records: &[Record], want: Form| -> HashSet<Id> {
+            let roots = Roots::in_form(records, want);
+            records.iter().filter(|r| r.root().is_some()).filter_map(|r| { let mut r = r.clone(); roots.apply(&mut r).then(|| r.id()) }).collect()
+        };
+        let kept = |records: &[Record]| -> Vec<Record> { records.iter().zip(once(records)).filter_map(|(r, stays)| stays.then(|| r.clone())).collect() };
+        let after = List { records: kept(&before.records), ..List::default() };
+        assert_eq!(names(&after).len(), 4);
+        for want in flavours {
+            assert_eq!(seen(&before.records, want), seen(&after.records, want), "{want:?}");
+        }
+        let roots: Vec<u128> = after.records.iter().filter(|r| r.root().is_none()).map(Record::name).collect();
+        assert_eq!(roots, [key(&there), key(&own)], "no root signature goes");
+        if own_form().nvidia {
+            assert_eq!(names(&after)[0], 11, "the record every flavour can read stays");
+        }
+        assert_eq!(kept(&after.records).len(), after.records.len(), "once");
+    });
 }
 
 #[test]
 fn a_create_another_flavour_recorded_is_known() {
-    let own = derived(8);
-    let there = if NVIDIA { made_for_card_from_standard() } else { made(&own, other()) };
-    let own = made(&there, OWN);
-    let source = [9u8; 32];
-    let stage = crate::pipeline::stage::stage_key::host_key(&source);
-    let on = |name, root: &[u8], cs| Record::Compute(Compute { name, root: key(root), cs, node_mask: 0, flags: D3D12_PIPELINE_STATE_FLAG_NONE });
-    let list = list::host(List { records: vec![root(&there), on(1, &there, source)], places: vec![Default::default(); 2], ..List::default() });
-    assert_eq!(names(&list), [1]);
-    let seen = seen(&list);
-    // The root signature is written in this form too, the pipeline is not.
-    assert!(!seen.contains_key(&root(&own).id()) && seen.contains_key(&on(2, &own, stage).id()));
+    with_each_card(|_| {
+        let own = derived(8);
+        let there = if own_form().nvidia { made_for_card_from_standard() } else { made(&own, other()) };
+        let own = made(&there, own_form());
+        let source = [9u8; 32];
+        let stage = crate::pipeline::stage::stage_key::host_key(&source);
+        let on = |name, root: &[u8], cs| Record::Compute(Compute { name, root: key(root), cs, node_mask: 0, flags: D3D12_PIPELINE_STATE_FLAG_NONE });
+        let list = list::host(List { records: vec![root(&there), on(1, &there, source)], places: vec![Default::default(); 2], ..List::default() });
+        assert_eq!(names(&list), [1]);
+        let seen = seen(&list);
+        // The root signature is written in this form too, the pipeline is not.
+        assert!(!seen.contains_key(&root(&own).id()) && seen.contains_key(&on(2, &own, stage).id()));
+    });
 }
 
 #[test]
 fn a_pipeline_of_another_machine_and_flavour_is_merged_once() {
-    let dir = tempfile::tempdir().unwrap();
-    let (_, own, there) = mixed(dir.path());
-    let base = vec![root(&own), compute(1, &own, 1)];
-    let (all, added) = merge::union(base, vec![root(&there), compute(2, &there, 1), compute(3, &there, 2)]);
-    assert_eq!(added, 2, "the root signature and the pipeline the list lacked");
-    assert_eq!(all.last().map(Record::name), Some(3));
+    with_each_card(|_| {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, own, there) = mixed(dir.path());
+        let base = vec![root(&own), compute(1, &own, 1)];
+        let (all, added) = merge::union(base, vec![root(&there), compute(2, &there, 1), compute(3, &there, 2)]);
+        assert_eq!(added, 2, "the root signature and the pipeline the list lacked");
+        assert_eq!(all.last().map(Record::name), Some(3));
+    });
 }

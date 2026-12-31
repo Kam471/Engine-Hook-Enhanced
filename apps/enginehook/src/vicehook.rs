@@ -14,6 +14,8 @@
 //! Nothing here stops the title. `--no-mods` and `ENGINEHOOK_VICEHOOK=0` leave
 //! the folder out.
 
+mod hotkeys;
+
 use std::os::windows::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -56,6 +58,9 @@ fn wide(text: &std::ffi::OsStr) -> Vec<u16> {
 /// instruction of it has run.
 pub(crate) fn hand_over() {
     let Some(library) = folder().map(|folder| folder.join(LIBRARY)).filter(|library| library.is_file()) else { return };
+    if let Some(folder) = folder() {
+        hotkeys::settle(folder);
+    }
     match load(&library) {
         Ok(true) => tracing::info!("vicehook: loaded from the folder mods; what it loads is in mods/ViceHook.log"),
         Ok(false) => tracing::info!("vicehook: here already, by a loader of its own"),

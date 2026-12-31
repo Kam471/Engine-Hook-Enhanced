@@ -84,6 +84,7 @@ unsafe fn write_code(at: usize, bytes: &[u8]) -> Result<()> {
         VirtualProtect(at as _, bytes.len(), old, &mut old);
         FlushInstructionCache(GetCurrentProcess(), at as _, bytes.len());
     }
+    enginehook_seam::placed::note(at, bytes.len());
     Ok(())
 }
 

@@ -17,9 +17,9 @@ use windows::core::Interface;
 use super::refusal::{MAX_GROUPS_PER_DIMENSION, MAX_WIDE_GROUPS};
 use crate::resource::buffer::committed_buffer;
 
-#[path = "../../../build_replacements.rs"]
+#[path = "../../../build_dxc.rs"]
 #[allow(dead_code)]
-mod table;
+mod compiler;
 
 /// Groups past the last one whose record must stay zero.
 const GUARD: u32 = 1024;
@@ -60,12 +60,12 @@ struct Rig {
 
 impl Rig {
     fn on(device: ID3D12Device) -> Self {
-        let dxc = table::find_dxc().expect("the pinned dxc (docs/building.md)");
+        let dxc = compiler::find_dxc().expect("the pinned dxc (docs/building.md)");
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("wide.hlsl");
         std::fs::write(&path, SOURCE).unwrap();
         // The compute stage's code in the table.
-        let code = table::compile(&dxc, &path, 8, &dir.path().join("wide.dxil")).unwrap();
+        let code = compiler::compile(&dxc, &path, "cs_6_6", &dir.path().join("wide.dxil")).unwrap();
         Self::with_program(device, &code, 0)
     }
 

@@ -1,5 +1,5 @@
-//! PC residency: the card's budget and the residency priority of the memory
-//! the GPU writes.
+//! PC residency: the card's budget and the residency priority of the card's
+//! memory.
 //!
 //! Everything here is a Windows/D3D12 mechanism, not a console model:
 //!
@@ -7,17 +7,18 @@
 //!   DXGI counts them, for the adapter the device was created on (the memory
 //!   gauge the engine's streaming admission reads, and the measuring build's
 //!   memory line); [`BudgetNews`] says when Windows changed it.
-//! - [`written_priority`] is the one rule about which memory asks for a high
-//!   residency priority, read from the resource's own heap and flags;
-//!   [`set_priority`] and [`set_priorities`] apply it
-//!   (`ID3D12Device1::SetResidencyPriority`). The allocator sets it on its
-//!   GPU-written heaps, the acceleration structures on their committed
-//!   buffers, where each object is made.
+//! - [`Holds::priority`] is the one rule about what leaves the card last, from
+//!   what a heap holds and its size; [`written_priority`] reads it from a
+//!   committed resource's own heap and flags. [`set_priority`] and
+//!   [`set_priorities`] apply it (`ID3D12Device1::SetResidencyPriority`) where
+//!   each object is made: the allocator's heaps, the committed buffers of the
+//!   acceleration structures, the card's part of the descriptor arena.
 //!
 //! No allocation, no resource table and no ownership of the objects it is
 //! handed; no policy is stored per resource and no switch turns a path on or
 //! off at runtime. The OS video memory manager decides what to demote under
-//! pressure; the priorities tell it what to keep.
+//! pressure; the priorities tell it what to keep. With room on the card it
+//! demotes nothing and they say nothing.
 //!
 //! # Refusals
 //!
@@ -210,24 +211,67 @@ fn check_objects(step: Step, count: usize) -> Result<()> {
     Ok(())
 }
 
-/// The residency priority a written resource asks for, from facts the resource
-/// itself reports.
+/// The size that raises written memory by one step, as Windows' own default
+/// priority counts it ("Residency", "Default Priority Algorithm").
+const PRIORITY_STEP: u64 = 10_000_000;
+/// The most steps there are: the low 16 bits of the priority.
+const PRIORITY_STEPS: u64 = 0xFFFF;
+/// What a heap of the card's memory holds, for what leaves the card last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Holds {
+    /// The descriptor arena's part on the card: every draw reads it.
+    Arena,
+    /// Memory the GPU writes: targets, UAVs, acceleration structures.
+    Written,
+    /// Buffers the GPU only reads: geometry and constants. Read over the bus
+    /// they hold up every draw that uses them. High, below every written heap
+    /// large enough to count: a value of its own between normal and high is
+    /// allowed, but the kernel counts in five classes and Microsoft does not
+    /// say which one such a value falls into.
+    ReadBuffers,
+    /// Sampled textures: one read over the bus costs its own samples, and the
+    /// title's streaming can lower it.
+    Textures,
+}
+
+impl Holds {
+    /// The residency priority of a heap of `bytes`; `None` keeps Windows'
+    /// normal one, and the caller makes no call.
+    ///
+    /// Written memory follows Windows' default for a heap that may only hold
+    /// written memory: high, and higher the larger it is. Ours may hold
+    /// anything (heap tier 2), so without a call Windows would give them the
+    /// normal one.
+    pub fn priority(self, bytes: u64) -> Option<D3D12_RESIDENCY_PRIORITY> {
+        let high = |steps: u64| D3D12_RESIDENCY_PRIORITY(D3D12_RESIDENCY_PRIORITY_HIGH.0 | steps.min(PRIORITY_STEPS) as i32);
+        match self {
+            Holds::Arena => Some(high(PRIORITY_STEPS)),
+            Holds::Written => Some(high(bytes / PRIORITY_STEP)),
+            Holds::ReadBuffers => Some(D3D12_RESIDENCY_PRIORITY_HIGH),
+            Holds::Textures => None,
+        }
+    }
+}
+
+/// The residency priority a committed resource of `bytes` asks for, from facts
+/// the resource itself reports.
 ///
 /// Only memory that lives on the card and is written by the GPU - a render
-/// target, a depth-stencil surface or a UAV - asks for
-/// [`D3D12_RESIDENCY_PRIORITY_HIGH`]. Sampled-only memory and CPU-visible heaps
-/// ask for nothing, and `None` means the caller sets no priority at all.
+/// target, a depth-stencil surface or a UAV - asks for one
+/// ([`Holds::Written`]). Sampled-only memory and CPU-visible heaps ask for
+/// nothing, and `None` means the caller sets no priority at all.
 pub fn written_priority(
     flags: D3D12_RESOURCE_FLAGS,
     heap_type: D3D12_HEAP_TYPE,
     pool: D3D12_MEMORY_POOL,
+    bytes: u64,
 ) -> Option<D3D12_RESIDENCY_PRIORITY> {
     let written = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET
         | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL
         | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
     let on_card = heap_type == D3D12_HEAP_TYPE_DEFAULT
         || (heap_type == D3D12_HEAP_TYPE_CUSTOM && pool == D3D12_MEMORY_POOL_L1);
-    (on_card && (flags & written).0 != 0).then_some(D3D12_RESIDENCY_PRIORITY_HIGH)
+    if on_card && (flags & written).0 != 0 { Holds::Written.priority(bytes) } else { None }
 }
 
 /// Sets one residency priority for each object.

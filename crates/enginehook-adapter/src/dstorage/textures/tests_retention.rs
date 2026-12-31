@@ -4,6 +4,7 @@
 
 use enginehook_contract::plan::{Decode, Dimension, InitialLayout, Purpose, TextureFlags, TextureShape};
 use enginehook_contract::texture::Swizzle;
+use enginehook_core::budget::Rooms;
 
 use crate::dstorage::textures::stream::tests::{CUBE_BC7_128, cube_record};
 use super::*;
@@ -23,7 +24,7 @@ fn plan() -> TexturePlan {
 }
 
 const CHAIN: u32 = 9;
-const ROOM: u64 = 64 << 20;
+const ROOM: Rooms = Rooms { small: 32 << 20, large: 32 << 20 };
 
 /// The texture of an upgrade to the chain from `want`, its mips written.
 fn upgraded(owner: &DeviceOwner, want: u32, content: Content) -> Target {
@@ -90,7 +91,7 @@ fn a_dropped_texture_answers_the_next_ask_of_its_content() {
     assert_eq!(upgraded(owner, 2, asset), Target::Back { key, raw, top: 2 }, "any number of times");
     dropped(owner, raw);
     dropped(owner, other);
-    owner.book().bound_retained(0).unwrap();
+    owner.book().bound_retained(Rooms::NONE).unwrap();
 }
 
 /// Dropped while its smaller mips were still being written, and back: the status of
@@ -100,7 +101,7 @@ fn a_raise_to_a_texture_that_came_back_waits_for_every_mip_it_names() {
     let f = Fixture::new();
     let owner = &f.owner;
     let (key, raw) = book_chain(owner, &plan(), 2).unwrap();
-    let ends = |first| crate::dstorage::textures::load::named_proof(owner, key, first, CHAIN);
+    let ends = |first| resident(owner, key, tail_mask(first, CHAIN))?.ok_or(crate::dstorage::textures::slot_view::NOT_RESIDENT);
     owner
         .book()
         .with(key, |host, _| {
@@ -128,7 +129,7 @@ fn a_dropped_texture_without_the_asked_mips_goes_for_a_new_one() {
     assert_eq!(top, 1);
     assert_eq!(owner.book().retained_len(), 0, "{key:?} was released");
     dropped(owner, larger);
-    owner.book().bound_retained(0).unwrap();
+    owner.book().bound_retained(Rooms::NONE).unwrap();
 }
 
 #[test]

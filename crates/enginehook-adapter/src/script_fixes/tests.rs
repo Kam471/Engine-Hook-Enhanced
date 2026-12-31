@@ -61,8 +61,8 @@ fn the_shipped_rows_and_the_site_decode() {
         (Fix::HideoutTalks, 6),
         (Fix::SecondGroup, 1),
         (Fix::OwnDispute, 2),
-        (Fix::ScriptTime, 42),
-        (Fix::UnsureTiming, 17),
+        (Fix::ScriptTime, 73),
+        (Fix::UnsureTiming, 18),
         (Fix::TiringPrompt, 1),
     ];
     assert_eq!(shipped, expected);

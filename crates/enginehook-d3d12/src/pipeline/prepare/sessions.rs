@@ -16,7 +16,9 @@
 //!
 //! A session counts as history once it drew in play and ended ([`end`]): one that
 //! was closed in the title's menu asked for every pipeline and drew with a handful,
-//! so after it all the others would be left for the draws of the next one.
+//! so after it all the others would be left for the draws of the next one. One that
+//! did not end cleanly leaves the same knowledge: what was drawn with is written as
+//! it happens, so [`ENOUGH`] of them are a history without the mark.
 //!
 //! Without the logs (the disk refused, another process has them) there is no
 //! history: every create is made at once, and it is logged.
@@ -32,10 +34,13 @@ use enginehook_core::pipelines::{Form, PipelineKey};
 
 use super::deferred::{self, History};
 use super::super::make::driver_key::DriverKey;
-use super::super::stage::stage_store;
+use super::folders;
 
 /// A session that drew in play ended and wrote down what it drew with.
 const ENDED: &str = "session-ended";
+/// So many pipelines drawn with are a history, however the sessions ended. The
+/// title's menu draws with 4 to 11, a quarter of an hour of play with some 2,300.
+const ENOUGH: usize = 1_000;
 /// The end of the title waits this long for the disk.
 const LAST: Duration = Duration::from_secs(2);
 
@@ -73,7 +78,7 @@ impl Earlier {
 
 impl History for Earlier {
     fn any(&self) -> bool {
-        self.ended && !self.drawn.is_empty()
+        self.ended && !self.drawn.is_empty() || self.drawn.len() >= ENOUGH
     }
 
     fn prepared(&self, key: u128) -> bool {
@@ -85,11 +90,11 @@ impl History for Earlier {
     }
 }
 
-/// Opens the logs under the cache folder `root` for this process, and answers
+/// Opens the logs under the game data folder `root` for this process, and answers
 /// what they say, and what `driver` has compiled.
 /// `None`, logged, when they cannot be opened: then nothing is listed either.
 pub(in crate::pipeline) fn open(root: &Path, driver: &Driver) -> Option<(&'static Writer, Opened)> {
-    match Writer::open(&stage_store::folder(root), Some(driver)) {
+    match Writer::open(&folders::store(root), Some(driver)) {
         Ok((writer, opened)) => {
             LOGS.set(writer).ok()?;
             let writer = LOGS.get()?;

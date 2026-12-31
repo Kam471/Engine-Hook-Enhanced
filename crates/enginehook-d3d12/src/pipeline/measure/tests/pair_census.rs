@@ -4,7 +4,7 @@
 //! Ignored: it reads the shipped `shaders.rpf` (and, when it is there, the
 //! title image, whose own programs run against their own signatures), copied
 //! by hand into [`FOLDER`] (git-ignored), and writes its tables beside them.
-//! No device is made; the host facts are those of the build's flavour.
+//! No device is made; the host facts are those of the column a test sees (`crate::gpu_build::card`).
 //!
 //! One set per graphics pass (`enginehook-game/src/effect_db.rs`), with the root
 //! signature of its first present program. The stream builder passes exactly that
@@ -24,7 +24,7 @@
 //! the table of one run (`samplers.txt`) is kept and restored by the next.
 //!
 //! `cargo test --profile dev -p enginehook-d3d12 --lib pair_census -- --ignored --nocapture`
-//! (`compute_census`: the compute part alone; the NVIDIA flavour: with `--features nvidia`)
+//! (`compute_census`: the compute part alone)
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
@@ -318,9 +318,9 @@ fn compute_census() {
 fn census(graphics_sets: bool) {
     let out = std::path::PathBuf::from(FOLDER);
     let data = std::fs::read(out.join("shaders.rpf")).expect("shaders.rpf in target/pair-census");
-    // The product's hardware device: an adapter of the flavour's GPU maker,
-    // through AGS if the flavour is.
-    super::super::stage::translate::set_host_device(crate::gpu_build::VENDOR, crate::gpu_build::AGS, crate::device::AGS_EXTENSIONS, false, false);
+    // The product's hardware device: an adapter of the column's maker,
+    // through AGS if the column is.
+    super::super::stage::translate::set_host_device(crate::gpu_build::card().vendor, crate::gpu_build::card().ags, crate::device::AGS_EXTENSIONS, false, false);
 
     restore_samplers(&out);
 

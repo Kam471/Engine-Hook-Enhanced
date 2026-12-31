@@ -11,7 +11,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use enginehook_cache::AssetStore;
+use enginehook_cache::{AssetStore, Owner};
 use enginehook_contract::progress::{Signal, note};
 use enginehook_contract::refusal::Refusal;
 use enginehook_formats::packed_bvh;
@@ -90,8 +90,23 @@ pub fn resource(file: &std::fs::File, pieces: &[Located], inflater: &mut Decompr
     Ok(Resource { start, len, records })
 }
 
+/// The table of one `entry`, its archive under the identity 0, when it names exactly
+/// the `resources` the walk found.
+pub(super) fn table_of(entry: &[u8], resources: &[Vec<Located>]) -> Option<Table> {
+    table::structures_at(entry, resources.iter().map(|pieces| place(pieces)).collect::<Option<Vec<_>>>()?)?;
+    let mut table = Table::default();
+    table.add(0, entry).ok()?;
+    Some(table)
+}
+
+/// Whether a [`table_of`] an entry holds the records of `resource` (pure).
+pub(super) fn says(table: &Table, resource: &Resource) -> bool {
+    let row = table.find(0, resource.start).filter(|(_, first)| *first);
+    row.is_some_and(|(row, _)| resource.records.iter().all(|r| table.record(row, u64::from(r.offset)) == Some(*r)))
+}
+
 /// The bytes of one piece.
-fn inflated(file: &std::fs::File, l: &Located, inflater: &mut Decompressor) -> Result<Vec<u8>, Refusal> {
+pub(super) fn inflated(file: &std::fs::File, l: &Located, inflater: &mut Decompressor) -> Result<Vec<u8>, Refusal> {
     let mut source = enginehook_telemetry::zeroed!(ARCHIVE_READ, l.piece.source, vec![0u8; l.piece.source as usize]);
     read_exact_at(file, l.offset, &mut source).map_err(|_| ARCHIVE_IO)?;
     if l.piece.codec != CODEC_ZLIB {
@@ -125,11 +140,11 @@ pub(super) fn kept(store: &AssetStore, identity: u64, resources: &[Vec<Located>]
     None
 }
 
-/// Writes the entry of the archive `identity` from its `resources` on
+/// Writes the entry of the archive `identity`, the original `owner`, from its `resources` on
 /// `threads` workers, also when it has none: play asks every archive for one.
 /// `progress(done, total)` counts resources. Answers how many structures there are.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn convert(store: &AssetStore, file: &std::fs::File, identity: u64, resources: &[Vec<Located>], threads: usize, cancel: &AtomicBool, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<u64, Refusal> {
+pub(super) fn convert(store: &AssetStore, file: &std::fs::File, identity: u64, owner: Owner, resources: &[Vec<Located>], threads: usize, cancel: &AtomicBool, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<u64, Refusal> {
     let total = resources.len() as u64;
     let next = AtomicUsize::new(0);
     let done = AtomicUsize::new(0);
@@ -167,8 +182,7 @@ pub(super) fn convert(store: &AssetStore, file: &std::fs::File, identity: u64, r
     let structures = all.iter().map(|r| r.records.len() as u64).sum();
     let entry = table::encode(&mut all)?;
     let len = u32::try_from(entry.len()).map_err(|_| table::TABLE)?;
-    let key = facts_key(identity);
-    if store.contains(key) { store.put_replace_wait(key, KIND_FACTS, len, entry)? } else { store.put_wait(key, KIND_FACTS, len, entry)? }
+    store.put_replace_wait(owner, facts_key(identity), KIND_FACTS, len, entry)?;
     Ok(structures)
 }
 

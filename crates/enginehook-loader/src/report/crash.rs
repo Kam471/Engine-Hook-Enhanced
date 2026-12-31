@@ -41,11 +41,36 @@ pub fn log_crashes_to(file: std::path::PathBuf, run: &'static str) {
             append_to_log(&format!(
                 "EngineHook: panic on thread {:?}: {info}\n{}",
                 std::thread::current().name().unwrap_or("?"),
-                title_output()
+                title_output() + &code_mods_line(None)
             ));
             enginehook_host::logging::flush(std::time::Duration::from_secs(2));
         }));
     }
+}
+
+/// The mods with code of their own in this process, by file name.
+static CODE_MODS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// `name` is about to be loaded: from here on every crash record names it.
+pub fn note_code_mod(name: &str) {
+    CODE_MODS.lock().unwrap_or_else(|e| e.into_inner()).push(name.to_owned());
+}
+
+/// What a crash record says of the mods with code: all of them, and those among
+/// the modules (`name+offset`) of the stack, where that is known. Empty without
+/// such mods.
+pub(crate) fn code_mods_line(stack: Option<&[String]>) -> String {
+    // Never a blocking wait in the exception handler.
+    let Ok(mods) = CODE_MODS.try_lock() else { return String::new() };
+    if mods.is_empty() {
+        return String::new();
+    }
+    let all = format!("  mods with their own code: {}", mods.join(", "));
+    let Some(modules) = stack else { return all + "\n" };
+    let on_stack = |name: &&String| modules.iter().any(|m| m.rsplit_once('+').is_some_and(|(module, _)| module.eq_ignore_ascii_case(name)));
+    let seen: Vec<&str> = mods.iter().filter(on_stack).map(String::as_str).collect();
+    let seen = if seen.is_empty() { "none".to_owned() } else { seen.join(", ") };
+    format!("{all}; on this stack: {seen}\n")
 }
 
 pub fn log_crash(text: &str) {
@@ -639,8 +664,15 @@ unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
         context.R14,
         context.R15
     ));
+    let mut modules = Vec::new();
     for (i, pc) in unwind(*context).into_iter().enumerate() {
-        line(format!("  #{i:<2} {}", locate(pc as usize)));
+        let place = locate(pc as usize);
+        line(format!("  #{i:<2} {place}"));
+        modules.push(place);
+    }
+    let code_mods = code_mods_line(Some(&modules));
+    if !code_mods.is_empty() {
+        line(code_mods.trim_end().to_owned());
     }
     if to_file {
         let said = title_output();

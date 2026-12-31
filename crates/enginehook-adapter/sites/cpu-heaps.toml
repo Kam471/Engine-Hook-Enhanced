@@ -256,3 +256,25 @@ form = "heap-construct-call"
 construct_rva = 0x1d14170
 table_rva = 0x6187fe0
 allocate_rva = 0x4db8160
+
+# How large the title makes its main heap (slot 0) on the console it finds here:
+# 1,172 MiB, in the table the sizes of all its heaps are read from as it starts.
+# Full, it stops with an int3 (a player's crash after 38 minutes). `heap_rva` is
+# the heap's object, `second_rva` that of slot 5, which is of the same kind.
+[[site]]
+seam = "create/cpu-heaps"
+name = "cpu_heap_size_slot0"
+rva = 0x61862a8
+bytes = "0000404900000000"
+blake3 = "357ad0d81bcc35c639d5139de393f435571f11a2096713faa8f3e49f12443be0"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["reviewed"]
+
+[site.fields]
+form = "arena-size"
+slot = 0
+size = 0x7c000000
+heap_rva = 0x71c1560
+second_rva = 0x74438b0

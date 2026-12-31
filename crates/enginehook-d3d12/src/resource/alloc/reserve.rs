@@ -28,6 +28,8 @@
 //!   gives back at once, down to its floor, and an idle pool
 //!   ([`PoolReserve::held`]) gives its spare back too: at the
 //!   limit of the card an idle spare is content the title cannot load.
+//! - **First loads** ([`PoolReserve::always_one`]): the pool the title's
+//!   shortest textures go to keeps its one spare whatever the budget says.
 //! - **Setup pools** ([`PoolReserve::for_setup`]): requests come only while
 //!   the title makes its targets, so once idle they keep no spare at all.
 
@@ -112,6 +114,8 @@ pub struct PoolReserve {
     active: bool,
     /// The pool serves only the title's target setup: no spare once idle.
     setup: bool,
+    /// One spare is kept and made again also past the budget.
+    always: bool,
 }
 
 impl PoolReserve {
@@ -119,12 +123,18 @@ impl PoolReserve {
     /// so it decays like demand when the pool is not used.
     pub fn seeded(blocks: u32) -> Self {
         let peak = (blocks.saturating_add(LEAD - 1) / LEAD).saturating_mul(1 << FIXED);
-        Self { peak, last_consumed: 0, over: 0, active: blocks > 0, setup: false }
+        Self { peak, last_consumed: 0, over: 0, active: blocks > 0, ..Self::default() }
     }
 
     /// A pool whose requests come only at the title's target setup.
     pub fn for_setup() -> Self {
         Self { setup: true, ..Self::default() }
+    }
+
+    /// The pool keeps its one spare also when the budget is spent or it is
+    /// idle, and makes it again when it is taken.
+    pub fn always_one(self) -> Self {
+        Self { always: true, ..self }
     }
 
     /// Nothing was taken from the pool for so long that its peak is gone.
@@ -139,9 +149,10 @@ impl PoolReserve {
     }
 
     /// The spares kept past the budget band: the floor while the pool is in
-    /// use, none once its peak demand decayed to nothing.
+    /// use, none once its peak demand decayed to nothing
+    /// ([`PoolReserve::always_one`] apart).
     fn held(&self) -> u32 {
-        if self.idle() { 0 } else { self.floor() }
+        if self.idle() && !self.always { 0 } else { self.floor() }
     }
 
     /// Blocks the pool should hold empty, before the budget.
@@ -172,6 +183,12 @@ impl PoolReserve {
         self.peak = now.max(decayed);
     }
 
+    /// With no room in the budget: the one spare of [`PoolReserve::always_one`]
+    /// when it is gone, else nothing.
+    fn last_spare(&self, empty: u32) -> Step {
+        if self.always && self.active && empty == 0 { Step::Fill(1) } else { Step::Hold }
+    }
+
     /// The step for a pool holding `empty` blocks against `target`, given
     /// `room` blocks the budget still lets the reserves add, and whether the
     /// reserves are past the budget band ([`plan`]).
@@ -180,12 +197,15 @@ impl PoolReserve {
             // Past the budget band: one block a tick back, never below the
             // floor of a pool in use, so the gauge moves smoothly.
             self.over = 0;
-            return if empty > self.held() { Step::Trim(1) } else { Step::Hold };
+            return if empty > self.held() { Step::Trim(1) } else { self.last_spare(empty) };
         }
         if empty < target {
             self.over = 0;
             let fill = (target - empty).min(room);
-            return if fill > 0 { Step::Fill(fill) } else { Step::Hold };
+            if fill == 0 {
+                return self.last_spare(empty);
+            }
+            return Step::Fill(fill);
         }
         let slack = if self.idle() { 0 } else { slack(target) };
         if empty > target.saturating_add(slack) {
@@ -243,7 +263,7 @@ pub fn plan(states: &mut [PoolReserve], views: &[PoolView], allowance: u64, out:
         let room = (left / view.block_bytes).min(u64::from(u32::MAX)) as u32;
         let step = state.step(view.sample.empty, target, room, over);
         if let Step::Fill(n) = step {
-            left -= u64::from(n) * view.block_bytes;
+            left = left.saturating_sub(u64::from(n) * view.block_bytes);
         }
         out.push(step);
     }

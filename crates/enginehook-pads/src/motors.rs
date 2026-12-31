@@ -14,15 +14,29 @@ pub struct Motors {
     pub right: u16,
 }
 
+/// Which motors the player lets run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Allowed {
+    pub grips: bool,
+    pub triggers: bool,
+}
+
 impl Motors {
     pub const OFF: Motors = Motors { low: 0, high: 0, left: 0, right: 0 };
 
     /// The title's four levels (0.0 to 1.0) in its order: low, high, left
-    /// trigger, right trigger. `triggers` off: the trigger motors stay still.
-    pub fn of(levels: [f32; 4], triggers: bool) -> Motors {
+    /// trigger, right trigger. A motor that is not `allowed` stays still.
+    pub fn of(levels: [f32; 4], allowed: Allowed) -> Motors {
         let speed = |level: f32| (level.clamp(0.0, 1.0) * f32::from(u16::MAX)) as u16;
         let [low, high, left, right] = levels.map(speed);
-        if triggers { Motors { low, high, left, right } } else { Motors { low, high, ..Motors::OFF } }
+        let (low, high) = if allowed.grips { (low, high) } else { (0, 0) };
+        let (left, right) = if allowed.triggers { (left, right) } else { (0, 0) };
+        Motors { low, high, left, right }
+    }
+
+    /// The grip motors alone.
+    pub fn grips(self) -> Motors {
+        Motors { left: 0, right: 0, ..self }
     }
 
     /// The motors with the grip and trigger gains applied (`0` to `2`, `1`
@@ -58,18 +72,23 @@ fn scale(motor: u16, gain: f32) -> u16 {
 mod tests {
     use super::*;
 
+    const ALL: Allowed = Allowed { grips: true, triggers: true };
+
     #[test]
     fn the_titles_four_levels_keep_their_motor() {
-        let motors = Motors::of([1.0, 0.5, 0.25, 2.0], true);
+        let motors = Motors::of([1.0, 0.5, 0.25, 2.0], ALL);
         assert_eq!(motors, Motors { low: u16::MAX, high: 32767, left: 16383, right: u16::MAX });
         assert_eq!(Motors::unpacked(motors.packed()), motors);
-        assert_eq!(Motors::of([f32::NAN, -1.0, 0.0, 0.0], true), Motors::OFF);
+        assert_eq!(Motors::of([f32::NAN, -1.0, 0.0, 0.0], ALL), Motors::OFF);
         assert!(motors.triggers() && !Motors { low: 9, high: 9, ..Motors::OFF }.triggers());
     }
 
     #[test]
     fn the_trigger_motors_can_be_turned_off() {
-        assert_eq!(Motors::of([1.0; 4], false), Motors { low: u16::MAX, high: u16::MAX, left: 0, right: 0 });
+        let grips = Motors { low: u16::MAX, high: u16::MAX, left: 0, right: 0 };
+        assert_eq!(Motors::of([1.0; 4], Allowed { triggers: false, ..ALL }), grips);
+        assert_eq!(Motors::of([1.0; 4], ALL).grips(), grips);
+        assert_eq!(Motors::of([1.0; 4], Allowed { grips: false, triggers: false }), Motors::OFF);
     }
 
     #[test]

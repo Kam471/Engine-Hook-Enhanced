@@ -20,12 +20,24 @@ f10-tab-advanced = Avanzado
 f10-tab-display = Pantalla
 f10-tab-overlay = Overlay
 f10-tab-game = Juego
+f10-tab-achievements = Logros
 f10-close = Cerrar
 f10-warning = Experimental: estos ajustes pueden cerrar el juego, estropear la imagen o ralentizarlo. Cambia uno cada vez.
+f10-experimental = Experimental: solo se ha probado el perfil { $preset }
+f10-experimental-now =
+    { $count ->
+        [0] Ahora: como el probado
+        [one] Ahora: { $count } ajuste distinto
+       *[other] Ahora: { $count } ajustes distintos
+    }
+f10-tried-tested = Probado
+f10-tried-experimental = Experimental
+f10-tried-as = Como { $preset }
 f10-note-game = Estos ajustes prevalecen sobre lo que recuerda una partida guardada
 
 f10-key-up-down = Arriba Abajo
 f10-key-left-right = Izquierda Derecha
+f10-key-enter = Intro
 f10-key-del = Supr
 f10-key-tab = Tab
 f10-key-shift-up-down = Mayús + Arriba Abajo
@@ -85,6 +97,7 @@ f10-applies-next-start = Se aplica en el próximo inicio del juego
 f10-applies-not-used = Guardado, pero esta versión aún no lo usa
 
 f10-only-with-fsr4 = Solo con el upscaler FSR 4
+f10-only-with-taa = Solo con AA temporal y sin upscaler
 f10-only-with-first-person = Solo con la vista en primera persona activada
 f10-no-shading-rate = Esta tarjeta gráfica no tiene variable rate shading
 f10-no-fsr4 = FSR 4 no está disponible en esta tarjeta
@@ -96,18 +109,22 @@ f10-give-back = Restablecer todos los ajustes gráficos
 f10-give-back-about = Cada ajuste gráfico vuelve a su valor predeterminado, también los avanzados
 f10-reset-advanced = Restablecer los ajustes avanzados
 f10-reset-advanced-about = Los ajustes de esta página vuelven a sus valores predeterminados
-f10-unsupported = No compatibles con el juego
-f10-unsupported-about = Lo que esta versión del juego no lee, o lo que no debe cambiarse
-f10-unsupported-count = No compatibles con el juego ({ $count })
-f10-unsupported-short = No compatibles
+f10-unsupported = Sin efecto o en duda
+f10-unsupported-about = Lo que el juego no lee, lo que está en duda y lo que decide otra fila
+f10-unsupported-count = Sin efecto o en duda ({ $count })
+f10-unsupported-short = Sin efecto
+f10-window-mode = Modo de ventana
+f10-window-mode-about = En ventana, o sin bordes en toda la pantalla, hasta que salgas
+f10-to-full-screen = Cambiar a pantalla completa
+f10-to-window = Cambiar a ventana
 f10-press-again = Pulsa otra vez para hacerlo
 f10-profile-note = La resolución y el límite de fotogramas se quedan como están
-f10-preset-note = Experimental: los niveles de esta página a la vez
+f10-preset-note = Experimental: los niveles de ambas páginas
 
 ## F10: the line at the bottom when something went wrong
 
 f10-status-file-unused = { $file }: { $error } (se usan los valores predeterminados)
-f10-status-unknown-key = { $file }: línea { $line }: clave desconocida { $key } (conservada, sin uso)
+f10-status-line-unused = { $file }: { $error } (línea sin uso)
 f10-status-not-saved = no guardado: { $error }
 f10-status-not-applied = No aplicado: { $why } ({ $name })
 f10-status-graphics-refused = ajustes gráficos no aplicados: { $name }
@@ -120,22 +137,13 @@ f10-scaling-own = tu propio upscaler
 
 ## F10: the headings of the graphics settings
 
-f10-group-light = Luz
-f10-group-shadows = Sombras
-f10-group-ray-tracing = Ray tracing
-f10-group-reflections = Reflejos
-f10-group-water = Agua
-f10-group-air = Niebla y aire
-f10-group-world = Mundo
-f10-group-textures = Texturas
-f10-group-hair = Pelo y partículas
-f10-group-camera = Efectos de cámara
-f10-group-population = Población
-f10-group-ai = IA
-f10-group-physics = Física
 f10-group-audio = Audio
-f10-group-gpu = Tarjeta gráfica
-f10-group-system = Sistema
+f10-group-distances = Distancias y texturas
+f10-group-light = Luz y sombras
+f10-group-water = Agua y reflejos
+f10-group-people = Gente y cámara
+f10-group-behaviour = IA y física
+f10-group-system = Tarjeta y pantalla
 f10-group-screen-effects = Efectos de pantalla
 
 ## F10: the port's own settings
@@ -183,13 +191,13 @@ f10-first-person-fov = Campo de visión en primera persona
 f10-first-person-fov-about = Cuánto ves hacia los lados a pie; las miras no cambian
 f10-fov-game = El del juego
 f10-fov-degrees = { $degrees } grados
-f10-perf-overlay = Overlay de rendimiento (F9)
+f10-perf-overlay = Overlay de rendimiento
 f10-perf-overlay-about = Compacto añade tiempo de fotograma y 1% low; Completo, carga y memoria
 f10-perf-fps = Solo FPS
 f10-perf-compact = Compacto
 f10-perf-full = Completo
 f10-text-size = Tamaño del texto
-f10-text-size-about = Tamaño del texto del menú F10
+f10-text-size-about = Tamaño del texto del menú
 f10-size-small = Pequeño
 f10-size-medium = Mediano
 f10-size-large = Grande
@@ -202,11 +210,17 @@ f10-corner-bottom-right = Abajo a la derecha
 f10-counter-size = Tamaño del contador
 f10-counter-size-about = Tamaño del contador y de sus avisos; sigue la altura de la pantalla
 f10-preset = Todos los niveles de calidad
-f10-preset-about = Experimental: los niveles de calidad de esta página a la vez
+f10-preset-about = Experimental: los niveles principales de ambas páginas
 f10-profile = Perfil de consola
 f10-profile-about = Gráficos como en esa consola; resolución y límite de fotogramas se quedan
+f10-low-memory = Poca memoria de vídeo
+f10-low-memory-about = Para tarjetas de 8 GB: sombras de farolas y espejos más toscos, menos VRAM
 f10-texture-detail = Detalle de las texturas
-f10-texture-detail-about = Más bajo desenfoca antes las texturas con la distancia y ahorra VRAM
+f10-texture-detail-about = Cuán pronto se suavizan las texturas con la distancia
+f10-grass-distance = Distancia de la hierba
+f10-grass-distance-about = Dónde termina la hierba
+f10-world-distances = Terreno y entorno
+f10-world-distances-about = Dónde pasan el suelo y el entorno a modelos más simples
 
 f10-effect-depth-of-field = Profundidad de campo
 f10-effect-depth-of-field-about = Desenfoque de lo que está fuera de foco, también en las cinemáticas
@@ -228,6 +242,7 @@ f10-level-ultra = Ultra
 f10-value-reduced = Reducido
 f10-value-full = Completo
 f10-value-half = Mitad
+f10-value-between = Intermedio
 f10-value-quarter = Un cuarto
 f10-value-eighth = Un octavo
 f10-value-normal = Normal
@@ -237,82 +252,97 @@ f10-value-double = Doble
 
 f10-state-unread = Sin efecto conocido: nada en el juego lo lee
 f10-state-reset-only = Sin efecto conocido: un cambio solo provoca un reinicio de fotogramas
-f10-state-master = Sin efecto conocido: solo cuentan los ajustes separados de abajo
-f10-state-absent = Sin efecto: esta versión del juego no tiene este ajuste
-f10-risk-untried = Experimental
-f10-risk-may-crash = Experimental; puede cerrar el juego
+f10-state-unseen = No se conoce ningún efecto visible
+f10-risk-may-crash = Puede cerrar el juego de golpe
 f10-risk-beyond = Sus valores «más allá» quedan fuera del rango del menú del juego
-f10-risk-untried-memory = Experimental; los niveles altos usan más memoria de vídeo
 f10-state-set-by-output = Lo fija Resolución de salida
 f10-state-port-chooses = Lo elige el port con sus propios ajustes de pantalla
+
+f10-cost-gpu = Más alto cuesta más tiempo de GPU
+f10-cost-memory = Más alto ocupa más memoria de vídeo
+f10-cost-both = Más alto cuesta tiempo de GPU y memoria de vídeo
+f10-cost-processor = Más bajo da menos trabajo al procesador
+f10-cost-on-gpu = Activado cuesta tiempo de GPU
+f10-cost-on-both = Activado cuesta tiempo de GPU y memoria de vídeo
+f10-cost-on-processor = Activado da menos trabajo al procesador
+f10-cost-fewer = Más alto dibuja menos y ahorra tiempo de GPU
+f10-cost-lower-gpu = Más bajo cuesta más tiempo de GPU
+f10-cost-full-memory = Completo ocupa más memoria de vídeo
+f10-cost-full-gpu = Completo es lo que más tiempo de GPU cuesta
+f10-cost-darker = Más alto las hace más oscuras
+f10-cost-blur = Más alto desenfoca más
+f10-cost-draw-distance = Más bajo es más rápido y ahorra hasta unos 390 MB de vídeo
+f10-cost-sun = Ultra es lo que más cuesta; Medio lo que menos, no Bajo
+f10-cost-strength = 0 la apaga; los demás cuestan el mismo tiempo de GPU
+f10-cost-upgrades = Más alto: nítidas antes, pero un fotograma puede tardar más
+f10-cost-rt-structure = Bajo ahorra unos 120 MB, pero fue más lento en nuestra prueba
+f10-cost-shading = Activado ahorra de 0,1 a 0,6 ms por fotograma
+f10-cost-triple = Activado ocupa 63 MB más en 4K; no vimos ganancia
+f10-cost-grass = Más cerca ahorra GPU: de 0,1 a 0,2 ms con la fila siguiente
+f10-cost-nearer = Más cerca ahorra tiempo de GPU
+f10-cost-texture-detail = 50 % ahorra unos 245 MB de memoria de vídeo
 
 ## Names of techniques (LOD, BVH, RT, TAA, MSAA, FSR) stay as they are.
 
 f10-knob-ambient-lighting = Iluminación ambiental
-f10-knob-ambient-lighting-about = Calidad de la luz ambiental
+f10-knob-ambient-lighting-about = Sombra suave en los rincones y donde las cosas se tocan
 
 f10-knob-sun-cascades = Sombras del sol
-f10-knob-sun-cascades-about = Calidad de las sombras del sol
+f10-knob-sun-cascades-about = Nitidez de las sombras del sol
 
 f10-knob-global-illumination = Iluminación global
-f10-knob-global-illumination-about = Calidad de la luz indirecta (rebotada)
+f10-knob-global-illumination-about = Luz que rebota en las cosas, y reflejos
 
 f10-knob-hair = Pelo
-f10-knob-hair-about = Renderizado del pelo; Ultra activa un modo más
+f10-knob-hair-about = Mechones de pelo; se nota con mucho pelo de cerca
 
 f10-knob-lighting = Iluminación
-f10-knob-lighting-about = Calidad de la iluminación; Bajo apaga algunos términos de luz
+f10-knob-lighting-about = Bajo apaga algunas partes de la luz
 
 f10-knob-local-light-maps = Sombras de luces locales
-f10-knob-local-light-maps-about = Sombras de lámparas y luces locales; Ultra: factor 1,5
+f10-knob-local-light-maps-about = Nitidez de las sombras de las lámparas
 
 f10-knob-planar-reflections = Espejos
-f10-knob-planar-reflections-about = Calidad de los reflejos de espejo (planares)
+f10-knob-planar-reflections-about = Calidad de los espejos; solo se nota con un espejo a la vista
 
 f10-knob-particles = Partículas
-f10-knob-particles-about = Calidad de los efectos de partículas (humo, chispas, fuego)
+f10-knob-particles-about = Humo, chispas y fuego
 
 f10-knob-reflections = Reflejos
-f10-knob-reflections-about = Mapas de reflejos: Bajo 128 px, Medio o más 256 px
+f10-knob-reflections-about = Mapas de reflejos: Bajo 128 px, Alto 256 px
 
 f10-knob-taa = AA temporal
-f10-knob-taa-about = Antialiasing temporal; Desactivado deja bordes dentados
+f10-knob-taa-about = Suaviza los bordes; Desactivado los deja dentados
 
 f10-knob-tessellation = Teselación
-f10-knob-tessellation-about = Paso de teselación de las superficies: 4, 2, 1, 0,5 (Bajo..Ultra)
-
-f10-knob-volumetrics = Volumetría
-f10-knob-volumetrics-about = Calidad de la niebla y los haces de luz
-
-f10-knob-water = Agua
-f10-knob-water-about = Calidad de la superficie del agua
+f10-knob-tessellation-about = Relieve de suelos y muros irregulares; se nota de cerca
 
 f10-knob-decals = Calcomanías
-f10-knob-decals-about = Calidad de las calcomanías (marcas, suciedad y daños en las superficies)
+f10-knob-decals-about = A qué distancia aparecen marcas nuevas, como agujeros de bala
 
 f10-knob-particle-lighting = Iluminación de partículas
-f10-knob-particle-lighting-about = Cómo se iluminan las partículas
+f10-knob-particle-lighting-about = Cómo recibe la luz el humo, las chispas y el polvo
 
 f10-knob-scattering-volume = Volumen de dispersión
 f10-knob-scattering-volume-about = Dispersión de la luz en el aire
 
 f10-knob-terrain = Terreno
-f10-knob-terrain-about = Detalle del terreno
+f10-knob-terrain-about = Nitidez del suelo; se nota al moverse rápido
 
 f10-knob-terrain-sun-maps = Sombras del terreno
 f10-knob-terrain-sun-maps-about = Sombras que proyecta el terreno
 
 f10-knob-trees = Árboles
-f10-knob-trees-about = Detalle de los árboles
+f10-knob-trees-about = Árboles al viento y en los reflejos; se nota en movimiento
 
 f10-knob-imposters = Impostores
-f10-knob-imposters-about = Siluetas planas dibujadas en lugar de los objetos lejanos
+f10-knob-imposters-about = Nitidez de las imágenes planas de las cosas lejanas
 
 f10-knob-volumetrics-lighting = Iluminación volumétrica
-f10-knob-volumetrics-lighting-about = Iluminación dentro de la niebla y los haces de luz
+f10-knob-volumetrics-lighting-about = Finura de la luz que cruza la niebla
 
 f10-knob-volumetrics-raymarch = Raymarch volumétrico
-f10-knob-volumetrics-raymarch-about = Muestreo de la niebla y los haces de luz
+f10-knob-volumetrics-raymarch-about = Suavidad de la niebla y los rayos de luz
 
 f10-knob-water-lighting = Iluminación del agua
 f10-knob-water-lighting-about = Cómo se ilumina el agua
@@ -324,139 +354,114 @@ f10-knob-water-refraction = Refracción del agua
 f10-knob-water-refraction-about = Lo que se ve a través del agua
 
 f10-knob-water-simulation = Simulación del agua
-f10-knob-water-simulation-about = Movimiento del agua (olas, ondas)
+f10-knob-water-simulation-about = Finura del movimiento del agua: olas y ondas
 
 f10-knob-water-tessellation = Teselación del agua
-f10-knob-water-tessellation-about = Malla de la superficie del agua; Ultra va más allá del menú del juego
+f10-knob-water-tessellation-about = Finura de la forma de la superficie del agua
 f10-knob-water-tessellation-risk = Ultra queda fuera del rango del menú del juego
 
 f10-knob-rt-structure = Estructura RT (BVH)
-f10-knob-rt-structure-about = Experimental: detalle de la estructura de ray tracing (el RT sigue activo)
+f10-knob-rt-structure-about = Finura con que el trazado de rayos ve el mundo
 
 f10-knob-rt-sun = Calidad RT del sol
-f10-knob-rt-sun-about = Por encima de Bajo las sombras del sol usan ray tracing; el RT sigue activo
-f10-knob-rt-sun-risk = Experimental; las sombras del sol con ray tracing cuestan tiempo de GPU
+f10-knob-rt-sun-about = Por encima de Bajo, sombras del sol con trazado de rayos
 
 f10-knob-alpha-transmission = Luz a través del follaje
-f10-knob-alpha-transmission-about = Luz a través de hojas y superficies finas
+f10-knob-alpha-transmission-about = Luz a través del follaje; Bajo la omite en cosas pequeñas
 
 f10-knob-hair-simulation = Simulación del pelo
-f10-knob-hair-simulation-about = Movimiento del pelo
+f10-knob-hair-simulation-about = Movimiento del pelo; solo se nota cuando se mueve
 
 f10-knob-texture-streaming = Streaming de texturas
-f10-knob-texture-streaming-about = Calidad del streaming de texturas
+f10-knob-texture-streaming-about = Cuánta memoria guarda el juego para texturas
 
 f10-knob-grass-sun-occlusion = Sombras de la hierba
-f10-knob-grass-sun-occlusion-about = Sombras de la hierba; Bajo no tiene, los demás niveles son iguales
+f10-knob-grass-sun-occlusion-about = Sombras de la hierba; Bajo no tiene
 
 f10-knob-draw-distance = Distancia de dibujado (LOD)
-f10-knob-draw-distance-about = Distancia de detalle de los objetos; por encima de 1 llega más lejos
+f10-knob-draw-distance-about = Hasta dónde conservan las cosas su modelo completo
 
 f10-knob-texture-distance = Distancia de texturas
-f10-knob-texture-distance-about = Distancia de detalle de las texturas; por encima de 1 llega más lejos
+f10-knob-texture-distance-about = Hasta dónde siguen nítidas las texturas
 
 f10-knob-small-cull = Descarte de objetos pequeños
-f10-knob-small-cull-about = Los objetos más pequeños que esto no se dibujan; 0 los dibuja todos
+f10-knob-small-cull-about = No se dibuja lo que sea más pequeño; 0 lo dibuja todo
 
 f10-knob-texture-upgrades = Mejoras de textura/fotograma
-f10-knob-texture-upgrades-about = Mejoras de detalle de textura que hace el streamer por fotograma
+f10-knob-texture-upgrades-about = Solo la velocidad: texturas que mejoran en un fotograma
 
 f10-knob-vehicle-detail-bias = Sesgo de detalle de vehículos
-f10-knob-vehicle-detail-bias-about = Sesgo de detalle de los vehículos
+f10-knob-vehicle-detail-bias-about = Cuán pronto pasan los vehículos a modelos más simples
 
 f10-knob-screen-space-sun = Ocl. solar screen-space
-f10-knob-screen-space-sun-about = Término de sombra solar en screen-space, de 0 a 1
+f10-knob-screen-space-sun-about = Sombras de contacto en personas al sol, de 0 a 1
 
 f10-knob-height-map-sun = Ocl. solar height-map
-f10-knob-height-map-sun-about = Término de sombra solar del height-map del mundo, de 0 a 1
+f10-knob-height-map-sun-about = Sombras en tierras lejanas; se nota con el sol bajo, de 0 a 1
 
 f10-knob-tinted-alpha-occlusion = Ocl. de cristales tintados
-f10-knob-tinted-alpha-occlusion-about = Sombras de color a través de cristales tintados
+f10-knob-tinted-alpha-occlusion-about = Sombras de color del sol a través de vidrio tintado
 
 f10-knob-particle-occlusion = Oclusión solar de partículas
-f10-knob-particle-occlusion-about = Las partículas proyectan sombras del sol
-
-f10-knob-tree-tessellation = Teselación de árboles
-f10-knob-tree-tessellation-about = Teselación de los árboles
+f10-knob-particle-occlusion-about = El humo y el polvo dan sombra al sol
 
 f10-knob-variable-rate-shading = Variable rate shading
-f10-knob-variable-rate-shading-about = Cambia detalle por velocidad: algunos objetos tienen un shading más tosco
-f10-knob-variable-rate-shading-risk = La hierba se ve más granulada; de 0,1 a 0,6 ms por fotograma
-
-f10-knob-title-upscaler-level = Nivel del upscaler del juego
-f10-knob-title-upscaler-level-about = Una constante del upscaler del juego
-f10-knob-title-upscaler-level-risk = Experimental; solo se nota con el upscaler Rockstar
+f10-knob-variable-rate-shading-about = La hierba y otras cosas se dibujan con menos detalle
+f10-knob-variable-rate-shading-risk = La hierba se ve con más grano
 
 f10-knob-skin-scattering = Luz en la piel
-f10-knob-skin-scattering-about = Luz bajo la piel; por debajo de Alto se calcula a mitad de tamaño
-
-f10-knob-textures = Texturas
-f10-knob-textures-about = Calidad de las texturas
-
-f10-knob-async-compute = Cómputo asíncrono
-f10-knob-async-compute-about = Trabajo de la tarjeta gráfica junto al dibujado
+f10-knob-skin-scattering-about = Luz suave bajo la piel; se ve de cerca
 
 f10-knob-damage-models = Modelos de daños
-f10-knob-damage-models-about = Modelos de las cosas dañadas
+f10-knob-damage-models-about = Modelos de las cosas dañadas; solo se nota en los daños
 
 f10-knob-decoration-size = Tamaño del destino de decoración
-f10-knob-decoration-size-about = Tamaño del destino de suciedad y desgaste
-f10-knob-decoration-size-risk = Experimental; Completo usa más memoria de vídeo
+f10-knob-decoration-size-about = Nitidez de tatuajes y sangre en personas; se nota de cerca
 
 f10-knob-deep-surface = Superficies profundas
 f10-knob-deep-surface-about = Suelo que cede, como arena y barro
-
-f10-knob-grass-distance = Distancia de la hierba
-f10-knob-grass-distance-about = Distancia de detalle de la hierba
 
 f10-knob-hair-memory = Memoria del pelo
 f10-knob-hair-memory-about = Memoria de vídeo reservada al pelo: de unos 47 a 126 MB
 
 f10-knob-motion-blur = Desenfoque de movimiento
-f10-knob-motion-blur-about = Desenfoque de lo que se mueve rápido
+f10-knob-motion-blur-about = Desenfoque del movimiento rápido; nada si todo está quieto
 
 f10-knob-motion-blur-limit = Límite del desenfoque de movimiento
-f10-knob-motion-blur-limit-about = El desenfoque más largo; necesita Desenfoque de movimiento
+f10-knob-motion-blur-limit-about = El desenfoque más largo; necesita Desenfoque de movimiento y moverse
 
 f10-knob-motion-blur-strength = Fuerza del desenfoque de movimiento
-f10-knob-motion-blur-strength-about = Lo fuerte que es el desenfoque; necesita Desenfoque de movimiento
+f10-knob-motion-blur-strength-about = Fuerza del desenfoque; necesita Desenfoque de movimiento y moverse
 
 f10-knob-surface-relief = Relieve de superficies
 f10-knob-surface-relief-about = Relieve dibujado en superficies planas (paralaje)
 
 f10-knob-rt-local = Sombras RT de lámparas
-f10-knob-rt-local-about = Por encima de Bajo las lámparas dan sombras con ray tracing; el RT sigue activo
-f10-knob-rt-local-risk = Experimental; las sombras de lámparas con ray tracing cuestan tiempo de GPU
+f10-knob-rt-local-about = Por encima de Bajo, sombras de lámparas con trazado de rayos
 
 f10-knob-rt-far-lights = Sombras RT de luces lejanas
-f10-knob-rt-far-lights-about = Sombras con ray tracing de luces lejanas; necesita RT del sol por encima de Bajo
-f10-knob-rt-far-lights-risk = Experimental; cuesta tiempo de GPU
+f10-knob-rt-far-lights-about = Sombras de lámparas lejanas; RT del sol por encima de Bajo
 
 f10-knob-see-through-shadows = Tamaño de sombras translúcidas
-f10-knob-see-through-shadows-about = Tamaño del shadow map de las cosas translúcidas; Alto es el mayor
+f10-knob-see-through-shadows-about = Nitidez de las sombras de vidrio y tela
 
 f10-knob-soft-shadows = Sombras suaves
-f10-knob-soft-shadows-about = Filtro de los bordes de las sombras del sol: 2, 7, 11, 12
+f10-knob-soft-shadows-about = Suavidad de los bordes de las sombras del sol
 
 f10-knob-sharpening = Nitidez
-f10-knob-sharpening-about = El enfoque de imagen propio del juego
-f10-knob-sharpening-risk = Experimental; con FSR 4 puede no hacer nada
+f10-knob-sharpening-about = El del juego; solo actúa con AA temporal y sin upscaler
 
 f10-knob-reflection-samples = Muestras de reflejos
 f10-knob-reflection-samples-about = Muestras de los reflejos en screen-space
-
-f10-knob-transfer-queues = Colas de transferencia
-f10-knob-transfer-queues-about = Copias en una cola propia de la tarjeta gráfica
 
 f10-knob-vehicle-textures = Texturas de vehículos
 f10-knob-vehicle-textures-about = Tamaño máximo de las texturas de los vehículos
 
 f10-knob-hd-vehicles = Vehículos con todo el detalle
-f10-knob-hd-vehicles-about = Cuántos vehículos tienen todo el detalle a la vez
+f10-knob-hd-vehicles-about = Vehículos cercanos con todo el detalle
 
 f10-knob-fog-full-size = Niebla sin límite de tamaño
-f10-knob-fog-full-size-about = Deja crecer el tamaño de la niebla con el tamaño de salida
-f10-knob-fog-full-size-risk = Experimental; Activado cuesta más tiempo de GPU en 4K
+f10-knob-fog-full-size-about = Niebla a 1/2 del tamaño de la imagen; Desactivado: 3/8
 
 f10-knob-water-reflection-width = Ancho de los reflejos del agua
 f10-knob-water-reflection-width-about = Ancho del destino de los reflejos del agua, en píxeles
@@ -468,18 +473,16 @@ f10-knob-water-screen-reflections = Reflejos screen-space del agua
 f10-knob-water-screen-reflections-about = Reflejos en screen-space sobre el agua
 
 f10-knob-water-waves = Olas de la superficie del agua
-f10-knob-water-waves-about = Simulación de las olas en la superficie del agua
+f10-knob-water-waves-about = Finura de las olas en el agua
 
 f10-knob-weapon-textures = Texturas de armas
 f10-knob-weapon-textures-about = Tamaño máximo de las texturas de las armas
 
 f10-knob-time-cycle = Calidad de la hora del día
 f10-knob-time-cycle-about = Un nivel de la luz y el clima a lo largo del día
-f10-knob-time-cycle-risk = Experimental; no se sabe qué cambia cada nivel
 
 f10-knob-mip-bias = Sesgo de nitidez de texturas
 f10-knob-mip-bias-about = Por debajo de 0 las texturas son más nítidas y centellean más
-f10-knob-mip-bias-risk = Experimental; un valor bajo centellea y cuesta tiempo de GPU
 
 f10-knob-texture-distance-near = Dist. texturas, mat. finos
 f10-knob-texture-distance-near-about = Distancia de texturas de los materiales marcados como altos
@@ -521,8 +524,7 @@ f10-knob-lens-flare-size = Tamaño de los destellos de lente
 f10-knob-lens-flare-size-about = Tamaño al que se dibujan los destellos de lente
 
 f10-knob-triple-buffering = Triple búfer
-f10-knob-triple-buffering-about = 3 imágenes del juego por turnos en vez de 2; nuestra cadena tiene 3
-f10-knob-triple-buffering-risk = Sin ganancia de velocidad medida; 63 MB más en 4K
+f10-knob-triple-buffering-about = El juego usa 3 imágenes por turnos en vez de 2
 
 f10-knob-fullscreen-size = Resolución a pantalla completa
 f10-knob-fullscreen-size-about = Tamaño de la imagen
@@ -548,13 +550,6 @@ f10-knob-windowed-state = Siempre una ventana, del tamaño de Resolución de sal
 f10-knob-windowed-size = Resolución de la ventana
 f10-knob-windowed-size-about = Tamaño de la ventana
 
-f10-knob-pause-on-focus-loss = Pausa en segundo plano
-f10-knob-pause-on-focus-loss-about = Pausa cuando otra ventana está delante
-
-f10-knob-card-name = Nombre de la tarjeta gráfica
-f10-knob-card-name-about = El nombre de la consola en los preajustes del juego
-f10-knob-card-name-state = Sin efecto conocido: un nombre que el juego solo copia
-
 f10-knob-ai-behaviour = Comportamiento de la IA
 f10-knob-ai-behaviour-about = Comportamiento de los personajes
 
@@ -562,69 +557,53 @@ f10-knob-ai-components = Componentes de la IA
 f10-knob-ai-components-about = Partes de la mente de los personajes
 
 f10-knob-ai-motion = Movimiento de la IA
-f10-knob-ai-motion-about = Movimiento de los personajes
+f10-knob-ai-motion-about = A qué distancia la gente se mueve con todo detalle
 
 f10-knob-ai-time-slices = Frecuencia de la IA
-f10-knob-ai-time-slices-about = Paso al que piensan los personajes nuevos: de 0,1 en Bajo a 0,04
+f10-knob-ai-time-slices-about = Cuántas veces piensa la gente nueva: de 10 a 25 por segundo
 
 f10-knob-audio-voices = Presupuesto de voces
-f10-knob-audio-voices-about = Sonidos reproducidos a la vez
+f10-knob-audio-voices-about = Cuántos sonidos suenan a la vez
 
 f10-knob-audio-ambisonics = Presupuesto de ambiente envolvente
-f10-knob-audio-ambisonics-about = Sonidos de ambiente envolvente a la vez
+f10-knob-audio-ambisonics-about = Cuánto sonido ambiente suena a la vez
 
 f10-knob-audio-groups = Grupos de entornos sonoros
-f10-knob-audio-groups-about = Grupos de sonidos que comparten un entorno
+f10-knob-audio-groups-about = Cuántos sonidos tienen el eco de su propio lugar
 
 f10-knob-audio-metrics = Detalle del entorno sonoro
-f10-knob-audio-metrics-about = Medición del entorno para el eco
+f10-knob-audio-metrics-about = Finura con que se calcula el eco de un lugar
 
 f10-knob-audio-slow-updates = Menos actualizaciones de sonido
-f10-knob-audio-slow-updates-about = Actualiza los sonidos con menos frecuencia
-
-f10-knob-people-density = Densidad de gente
-f10-knob-people-density-about = Gente en las calles
-
-f10-knob-traffic-density = Densidad de tráfico
-f10-knob-traffic-density-about = Vehículos en las carreteras
+f10-knob-audio-slow-updates-about = Los sonidos siguen a su origen con menos frecuencia
 
 f10-knob-physics = Física
-f10-knob-physics-about = Bajo es una física más barata; los demás niveles son iguales
-f10-knob-physics-risk = Experimental; Bajo puede cambiar cómo se mueven las cosas
+f10-knob-physics-about = Bajo y Medio son más simples; la imagen no cambia
+f10-knob-physics-risk = Por debajo de Alto las cosas pueden moverse distinto
 
 f10-knob-anisotropic-filtering = Filtrado anisotrópico
-f10-knob-anisotropic-filtering-about = Nitidez de las texturas vistas en ángulo
+f10-knob-anisotropic-filtering-about = Nitidez de calles y paredes vistas de lado
 
-f10-knob-desired-fps = Fotogramas por segundo deseados
-f10-knob-desired-fps-about = Los fotogramas por segundo a los que el juego debería aspirar
-
-f10-knob-overall-quality = Calidad general
-f10-knob-overall-quality-about = Un solo control para todos los gráficos
-
-f10-knob-fsr-sharpening = Nitidez de FSR
-f10-knob-fsr-sharpening-about = Enfoque después del FSR del juego
+f10-knob-fsr-sharpening = Nitidez de FSR 4
+f10-knob-fsr-sharpening-about = Nitidez que FSR 4 añade a su imagen; 1 es la más fuerte
 
 f10-knob-fur = Pelaje
-f10-knob-fur-about = Calidad del pelaje; el juego solo comprueba Alto
+f10-knob-fur-about = Cuán espeso se ve el pelaje
 
 f10-knob-people-textures = Texturas de personas
 f10-knob-people-textures-about = Tamaño máximo de las texturas de las personas
 
 f10-knob-people-prop-textures = Texturas de objetos de personas
-f10-knob-people-prop-textures-about = Tamaño máximo de las texturas de lo que las personas visten y llevan
+f10-knob-people-prop-textures-about = Nitidez de lo que la gente lleva
 
 f10-knob-rt-moving-things = Sombras RT en movimiento
-f10-knob-rt-moving-things-about = Cosas en movimiento en las sombras RT de lámparas; el RT sigue activo
-
-f10-knob-scene-scale = Escala de la escena
-f10-knob-scene-scale-about = Ambos lados de la escena por este valor; menos es más rápido
-f10-knob-scene-scale-risk = Experimental; solo con Upscaler desactivado, escala por encima
+f10-knob-rt-moving-things-about = Cosas en movimiento en las sombras RT de lámparas, de noche; el RT sigue activo
 
 f10-knob-long-shadows = Sombras largas
 f10-knob-long-shadows-about = Sombras que llegan más lejos
 
 f10-knob-sharpening-strength = Fuerza de la nitidez
-f10-knob-sharpening-strength-about = Lo fuerte que es el enfoque
+f10-knob-sharpening-strength-about = Fuerza de la nitidez del juego, de 0 a 1
 
 f10-knob-map-smoothing = Suavizado de bordes del mapa
 f10-knob-map-smoothing-about = Suavizado de bordes (MSAA) del mapa
@@ -635,6 +614,8 @@ f10-knob-graphics-card-about = La tarjeta con la que dibuja el juego
 f10-knob-monitor = Monitor
 f10-knob-monitor-about = El monitor en el que se muestra el juego
 
+hud-real = FPS reales
+hud-displayed = mostrados
 hud-low = 1% low
 hud-compiling = Compilando shaders
 hud-left = quedan { $count }
@@ -644,3 +625,172 @@ hud-loading = Cargando
 hud-recording = Grabando fotogramas
 hud-saved = Registro de fotogramas guardado
 hud-not-saved = Registro de fotogramas no escrito: el registro dice por qué
+hud-unlocked = Logro desbloqueado
+hud-found = { $count ->
+    [one] { $count } logro encontrado en tu partida
+   *[other] { $count } logros encontrados en tu partida
+}
+
+achievement-grade-platinum = Platino
+achievement-grade-gold = Oro
+achievement-grade-silver = Plata
+achievement-grade-bronze = Bronce
+achievement-hidden = Logro oculto
+achievement-hidden-about = Se verá cuando lo desbloquees
+
+f10-achievements-show = Mostrar los logros ocultos
+f10-achievements-show-about = También los nombres de los ocultos sin desbloquear y qué hacer para conseguirlos
+f10-achievements-show-ask = Cuentan partes de la historia antes de que las juegues. Pulsa otra vez para mostrarlos
+f10-achievements-cover = Tapar los logros ocultos
+f10-achievements-cover-about = Vuelve a tapar los nombres de los que faltan por desbloquear y qué hacer para conseguirlos
+f10-achievements-count = { $unlocked } de { $all } desbloqueados · { $score } de { $most } G
+f10-achievements-not-kept = Los logros no se guardan ahora: el registro dice por qué
+f10-achievement-unlocked = Desbloqueado el { $day }
+f10-achievement-found = En la partida el { $day }
+f10-achievement-locked = Bloqueado
+
+## The game's achievements: the names are the game's own ones, what to do is in our words
+
+achievement-1000 = ¡El vicio tiene un precio!
+achievement-1000-about = Desbloquea todos los demás
+achievement-1 = Just Like Paradise
+achievement-1-about = Termina la misión «Día de pesca»
+achievement-2 = El paraíso perdido
+achievement-2-about = Termina el capítulo 1 de la historia
+achievement-3 = T***s, culos y dinero de las drogas
+achievement-3-about = Termina el capítulo 2 de la historia
+achievement-4 = ¡Vice City, baby!
+achievement-4-about = Termina el capítulo 3 de la historia
+achievement-5 = En la cima del mundo, mamá
+achievement-5-about = Termina el capítulo 4 de la historia
+achievement-6 = Hay que saber cuándo dejarlo
+achievement-6-about = Termina la última misión de la historia
+achievement-7 = ¿Confías en mí?
+achievement-7-about = Termina la misión «Desayuno turbulento»
+achievement-8 = La banca no siempre gana
+achievement-8-about = Termina la misión «El golpe del cártel»
+achievement-9 = Cosas de casa
+achievement-9-about = Termina la misión «Cosas de críos»
+achievement-10 = Dwn nadie
+achievement-10-about = Termina la misión «Cabezas de cartel»
+achievement-11 = Un golpe de altos vuelos
+achievement-11-about = Termina la misión «Robo en el AIVC»
+achievement-12 = Tormenta de nieve
+achievement-12-about = Termina la misión «Operación Bestia Gloriosa»
+achievement-13 = A Long Road
+achievement-13-about = Llega al 100 % de progreso
+achievement-14 = Cunning Stunts
+achievement-14-about = Haz 250 acrobacias
+achievement-15 = Quien mucho abarca…
+achievement-15-about = Prueba los 9 tipos de actividades
+achievement-16 = Puntería fina
+achievement-16-about = Gana 42 medallas de oro en los campos de tiro
+achievement-17 = Top Fun
+achievement-17-about = Gana una carrera de drones en cada uno de los 14 lugares
+achievement-18 = Gana pasta, no kudos
+achievement-18-about = Gana 20 carreras distintas
+achievement-19 = Muérdeme el anzuelo
+achievement-19-about = Vence a Cal en un desafío de pesca
+achievement-20 = Toquetea la palanca
+achievement-20-about = Termina uno de los videojuegos arcade
+achievement-21 = Camino a la rehabilitación
+achievement-21-about = Termina la última misión de Andy
+achievement-22 = No fue un accidente de navegación
+achievement-22-about = Termina la última misión de Kenton
+achievement-23 = A solas por el asfalto
+achievement-23-about = Termina la última misión de Billy
+achievement-24 = Extraños y locos
+achievement-24-about = Termina 8 series de misiones de extraños
+achievement-25 = Oferta y demanda
+achievement-25-about = Termina la última misión de Randy
+achievement-26 = Spin On This!
+achievement-26-about = Termina la última misión de Tyrone
+achievement-27 = Actitud mental positiva
+achievement-27-about = Medita en todos los lugares de meditación
+achievement-28 = Caza mayor
+achievement-28-about = Caza un animal único para Bret
+achievement-29 = No me toques la baraja
+achievement-29-about = Completa 3 colecciones de cromos
+achievement-30 = ¡WAiNKea!
+achievement-30-about = Usa WAiNK en 100 lugares
+achievement-31 = Una cosa más
+achievement-31-about = Completa 50 desafíos
+achievement-32 = Hot Together
+achievement-32-about = Pierde 4 estrellas de búsqueda junto a tu pareja
+achievement-33 = Terapia de cheque
+achievement-33-about = Atraca 3 tiendas seguidas con la policía detrás, junto a tu pareja
+achievement-34 = Whip It Good
+achievement-34-about = Escanea 100 vehículos con WAiNK
+achievement-35 = En el blanco
+achievement-35-about = Acaba con 5 enemigos en una sola concentración de combate
+achievement-36 = Atrápame si puedes
+achievement-36-about = Despega con un avión de pasajeros robado en el aeropuerto
+achievement-37 = Al atanque
+achievement-37-about = Acaba con enemigos desde un tanque robado
+achievement-38 = De guante blanco
+achievement-38-about = Atraca una joyería sin que te vean
+achievement-39 = Pánico bancario
+achievement-39-about = Atraca 5 cámaras acorazadas y escapa
+achievement-40 = El típico golpe por sorpresa
+achievement-40-about = Atraca un furgón blindado y escapa
+achievement-41 = El estado de la diversión
+achievement-41-about = Explora toda Leonida
+achievement-42 = Control de plagas
+achievement-42-about = Atraca un negocio de cada una de las 9 bandas
+achievement-43 = Al principio…
+achievement-43-about = Tómate un cóctel en Ocean Beach
+achievement-44 = Pecado Capital
+achievement-44-about = Sal por el escaparate de un concesionario con el Banshee azul
+achievement-45 = ¿Unos bolos?
+achievement-45-about = Atraca el Kingpin Bowling y escapa
+achievement-46 = Plusmarca personal
+achievement-46-about = Sube al máximo la fuerza de Jason y de Lucia
+achievement-47 = Los actos pesan más que las palabras
+achievement-47-about = Haz 500 cosas que cambien tu perfil criminal
+achievement-48 = Mala suerte, supongo
+achievement-48-about = Repite el atraco del prólogo solo con Lucia y huye a pie
+achievement-49 = La verdad está ahí fuera
+achievement-49-about = Descubre qué aparece de noche en el campo
+achievement-50 = Pleno
+achievement-50-about = Da patadas a 10 peatones desde una moto en 60 segundos
+achievement-51 = Dinero nuevecito
+achievement-51-about = Blanquea 250 000 $
+achievement-52 = Date un capricho
+achievement-52-about = Gasta 100 000 $ en tiendas
+achievement-53 = Colección a resguardo
+achievement-53-about = Ten los 8 garajes
+achievement-54 = Siempre a tu disposición
+achievement-54-about = Registra 10 vehículos en Scooter Bros.
+
+## The launcher: the converted game files packed again
+
+launcher-repack-title = Mejora de los archivos del juego
+launcher-repack-intro = Los archivos del juego convertidos pasan a un formato más reciente, que puede reducir los tirones.
+launcher-repack-work = Conversión al formato más reciente
+launcher-repack-checking = Comprobación de los archivos: la última vez se cortó
+launcher-repack-reclaiming = Liberando espacio en disco
+launcher-repack-getting-ready = Preparando
+launcher-repack-done = { $done } de { $total } GB
+launcher-repack-time-left = Quedan unos { $minutes } min
+launcher-repack-time-soon = Calculando el tiempo restante
+launcher-why-button = ¿Por qué tarda tanto?
+launcher-why-title = Por qué tarda tanto
+launcher-repack-why-work = Las texturas y los datos del mundo, ya convertidos, se comprimen de nuevo en un formato que el procesador abre más rápido mientras juegas. Todo se abre, se comprime y se comprueba pieza por pieza: hasta unos 257 GB.
+launcher-repack-why-once = Ocurre solo una vez. Puedes parar, jugar y seguir después. Otros programas lo frenan; con más procesador, arriba, va más rápido.
+launcher-repack-keeps = Puedes parar en cualquier momento. Lo hecho se conserva, y puedes jugar antes de que termine.
+launcher-repack-offer = Los archivos del juego convertidos pueden pasar a un formato más reciente, que puede reducir los tirones. Tarda unos { $minutes } min.
+launcher-repack-button = Mejorar archivos
+launcher-repack-confirm = Hacen falta unos { $needed } GB libres, y los archivos crecen unos { $grows } GB. Puedes parar en cualquier momento y jugar antes de que termine.
+launcher-repack-start = Empezar
+launcher-repack-short = Los archivos del juego convertidos pueden pasar a un formato más reciente, pero hacen falta unos { $needed } GB libres. Su disco tiene { $free } GB.
+launcher-repack-finished = Los archivos del juego están en el formato más reciente.
+launcher-repack-stopped = Lo hecho se conserva, y puedes jugar. El botón de abajo continúa con el resto.
+
+## The launcher: why "Low video memory" is on or off
+
+launcher-low-memory-on = Activado: esta tarjeta tiene { $size } GB.
+launcher-low-memory-off = Desactivado: esta tarjeta tiene { $size } GB.
+launcher-low-memory-large = Esta tarjeta tiene { $size } GB. Con más de 8 GB está desactivado en el primer inicio.
+launcher-low-memory-small = Esta tarjeta tiene { $size } GB. Con 8 GB o menos está activado en el primer inicio, salvo si los gráficos están integrados en el procesador.
+launcher-low-memory-open = El próximo inicio del juego lo activa si la tarjeta tiene 8 GB o menos. Esta tarjeta tiene { $size } GB.
+launcher-low-memory-unknown = No se pudo leer la memoria de la tarjeta gráfica.

@@ -21,6 +21,17 @@ fn the_users_number_is_kept_within_the_processors() {
     }
 }
 
+/// A phase that is held to the user's number has the threads for a larger one.
+#[test]
+fn a_held_phase_starts_its_automatic_threads_and_more_when_asked() {
+    for phase in [Phase::Own, Phase::Pipelines] {
+        assert_eq!(started(phase, 16, Some(4), false), 4);
+        assert_eq!(started(phase, 16, Some(4), true), count(phase, 16, None));
+        assert_eq!(started(phase, 8, Some(8), true), 8);
+        assert_eq!(started(phase, 8, None, true), count(phase, 8, None));
+    }
+}
+
 #[test]
 fn there_is_always_a_worker_and_more_never_gives_fewer() {
     for phase in [Phase::Own, Phase::Pipelines] {

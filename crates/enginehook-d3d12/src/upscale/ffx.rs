@@ -21,7 +21,7 @@ use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
 use enginehook_contract::refusal::Refusal;
-use windows::Win32::Foundation::HMODULE;
+use windows::Win32::Foundation::{FreeLibrary, HMODULE};
 use windows::Win32::Graphics::Direct3D12::ID3D12Device;
 use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetProcAddress, LoadLibraryW};
 use windows::core::{Interface, PCSTR, PCWSTR};
@@ -163,7 +163,8 @@ type CreateFn = unsafe extern "C" fn(*mut usize, *mut Header, *const c_void) -> 
 type DestroyFn = unsafe extern "C" fn(*mut usize, *const c_void) -> u32;
 type CallFn = unsafe extern "C" fn(*mut usize, *mut Header) -> u32;
 
-/// The loaded SDK: the two modules (never unloaded) and the four entries.
+/// The loaded SDK: the two modules and the four entries. They stay loaded for
+/// the process but on a card without FSR 4 ([`Sdk::unload`]).
 pub struct Sdk {
     create: CreateFn,
     destroy: DestroyFn,
@@ -175,6 +176,8 @@ pub struct Sdk {
     pub upscaler: PathBuf,
     /// The effect DLL's file version (`a.b.c.d`), when it carries one.
     pub upscaler_version: Option<String>,
+    /// The loader's module base (its `HMODULE`).
+    loader_base: usize,
     /// The effect DLL's module base (its `HMODULE`).
     pub upscaler_base: usize,
     /// The effect DLL file's BLAKE3 (hex): which build runs.
@@ -221,8 +224,8 @@ fn wide(path: &Path) -> Vec<u16> {
 
 fn load(path: &Path, missing: Refusal) -> Result<HMODULE, Refusal> {
     let name = wide(path);
-    // SAFETY: a NUL-terminated wide path; the module stays loaded for the
-    // process (never freed: the SDK's contexts live in it).
+    // SAFETY: a NUL-terminated wide path; the module stays loaded while the
+    // SDK's contexts live in it ([`Sdk::unload`]).
     unsafe { LoadLibraryW(PCWSTR(name.as_ptr())) }.map_err(|_| missing)
 }
 
@@ -336,12 +339,31 @@ impl Sdk {
                 dispatch: std::mem::transmute::<Entry, CallFn>(dispatch),
                 query: std::mem::transmute::<Entry, CallFn>(query),
                 upscaler_version: file_version(&upscaler_path),
+                loader_base: loader.0 as usize,
                 upscaler_base: upscaler.0 as usize,
                 upscaler_blake3,
                 origin,
                 loader: loader_path,
                 upscaler: upscaler_path,
             })
+        }
+    }
+
+    /// Unloads the two DLLs: nothing of the shipped upscaler stays for a card
+    /// that has no FSR 4. The user's own upscaler stays: the tool that took the
+    /// entries over may hold addresses in them.
+    ///
+    /// # Safety
+    /// No context of this SDK is live.
+    pub unsafe fn unload(self) {
+        if self.origin.is_own() {
+            return;
+        }
+        for base in [self.loader_base, self.upscaler_base] {
+            // SAFETY: a module `load` loaded once; nothing of it is called after.
+            if let Err(error) = unsafe { FreeLibrary(HMODULE(base as *mut c_void)) } {
+                tracing::warn!(%error, "upscale: a FidelityFX DLL was not unloaded");
+            }
         }
     }
 
@@ -400,8 +422,11 @@ impl Sdk {
     }
 
     /// The upscale provider versions the SDK offers on `device`
-    /// (`ffxQueryDescGetVersions`, no context), newest first.
-    pub fn versions(&self, device: &ID3D12Device) -> Vec<Provider> {
+    /// (`ffxQueryDescGetVersions`, no context), newest first: those of the DLL
+    /// whose device check accepts and the driver's own, the ones a create without
+    /// a version override chooses from (SDK `ffx_provider.h`, `GetProvider` and
+    /// `GetProviderVersions`). `Err`: the SDK's code, when it does not answer.
+    pub fn versions(&self, device: &ID3D12Device) -> Result<Vec<Provider>, u32> {
         let mut count = 0u64;
         let mut desc = GetVersions {
             header: Header { kind: QUERY_GET_VERSIONS, next: std::ptr::null_mut() },
@@ -412,18 +437,24 @@ impl Sdk {
             names: std::ptr::null_mut(),
         };
         // SAFETY: a count-only query of the documented layout.
-        if unsafe { (self.query)(std::ptr::null_mut(), (&raw mut desc).cast()) } != RETURN_OK || count == 0 {
-            return Vec::new();
+        let code = unsafe { (self.query)(std::ptr::null_mut(), (&raw mut desc).cast()) };
+        if code != RETURN_OK {
+            return Err(code);
+        }
+        if count == 0 {
+            return Ok(Vec::new());
         }
         let mut ids = vec![0u64; count as usize];
         let mut names = vec![std::ptr::null::<c_char>(); count as usize];
         desc.ids = ids.as_mut_ptr();
         desc.names = names.as_mut_ptr();
         // SAFETY: arrays of the capacity in `count`.
-        if unsafe { (self.query)(std::ptr::null_mut(), (&raw mut desc).cast()) } != RETURN_OK {
-            return Vec::new();
+        let code = unsafe { (self.query)(std::ptr::null_mut(), (&raw mut desc).cast()) };
+        if code != RETURN_OK {
+            return Err(code);
         }
-        ids.iter()
+        Ok(ids
+            .iter()
             .zip(&names)
             .take(count as usize)
             .map(|(&id, &name)| Provider {
@@ -431,7 +462,7 @@ impl Sdk {
                 // SAFETY: the SDK answers NUL-terminated static names.
                 name: if name.is_null() { String::new() } else { unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned() },
             })
-            .collect()
+            .collect())
     }
 
     /// `ffxQuery(context, desc)`.

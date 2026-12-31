@@ -40,19 +40,16 @@ tempfile.workspace = true
 enginehook-d3d12 = { workspace = true, features = ["test-vendor-ags"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_Ole", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_Memory", "Win32_Storage_FileSystem", "Win32_System_SystemInformation", "Win32_Security", "Win32_System_Threading", "Win32_System_Kernel", "Win32_System_Diagnostics_ToolHelp", "Win32_System_ProcessStatus", "Win32_System_WindowsProgramming", "Wdk_System_SystemServices", "Wdk_System_Threading", "Wdk_System_SystemInformation","Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_Ole", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_Memory", "Win32_Storage_FileSystem", "Win32_System_SystemInformation", "Win32_Security", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_System_Threading", "Win32_System_Kernel", "Win32_System_Diagnostics_ToolHelp", "Win32_System_ProcessStatus", "Win32_System_WindowsProgramming", "Wdk_System_SystemServices", "Wdk_System_Threading", "Wdk_System_SystemInformation","Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 [features]
-# The build flavour (docs/building.md, "Build flavours"). None: the standard
-# one, plain D3D12 on AMD cards. `amd`: the device through AMD GPU Services and
-# its shader intrinsics, with `amd_ags_x64.dll`. Each has its own shader stores.
-amd = ["enginehook-adapter/amd", "enginehook-d3d12/amd"]
-# The NVIDIA flavour, experimental: the standard one with that GPU's
-# facts (`enginehook-d3d12` `gpu_build.rs`). Never together with `amd`.
-nvidia = ["enginehook-adapter/nvidia", "enginehook-d3d12/nvidia"]
-# The Intel flavour, experimental, for Arc B (Xe2) and newer: as the NVIDIA one,
-# with that GPU's facts. Never together with `amd` or `nvidia`.
+# One program for every card it knows: it recognises the card when it starts
+# (docs/building.md, "One program for every card"). `intel` lets Intel's cards of
+# the Arc B series and newer in too, experimental; without it they are refused.
 intel = ["enginehook-adapter/intel", "enginehook-d3d12/intel"]
+# Diagnostic build: an AMD card runs without AGS on Windows too, as under Wine.
+# Never the product.
+amd-plain = ["enginehook-adapter/amd-plain", "enginehook-d3d12/amd-plain"]
 diagnostics = [
     "enginehook-host/diagnostics",
     "enginehook-hle/diagnostics",

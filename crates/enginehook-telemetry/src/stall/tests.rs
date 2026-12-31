@@ -1,35 +1,66 @@
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+use windows_sys::Win32::System::Threading::{CreateEventW, GetCurrentThreadId, INFINITE, SetEvent, WaitForSingleObject};
 
 use super::*;
 use crate::perf::Heartbeat;
 
-/// The function a stalled thread sleeps in: the watchdog must name it.
+/// `KTHREAD_STATE` of a thread that waits.
+const WAITING: u32 = 5;
+
+/// The function a stalled thread waits in: the watchdog must name it.
 #[inline(never)]
-fn stall_marker(ms: u64) {
-    std::thread::sleep(Duration::from_millis(ms));
-    std::hint::black_box(ms);
+fn stall_marker(wake: HANDLE) {
+    // SAFETY: the live event of a [`Sleeper`].
+    let woken = unsafe { WaitForSingleObject(wake, INFINITE) };
+    assert_eq!(std::hint::black_box(woken), 0);
 }
 
-/// A thread that sleeps `ms` inside [`stall_marker`]; answers its OS id
-/// once it is inside, and the flag it raises when it returns.
-fn sleeper(ms: u64) -> (u32, Arc<AtomicBool>, std::thread::JoinHandle<()>) {
-    let tid = Arc::new(AtomicU32::new(0));
-    let done = Arc::new(AtomicBool::new(false));
-    let (t, d) = (tid.clone(), done.clone());
-    let join = std::thread::spawn(move || {
-        // SAFETY: no arguments.
-        t.store(unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() }, Ordering::Release);
-        stall_marker(ms);
-        d.store(true, Ordering::Release);
-    });
-    while tid.load(Ordering::Acquire) == 0 {
-        std::thread::yield_now();
+/// A thread that waits inside [`stall_marker`] until this drops: for no time
+/// of its own, or a busy PC gives it back before anybody looked at it.
+struct Sleeper {
+    tid: u32,
+    wake: usize,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Sleeper {
+    /// Answers once the thread is seen waiting there.
+    fn new() -> Self {
+        // SAFETY: an event of our own without a name.
+        let wake = unsafe { CreateEventW(std::ptr::null(), 0, 0, std::ptr::null()) } as usize;
+        assert_ne!(wake, 0);
+        let (tell, told) = std::sync::mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            // SAFETY: no arguments.
+            tell.send(unsafe { GetCurrentThreadId() }).unwrap();
+            stall_marker(wake as HANDLE);
+        });
+        let sleeper = Self { tid: told.recv().unwrap(), wake, thread: Some(thread) };
+        let mut sampler = Sampler::new();
+        while !sampler
+            .sample_of(&[sleeper.tid], 64)
+            .iter()
+            .any(|t| t.sched.is_some_and(|s| s.state == WAITING) && t.stack.frames.iter().any(|pc| in_marker(*pc)))
+        {
+            std::thread::yield_now();
+        }
+        sleeper
     }
-    // Let it reach the sleep.
-    std::thread::sleep(Duration::from_millis(30));
-    (tid.load(Ordering::Acquire), done, join)
+}
+
+impl Drop for Sleeper {
+    fn drop(&mut self) {
+        // SAFETY: our live event; closed when its one waiter has ended.
+        unsafe { SetEvent(self.wake as HANDLE) };
+        let ended = self.thread.take().map(|thread| thread.join());
+        // SAFETY: as above.
+        unsafe { CloseHandle(self.wake as HANDLE) };
+        assert!(matches!(ended, Some(Ok(()))) || std::thread::panicking());
+    }
 }
 
 fn in_marker(pc: usize) -> bool {
@@ -186,87 +217,149 @@ fn a_stall_line_tells_its_causes_apart() {
     assert!(causes.line(2).ends_with(" kernel-call-thread=7 for 240ms: ntdll.dll+0x1 < amdxc64.dll+0x2"), "{}", causes.line(2));
 }
 
+/// The hitch report names addresses beside the watchdog. The second one had no
+/// names: dbghelp refuses to open the same session again.
+#[test]
+fn every_reader_of_symbols_gets_them() {
+    for reader in ["first", "second"] {
+        let named = Places::new(|_| None).describe(stall_marker as *const () as usize, false);
+        assert!(named.contains("stall_marker"), "{reader}: {named}");
+    }
+}
+
 #[test]
 fn a_sleeping_thread_is_walked_into_its_function() {
-    let (tid, done, join) = sleeper(400);
-    let mut sampler = Sampler::new();
-    let stack = sampler.stack(tid, 24);
-    assert!(!done.load(Ordering::Acquire), "the thread was still asleep");
+    let sleeper = Sleeper::new();
+    let stack = Sampler::new().stack(sleeper.tid, 24);
     assert!(stack.frames.len() >= 3, "walk too short: {stack:?}");
     assert!(stack.frames.iter().any(|pc| in_marker(*pc)), "no frame in stall_marker: {stack:?}");
-    join.join().unwrap();
 }
 
 #[test]
 fn the_small_sample_takes_the_asked_threads_first_and_once() {
-    let (tid, done, join) = sleeper(400);
+    let sleeper = Sleeper::new();
+    let tid = sleeper.tid;
     let mut sampler = Sampler::new();
     let began = std::time::Instant::now();
     let few = sampler.sample_of(&[0, tid, tid, u32::MAX - 3], 64);
     let took = began.elapsed();
     assert_eq!(few.iter().map(|t| t.tid).collect::<Vec<_>>(), vec![tid], "not the id 0, not twice, not a thread that is gone");
     assert!(few[0].stack.frames.iter().any(|pc| in_marker(*pc)), "{:?}", few[0].stack);
-    assert_eq!(few[0].sched.map(|s| s.state), Some(5), "the scheduler record is read after the stack");
+    // The scheduler record is read after the stack: resumed, the thread waits
+    // again as soon as it gets a processor, and is ready until then.
+    assert!(few[0].sched.is_some_and(|s| matches!(s.state, 1..=3 | WAITING | 7)), "{:?}", few[0].sched);
     println!("small sample of one thread: {:.2} ms", took.as_secs_f64() * 1e3);
     let all = sampler.sample(8, &[tid]);
     assert_eq!(all[0].tid, tid, "a pass starts with the asked threads");
     assert_eq!(all.iter().filter(|t| t.tid == tid).count(), 1);
     assert!(all.len() > 1, "and goes on with the others");
-    assert!(!done.load(Ordering::Acquire), "the thread was still asleep");
-    join.join().unwrap();
 }
 
+/// Two threads that take each other's stack: without the lock around a
+/// suspension both end up suspended, at once and for good.
+#[test]
+fn two_samplers_do_not_suspend_each_other() {
+    let meet = std::sync::Barrier::new(2);
+    let ids = [std::sync::atomic::AtomicU32::new(0), std::sync::atomic::AtomicU32::new(0)];
+    std::thread::scope(|scope| {
+        for me in 0..2 {
+            let (meet, ids) = (&meet, &ids);
+            scope.spawn(move || {
+                // SAFETY: no arguments.
+                ids[me].store(unsafe { GetCurrentThreadId() }, Ordering::Release);
+                meet.wait();
+                let other = ids[1 - me].load(Ordering::Acquire);
+                let mut sampler = Sampler::new();
+                // A second is plenty: without the lock they stand still at once.
+                let began = std::time::Instant::now();
+                for _ in 0..2000 {
+                    if began.elapsed() > Duration::from_secs(1) {
+                        break;
+                    }
+                    sampler.stack(other, 4);
+                }
+                // Neither ends while the other still looks at it.
+                meet.wait();
+            });
+        }
+    });
+}
+
+/// What the watchdog wrote so far, for the heartbeat that decides by it.
+struct Written<'a>(&'a RefCell<String>);
+
+impl std::io::Write for Written<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.borrow_mut().push_str(std::str::from_utf8(bytes).expect("text"));
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The next frame comes when the rows of the stall are written, and the
+/// watchdog stops when its end is: no time of the test's own decides.
 #[test]
 fn the_watchdog_reports_the_stalled_function() {
-    let (tid, done, join) = sleeper(400);
-    let config = StallConfig { max_samples: 3, ..StallConfig::default() };
+    const SAMPLES: u32 = 3;
+    /// Readings of the heartbeat until the test gives up: a stall takes some 40.
+    const READINGS: u32 = 20_000;
+    let sleeper = Sleeper::new();
+    let tid = sleeper.tid;
+    let config = StallConfig { max_samples: SAMPLES, ..StallConfig::default() };
     let stop = AtomicBool::new(false);
-    let lines = Mutex::new(Vec::<String>::new());
-    let mut out = Vec::<u8>::new();
-    std::thread::scope(|scope| {
-        scope.spawn(|| {
-            let beat = || Heartbeat {
-                presents: if done.load(Ordering::Acquire) { 2 } else { 1 },
-                present_thread: tid,
-                begin_thread: tid,
-            };
-            let emit = |line: &str| lines.lock().unwrap().push(line.to_string());
-            watch(&config, &beat, &mut out, |_| None, &stop, &emit);
-        });
-        while !done.load(Ordering::Acquire) {
-            std::thread::sleep(Duration::from_millis(10));
+    let (text, lines) = (RefCell::new(String::new()), RefCell::new(Vec::<String>::new()));
+    let (presents, readings) = (Cell::new(1), Cell::new(0));
+    // Rows of one kind, of the stalled thread where a row has a thread.
+    let count = |kind: &str| {
+        let tid = tid.to_string();
+        text.borrow().lines().map(|l| l.split('\t').collect::<Vec<_>>()).filter(|r| r[0] == kind && (kind == "end" || r[5] == tid)).count() as u32
+    };
+    let beat = || {
+        readings.set(readings.get() + 1);
+        // A watchdog that a busy PC wakes too late for the small sample goes
+        // straight to the pass: then the next stall is the one looked at, the
+        // first whose end stands behind a small sample.
+        let whole = text.borrow().split_once("\nearly\t").is_some_and(|(_, after)| after.contains("\nend\t"));
+        if whole || readings.get() > READINGS {
+            stop.store(true, Ordering::Release);
         }
-        std::thread::sleep(Duration::from_millis(50));
-        stop.store(true, Ordering::Release);
-    });
-    join.join().unwrap();
-    let text = String::from_utf8(out).unwrap();
+        if whole || count("sample") == SAMPLES * (count("end") + 1) {
+            presents.set(presents.get() + 1);
+        }
+        Heartbeat { presents: presents.get(), present_thread: tid, begin_thread: tid }
+    };
+    watch(&config, &beat, &mut Written(&text), |_| None, &stop, &|line| lines.borrow_mut().push(line.to_string()));
+    drop(sleeper);
+
+    let text = text.into_inner();
     assert!(text.starts_with(HEADER), "{text}");
+    assert!(readings.get() <= READINGS, "no whole stall:\n{text}");
     let rows: Vec<Vec<&str>> = text.lines().skip(1).map(|l| l.split('\t').collect()).collect();
-    let tid_text = tid.to_string();
-    let mine: Vec<&Vec<&str>> = rows.iter().filter(|r| r[0] == "sample" && r[5] == tid_text).collect();
-    assert!(!mine.is_empty(), "no sample of the stalled thread:\n{text}");
+    assert!(rows.iter().all(|r| r[0] != "late"), "a stall is not a late frame:\n{text}");
+    let end = rows.iter().rfind(|r| r[0] == "end").expect("the stall's end");
+    let (stall, tid_text) = (end[1], tid.to_string());
+    let ms: f64 = end[4].parse().unwrap();
+    assert!(ms > 100.0, "duration {ms}");
+    let mine: Vec<&Vec<&str>> = rows.iter().filter(|r| r[0] == "sample" && r[1] == stall && r[5] == tid_text).collect();
+    assert_eq!(mine.len(), SAMPLES as usize, "{text}");
     assert_eq!(mine[0][6], "frame");
-    assert_eq!(mine[0][9], "waiting", "{:?}", mine[0]);
-    // `std::thread::sleep` waits on a high-resolution timer (a handle
-    // wait) or in `Sleep`, by Windows version.
-    assert!(matches!(mine[0][10], "UserRequest" | "DelayExecution"), "{:?}", mine[0]);
+    // Ready instead when it has not run since the small sample gave it back.
+    assert!(matches!((mine[0][9], mine[0][10]), ("waiting", "UserRequest") | ("ready" | "standby" | "running" | "deferred-ready", _)), "{:?}", mine[0]);
     assert!(mine[0][13].contains("stall_marker"), "the stalled function is not named: {}", mine[0][13]);
     assert!(mine.iter().skip(1).all(|r| r[13] == "="), "later samples repeat the same stack as `=`");
     let early: Vec<&Vec<&str>> = rows.iter().filter(|r| r[0] == "early" && r[5] == tid_text).collect();
-    // The frames after the stall never come here: the gap that follows gets its own.
-    assert!(!early.is_empty() && early[0][1] == "1", "a small sample of the frame thread before the pass:\n{text}");
+    assert_eq!((early.len(), early[0][1]), (1, "1"), "one small sample of the frame thread before the pass:\n{text}");
     assert!(early[0][13].contains("stall_marker"), "{}", early[0][13]);
     let (before, at): (f64, f64) = (early[0][4].parse().unwrap(), mine[0][4].parse().unwrap());
     assert!(before > 40.0 && before < at, "small sample at {before} ms, pass at {at} ms");
-    assert!(rows.iter().all(|r| r[0] != "late"), "a stall is not a late frame:\n{text}");
-    let end: Vec<&Vec<&str>> = rows.iter().filter(|r| r[0] == "end").collect();
-    assert_eq!(end.len(), 1, "{text}");
-    let ms: f64 = end[0][4].parse().unwrap();
-    assert!(ms > 100.0, "duration {ms}");
-    let lines = lines.lock().unwrap();
-    assert!(lines.iter().any(|l| l.starts_with("stall #1 ") && l.contains(&format!("frame-thread={tid}")) && l.contains("watchdog-late=")), "{lines:?}");
-    assert!(lines.iter().any(|l| l.starts_with("stall #1 before it, at ") && l.contains(&format!("[{tid} frame waiting"))), "{lines:?}");
+    let lines = lines.into_inner();
+    let told = |start: String, has: String| lines.iter().any(|l| l.starts_with(&start) && l.contains(&has));
+    assert!(told(format!("stall #{stall} "), format!("frame-thread={tid}")), "{lines:?}");
+    assert!(told(format!("stall #{stall} "), "watchdog-late=".into()), "{lines:?}");
+    assert!(told(format!("stall #{stall} before it, at "), format!("[{tid} frame ")), "{lines:?}");
 }
 
 #[test]

@@ -1,15 +1,13 @@
-//! Compiles the native shader replacements into the
-//! table the pipeline create embeds (`OUT_DIR/shader_replacements.bin`,
-//! decoded at boot by `src/pipeline/stage/replace.rs`).
-//!
-//! No source: the table is empty. A bad name, a duplicate key or a compile
-//! error fails the build by name; a source is never left out of the table.
+//! Compiles the backend's own shaders (`shaders/*.hlsl`) and hashes the sources
+//! the players' stores are kept under. A compile error fails the build by name.
+//! The title's shaders are none of these.
 //!
 //! Before that it gets the libraries of `build_vendor.rs`, the compiler
 //! `dxc.exe` among them, when `vendor/` does not have them.
 
-#[path = "build_replacements.rs"]
-mod table;
+/// The pinned `dxc.exe`.
+#[path = "build_dxc.rs"]
+mod compiler;
 
 /// The Microsoft and AMD libraries, and their download.
 #[path = "build_vendor.rs"]
@@ -28,13 +26,8 @@ use std::path::{Path, PathBuf};
 fn main() {
     let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"));
     let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
-    let dir = manifest.join("replacements");
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=build_replacements.rs");
-    // One that is not there would run this at every build.
-    if dir.exists() {
-        println!("cargo:rerun-if-changed={}", dir.display());
-    }
+    println!("cargo:rerun-if-changed=build_dxc.rs");
     println!("cargo:rerun-if-changed=../enginehook-cache/build_workspace.rs");
     println!("cargo:rerun-if-changed=build_vendor.rs");
     if let Err(error) = libraries() {
@@ -47,17 +40,13 @@ fn main() {
     workspace::export("AGILITY_TEST_DIR", "vendor/agility-sdk/pkg/build/native/bin/x64", &["D3D12Core.dll"]);
     // The AGS runtime the tests' AMD devices are made with (the product
     // loads it from its own directory, where the app's build script copies it).
-    if std::env::var_os("CARGO_FEATURE_AMD").is_some() {
-        workspace::ags();
-    }
+    workspace::ags();
     workspace::export("TITLE_TEST_DIR", "game/title", &["game_scarlett_master.exe", "XboxBvhBuilder.dll"]);
     // The capture build edits finished DXIL as text (`src/measure/capture/dxc.rs`).
     if std::env::var_os("CARGO_FEATURE_SHADER_CAPTURE").is_some() {
         workspace::export("DXC_DIR", "vendor/dxc/pkg/build/native/bin/x64", &["dxcompiler.dll"]);
     }
     let dxc = workspace::vendor().join("dxc/pkg/build/native/bin/x64/dxc.exe");
-    let bytes = build(&dxc, &dir, &out_dir).unwrap_or_else(|error| panic!("{error}"));
-    std::fs::write(out_dir.join("shader_replacements.bin"), bytes).expect("write the replacement table");
     own_shaders(&dxc, &manifest, &out_dir).unwrap_or_else(|error| panic!("{error}"));
 }
 
@@ -88,9 +77,41 @@ fn libraries() -> Result<(), String> {
     Ok(())
 }
 
+/// Sources that make to the byte what an earlier text of them made, each with
+/// the identity of that text: the hash of the sources now, the earlier one where
+/// the card goes through AGS, the earlier one elsewhere. The players' stores are
+/// kept under the earlier one, and a new one would have every PC make again what
+/// it has. The three programs of 3.2, one per maker, became one: their two
+/// identities differ because the text for AGS was left out of the other two.
+///
+/// A row says nothing of any other text: with the next change of its sources the
+/// hash is another one, the row no longer holds, and it can go. What a row states
+/// is held by `the_host_signatures_are_those_of_3_2` (`make/tests/derived_root.rs`)
+/// and `the_translator_is_told_what_3_2_told_it` (`stage/tests/translator.rs`).
+const SAME_OUTPUT: [[&str; 3]; 3] = [
+    // `stage/translator.rs` asks the card's facts where it read constants.
+    ["d6a67e6443ec5af603a3ef16a99226d7", "9d739e946f80589656a901a1e33f55ef", "9d739e946f80589656a901a1e33f55ef"],
+    // The same of our own translator, against our builds of 3.2, which were for
+    // NVIDIA's cards alone (`gpu_build::stores`). What 3.4 changed in it is where the
+    // points of a hit triangle are read: 31 of the game's ray tracing programs for
+    // three drivers, and 18 of them asked for such points, came out byte by byte alike.
+    ["e2daa02b51f75ba73e6eac549d3d96b6", "e2daa02b51f75ba73e6eac549d3d96b6", "5c043de7dbbe17381c7833937001cd3d"],
+    // The root signatures' derivation, likewise.
+    ["1b308b5b81141aac90d343a0e167f1bd", "e9db953de73575bd6779d03f7b65be14", "3334273bd0591540670575a421619375"],
+];
+
+/// Exports the identity of the sources hashed into `state` as `variable`, and
+/// the one for the cards that go through AGS as `variable` with `_AGS`.
+fn export_identity(variable: &str, state: [u64; 2]) {
+    let now = format!("{:016x}{:016x}", state[0], state[1]);
+    let [_, ags, others] = SAME_OUTPUT.into_iter().find(|row| row[0] == now).unwrap_or([&now; 3]);
+    println!("cargo:rustc-env={variable}={others}");
+    println!("cargo:rustc-env={variable}_AGS={ags}");
+}
+
 /// The code identities the caches are kept under (`src/pipeline/prepare/disk.rs`,
 /// `src/pipeline/prepare/precreate/derive.rs`): one environment variable per group of
-/// sources, the hash of their stripped text. Hashed here, not embedded with
+/// sources, the hash of their stripped text ([`export_identity`]). Hashed here, not embedded with
 /// `include_bytes!`: a comment edit then clears nothing, and no source text
 /// is in the product binary.
 fn source_hashes(manifest: &Path) {
@@ -112,12 +133,9 @@ fn source_hashes(manifest: &Path) {
             let path = manifest.join("src/pipeline").join(file);
             println!("cargo:rerun-if-changed={}", path.display());
             let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("source-hash: {}: {e}", path.display()));
-            // The `amd` flavour hashes the code it compiles; the other's
-            // identities differ through the translator's (its build script).
-            let text = if std::env::var_os("CARGO_FEATURE_AMD").is_some() { strip::amd_ags_form(&text) } else { text };
             strip::add_source(&mut state, file, &text);
         }
-        println!("cargo:rustc-env={variable}={:016x}{:016x}", state[0], state[1]);
+        export_identity(variable, state);
     }
     // The translator. What `enginehook-shader-tuning` does to single programs is
     // that crate's own to digest (`src/pipeline/stage/own_rows.rs`).
@@ -135,7 +153,7 @@ fn source_hashes(manifest: &Path) {
         let name = path.strip_prefix(crates).expect("a source of the crates").to_string_lossy().replace('\\', "/");
         strip::add_source(&mut state, &name, &text);
     }
-    println!("cargo:rustc-env=ENGINEHOOK_TRANSLATOR_SOURCE_HASH={:016x}{:016x}", state[0], state[1]);
+    export_identity("ENGINEHOOK_TRANSLATOR_SOURCE_HASH", state);
 }
 
 /// The Rust files under `dir` that the library is made of: not its tests, not
@@ -196,12 +214,12 @@ fn own_shaders(dxc: &Path, manifest: &Path, out_dir: &Path) -> Result<(), String
         let source = manifest.join(source);
         println!("cargo:rerun-if-changed={}", source.display());
         let out = out_dir.join(format!("{name}.dxil"));
-        let run = table::dxc_command(dxc)
+        let run = compiler::dxc_command(dxc)
             .args(["-T", model, "-E", entry, "-HV", "2021", "-O3", "-Qstrip_debug", "-Qstrip_reflect", "-Fo"])
             .arg(&out)
             .arg(&source)
             .output()
-            .map_err(|e| table::cannot_run(dxc, &e))?;
+            .map_err(|e| compiler::cannot_run(dxc, &e))?;
         if !run.status.success() {
             return Err(format!(
                 "backend-shader-compile: {} failed:\n{}{}",
@@ -212,29 +230,4 @@ fn own_shaders(dxc: &Path, manifest: &Path, out_dir: &Path) -> Result<(), String
         }
     }
     Ok(())
-}
-
-fn build(dxc: &Path, dir: &Path, out_dir: &Path) -> Result<Vec<u8>, String> {
-    // Every file in the folder, shared includes too: an edited include
-    // rebuilds the table.
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            println!("cargo:rerun-if-changed={}", entry.path().display());
-        }
-    }
-    let sources = table::sources(dir)?;
-    if sources.is_empty() {
-        return table::pack_pinned(Vec::new());
-    }
-    let mut entries = Vec::with_capacity(sources.len());
-    for (path, key, stage) in sources {
-        let out = out_dir.join(path.file_name().expect("a source file name")).with_extension("dxil");
-        let text = std::fs::read_to_string(&path).map_err(|e| format!("shader-replacement-compile: {}: {e}", path.display()))?;
-        let pins = table::pins(&text)?;
-        let dxil = table::compile(dxc, &path, stage, &out)?;
-        let second = text.contains(table::EXACT_STARTS).then_some(table::EXACT_STARTS);
-        let exact = second.map(|name| table::compile_form(dxc, &path, stage, &out, Some(name))).transpose()?;
-        entries.push((key, stage, pins, dxil, exact));
-    }
-    table::pack_forms(entries)
 }

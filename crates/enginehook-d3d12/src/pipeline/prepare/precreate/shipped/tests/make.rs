@@ -6,8 +6,8 @@ use enginehook_core::pipelines::Form;
 use super::*;
 use crate::pipeline::make::depth_bias;
 use crate::pipeline::prepare::precreate::shipped::format;
-use crate::pipeline::prepare::{disk, old_sets};
-use crate::pipeline::stage::{stage_key, stage_store};
+use crate::pipeline::prepare::{disk, marks, old_sets, preparation};
+use crate::pipeline::{Effects, prepare::folders, stage::stage_key};
 
 /// The logs of one PC.
 struct Runs {
@@ -18,10 +18,19 @@ struct Runs {
 impl Runs {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(folders::shaders(dir.path())).unwrap();
         old_sets::note_device(dir.path());
         let driver = Driver { card: "card".into(), version: 7, generation: "0a1b2c3d".into() };
-        let writer = Writer::open(&stage_store::folder(dir.path()), Some(&driver)).unwrap().0;
-        Self { dir, writer: Some(writer) }
+        let writer = Writer::open(&folders::store(dir.path()), Some(&driver)).unwrap().0;
+        let runs = Self { dir, writer: Some(writer) };
+        runs.mark(Effects::NONE).finish().unwrap();
+        runs
+    }
+
+    /// The mark of this build's preparation without `left_out`.
+    fn mark(&self, left_out: Effects) -> marks::Mark {
+        let adapter = disk::AdapterId { vendor: 0x1002, device: 1, subsys: 2, revision: 3, driver: 7 };
+        preparation::mark(&disk::library_dir(self.path()).unwrap(), &adapter, left_out)
     }
 
     fn list(&self, record: &Record) {
@@ -125,5 +134,32 @@ fn lists_that_cannot_be_judged_are_refused() {
         assert_eq!(refusal(&prepared(DEVICE, 1)), Some(NOT_PREPARED), "an older build's");
         let (vendor, ags, bits, radv, cut) = DEVICE;
         assert_eq!(refusal(&prepared((vendor, ags, bits, radv, !cut), 1)), Some(OTHER_DEVICE));
+    });
+}
+
+#[test]
+fn a_preparation_without_a_screen_effect_makes_no_list() {
+    with_test_device(DEVICE, || {
+        let (a, runs) = (root(4), Runs::new());
+        runs.list(&Record::Root(a.clone()));
+        runs.made(&compute(1, &a));
+        let runs = runs.closed();
+        let made = || make(TITLE, &[runs.path()]).map(|made| made.file);
+        let whole = made().unwrap();
+        for off in 0..4 {
+            runs.mark(Effects::from_bits(1 << off)).finish().unwrap();
+            assert_eq!(made().err(), Some(EFFECT_OFF), "effect {off}");
+        }
+        // Prepared again with every effect on; another build's preparation does not count.
+        runs.mark(Effects::NONE).finish().unwrap();
+        marks::Mark::of(&disk::library_dir(runs.path()).unwrap(), "card", 7, &"a".repeat(32), "left_out = 3\n").finish().unwrap();
+        assert_eq!(made().unwrap(), whole);
+        // A damaged mark, and none, say nothing of the effects.
+        let mark = runs.mark(Effects::NONE);
+        std::fs::write(mark.path(), b"damaged").unwrap();
+        assert_eq!(made().err(), Some(NOT_PREPARED));
+        assert!(mark.path().exists(), "the folder is only read");
+        mark.begin().unwrap();
+        assert_eq!(made().err(), Some(NOT_PREPARED));
     });
 }

@@ -194,7 +194,7 @@ impl Decoder {
                 let packed = super::bcpack::inflate_to_end(&mut self.inflate, source, &mut self.intermediate, read.destination_size as usize)?;
                 super::bcpack::unpack(bc, packed, destination(read))
             }
-            Codec::Lz4 => crate::dstorage::piece_store::lz4::decode_exact(source, destination(read)),
+            Codec::Lz4 => enginehook_cache::lz4::decode_exact(source, destination(read)),
         }
     }
 }

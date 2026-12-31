@@ -1,4 +1,5 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use enginehook_seam::sitetable::{Field, SiteTable};
 use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree};
@@ -158,8 +159,8 @@ fn a_draw_with_a_put_off_pipeline_is_never_left_out() {
         std::thread::scope(|s| {
             for _ in 0..4 {
                 s.spawn(|| {
-                    match rows.want(1, 1).unwrap() {
-                        Want::Coming => panic!("left out"),
+                    match rows.want(1, 1, true).unwrap() {
+                        Want::Coming | Want::Try | Want::Wait => panic!("left out"),
                         Want::Done => {}
                         Want::Make => {
                             if let Some(may_wait) = rows.begin(1) {
@@ -174,4 +175,52 @@ fn a_draw_with_a_put_off_pipeline_is_never_left_out() {
             }
         });
     }
+}
+
+/// The first draw with a pipeline the process holds runs its create; the other
+/// recorders wait for it, and the title's job finds nothing to do.
+#[test]
+fn the_first_draw_makes_a_held_pipeline_and_the_others_find_it() {
+    for _ in 0..200 {
+        let (rows, runs) = (Rows::default(), AtomicUsize::new(0));
+        rows.posted(1).unwrap();
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| {
+                    match rows.want(1, 1, true).unwrap() {
+                        Want::Try => {
+                            std::thread::yield_now();
+                            runs.fetch_add(1, Ordering::Release);
+                            rows.tried(1, false).unwrap();
+                        }
+                        // Long, so that a busy machine does not end it.
+                        Want::Wait => rows.wait_tried(1, Duration::from_secs(60)),
+                        // The job came first and runs it: left out, as the title does.
+                        Want::Coming => return,
+                        other => assert_eq!(other, Want::Done),
+                    }
+                    assert_eq!(runs.load(Ordering::Acquire), 1);
+                });
+            }
+            s.spawn(|| {
+                if let Some(may_wait) = rows.begin(1) {
+                    assert!(may_wait, "no draw came before it");
+                    runs.fetch_add(1, Ordering::Release);
+                    assert_eq!(rows.end(1, false), Ok(End::Over));
+                }
+            });
+        });
+    }
+}
+
+#[test]
+fn a_wait_for_a_try_ends_by_itself_and_only_once() {
+    let rows = Rows::default();
+    assert_eq!(rows.want(1, 1, true), Ok(Want::Try));
+    assert_eq!(rows.want(1, 1, true), Ok(Want::Wait));
+    rows.wait_tried(1, Duration::from_millis(1));
+    assert_eq!(rows.want(1, 1, true), Ok(Want::Coming), "no second draw waits for a slow one");
+    rows.tried(1, false).unwrap();
+    assert_eq!(rows.want(1, 1, true), Ok(Want::Done));
+    rows.wait_tried(1, Duration::from_secs(60));
 }

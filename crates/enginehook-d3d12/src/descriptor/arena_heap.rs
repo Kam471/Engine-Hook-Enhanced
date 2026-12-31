@@ -20,6 +20,8 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC};
 use windows::core::Interface;
 
+use crate::residency::Holds;
+
 /// R1+R2 are smaller than [`VIEW_LEAD`]: a view buffer would start before the heap.
 pub const SHAPE: &str = "regions-heap-shape";
 /// The device refused the heap in system memory (no other path).
@@ -274,7 +276,9 @@ pub fn make(device: &ID3D12Device, plan: &ArenaPlan) -> Result<ArenaHost, &'stat
     if let Some(video) = &video {
         // The shaders read it at every draw: the last memory to leave the card.
         let kept = video.heap.cast::<ID3D12Pageable>().is_ok_and(|heap| {
-            crate::residency::set_priority(device, &heap, D3D12_RESIDENCY_PRIORITY_HIGH).is_ok()
+            Holds::Arena
+                .priority(plan.video())
+                .is_some_and(|priority| crate::residency::set_priority(device, &heap, priority).is_ok())
         });
         if !kept {
             return Err(VIDEO);

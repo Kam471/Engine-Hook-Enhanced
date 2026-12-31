@@ -3,6 +3,8 @@
 
 use windows::Win32::Graphics::Direct3D12::D3D12_PIPELINE_STATE_FLAG_NONE;
 
+use std::path::PathBuf;
+
 use super::*;
 use crate::pipeline::prepare::precreate::list::{Compute, Root};
 
@@ -30,7 +32,7 @@ struct Cache(tempfile::TempDir);
 impl Cache {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join(LIST_KIND)).unwrap();
+        std::fs::create_dir_all(folders::lists(dir.path())).unwrap();
         Self(dir)
     }
 
@@ -39,11 +41,11 @@ impl Cache {
     }
 
     fn folder(&self) -> PathBuf {
-        stage_store::folder(self.root())
+        folders::store(self.root())
     }
 
     fn old(&self, name: &str) -> PathBuf {
-        old_folder(self.root()).join(name)
+        folders::lists(self.root()).join(name)
     }
 
     fn write(&self, name: &str, records: &[Record]) {

@@ -91,6 +91,14 @@ fn every_interface_has_the_headers_id_base_and_method_order() {
     );
     check!(h, IDStorageQueue1, IDStorageQueue1_Vtbl, "IDStorageQueue", IDStorageQueue_Vtbl, [EnqueueSetEvent]);
     check!(h, IDStorageQueue2, IDStorageQueue2_Vtbl, "IDStorageQueue1", IDStorageQueue1_Vtbl, [GetCompressionSupport]);
+    check!(
+        h, IDStorageCustomDecompressionQueue, IDStorageCustomDecompressionQueue_Vtbl, "IUnknown", IUnknown_Vtbl,
+        [GetEvent, GetRequests, SetRequestResults]
+    );
+    check!(
+        h, IDStorageCustomDecompressionQueue1, IDStorageCustomDecompressionQueue1_Vtbl,
+        "IDStorageCustomDecompressionQueue", IDStorageCustomDecompressionQueue_Vtbl, [GetRequests1]
+    );
 }
 
 #[test]
@@ -103,6 +111,9 @@ fn every_constant_is_the_headers() {
         ("DSTORAGE_MIN_QUEUE_CAPACITY", i64::from(MIN_CAPACITY)),
         ("DSTORAGE_MAX_QUEUE_CAPACITY", i64::from(MAX_CAPACITY)),
         ("DSTORAGE_COMPRESSION_FORMAT_GDEFLATE", FORMAT_GDEFLATE as i64),
+        ("DSTORAGE_CUSTOM_COMPRESSION_0", FORMAT_CPU as i64),
+        ("DSTORAGE_GET_REQUEST_FLAG_SELECT_CUSTOM", i64::from(SELECT_CUSTOM)),
+        ("DSTORAGE_CUSTOM_DECOMPRESSION_FLAG_DEST_IN_UPLOAD_HEAP", i64::from(DEST_IN_UPLOAD_HEAP)),
         ("DSTORAGE_COMMAND_TYPE_REQUEST", i64::from(COMMAND_REQUEST)),
         ("DSTORAGE_REQUEST_DESTINATION_BUFFER", DESTINATION_BUFFER as i64),
         ("DSTORAGE_REQUEST_DESTINATION_MULTIPLE_SUBRESOURCES_RANGE", DESTINATION_SUBRESOURCES_RANGE as i64),

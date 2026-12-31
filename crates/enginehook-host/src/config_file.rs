@@ -13,15 +13,15 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 
-use super::{Chosen, Config, FileConfig};
-use crate::policy;
+use super::{Chosen, Config, FileConfig, KEY, OLD_KEY};
+use crate::{layout, policy};
 
 /// A folder the settings file can name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Folder {
     Game,
     Data,
-    Cache,
+    GameData,
 }
 
 impl Folder {
@@ -30,7 +30,7 @@ impl Folder {
         match self {
             Folder::Game => "game_dir",
             Folder::Data => "data_dir",
-            Folder::Cache => "cache_dir",
+            Folder::GameData => "game_data_dir",
         }
     }
 }
@@ -41,7 +41,7 @@ impl Config {
         match folder {
             Folder::Game => &self.game_from,
             Folder::Data => &self.data_from,
-            Folder::Cache => &self.cache_from,
+            Folder::GameData => &self.game_data_from,
         }
     }
 
@@ -50,7 +50,7 @@ impl Config {
         match folder {
             Folder::Game => self.game(),
             Folder::Data => self.data_dir.clone(),
-            Folder::Cache => self.cache_dir.clone(),
+            Folder::GameData => self.game_data_dir.clone(),
         }
     }
 }
@@ -68,7 +68,9 @@ pub(super) fn set(config: &Config, folder: Folder, to: Option<&Path>, env: impl 
         Err(e) => return Err(e).with_context(|| format!("reading {}", file.display())),
     };
     let value = to.map(|to| value_for(to, base)).transpose()?;
-    let new = edit(&old, folder.key(), value.as_deref());
+    // The line of the earlier name is the one to change.
+    let named = if folder == Folder::GameData { renamed(&old, OLD_KEY, KEY) } else { old.clone() };
+    let new = edit(&named, folder.key(), value.as_deref());
     check_edit(&old, &new, folder, value.as_deref()).with_context(|| {
         format!("{} was left as it is. Write `{}` under [paths] in it yourself", file.display(), folder.key())
     })?;
@@ -98,6 +100,30 @@ pub(super) fn set(config: &Config, folder: Folder, to: Option<&Path>, env: impl 
     Ok(next)
 }
 
+/// [`Config::name_game_data`].
+pub(super) fn name_game_data(config: &Config) -> Result<bool> {
+    let Some(file) = &config.source else { return Ok(false) };
+    let old = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
+    let before: FileConfig = toml::from_str(&old)?;
+    if before.paths.cache_dir.is_none() {
+        return Ok(false);
+    }
+    let mut expected = before.paths;
+    let dir = expected.cache_dir.take();
+    let base = file.parent().context("the settings file's own folder")?;
+    // The default folder of before: a line that named it has nothing to say.
+    let new = if dir.as_ref().is_some_and(|dir| base.join(dir) == config.data_dir.join(layout::OLD_CACHE)) {
+        edit(&old, OLD_KEY, None)
+    } else {
+        expected.game_data_dir = dir;
+        renamed(&old, OLD_KEY, KEY)
+    };
+    ensure!(expected == toml::from_str::<FileConfig>(&new)?.paths, "the form of {} is not one this program can edit", file.display());
+    ensure!(!policy::in_game_folder(file, &config.game())?, "{} is in the game folder", file.display());
+    replace(file, &new)?;
+    Ok(true)
+}
+
 /// The text of the value: a folder beside the settings file is written
 /// relative to it, so that the whole folder can still be moved.
 fn value_for(to: &Path, base: &Path) -> Result<String> {
@@ -116,7 +142,7 @@ fn check_edit(old: &str, new: &str, folder: Folder, value: Option<&str>) -> Resu
     match folder {
         Folder::Game => expected.game_dir = value,
         Folder::Data => expected.data_dir = value,
-        Folder::Cache => expected.cache_dir = value,
+        Folder::GameData => (expected.game_data_dir, expected.cache_dir) = (value, None),
     }
     ensure!(expected == after.paths, "its form is not one this program can edit");
     Ok(())
@@ -126,6 +152,20 @@ fn replace(file: &Path, text: &str) -> Result<()> {
     // A link stays a link: its target is replaced.
     let target = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
     enginehook_contract::durable::save(&target, text).with_context(|| format!("writing {}", file.display()))
+}
+
+/// `text` with the key `from` under `[paths]` called `to`: its value and its
+/// comment stay.
+fn renamed(text: &str, from: &str, to: &str) -> String {
+    let mut inside = false;
+    let change = |line: &str| {
+        let bare = line.trim_start_matches('\u{feff}').trim();
+        if bare.starts_with('[') {
+            inside = is_paths_header(bare);
+        }
+        if inside && key_of(line) == Some(from) { line.replacen(from, to, 1) } else { line.to_owned() }
+    };
+    text.split_inclusive('\n').map(change).collect()
 }
 
 /// `text` with `key` under `[paths]` set to `value`, or without its line.

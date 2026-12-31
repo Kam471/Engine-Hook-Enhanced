@@ -1,7 +1,7 @@
 use super::*;
 
 fn entry(pack: u16, offset: u64, raw: u32, stored: u32, sum: u64) -> Entry {
-    Entry { pack, offset, stored_len: stored, raw_len: raw, kind: 1, checksum: sum }
+    Entry { pack, offset, stored_len: stored, raw_len: raw, kind: 1, checksum: sum, owner: enginehook_cache::Owner::NONE }
 }
 
 #[test]
@@ -48,14 +48,14 @@ fn a_synthetic_store_is_cataloged_read_only() {
     let identity = Identity { image_hash: "img".into(), producer: "p".into(), producer_version: "1".into() };
     let key = |n: u8| Key::from_content([n; 16]);
     {
-        let store = AssetStore::open_write(root.path(), "assets", &identity).unwrap();
+        let store = AssetStore::open_write(root.path(), "textures", &identity).unwrap();
         // Keys 1 and 2 hold identical payloads, key 3 another.
         store.put_wait(key(1), 1, 100, vec![7; 40]).unwrap();
         store.put_wait(key(2), 1, 100, vec![7; 40]).unwrap();
         store.put_wait(key(3), 1, 100, vec![9; 30]).unwrap();
         store.finish().unwrap();
     }
-    let assets = root.path().join("assets");
+    let assets = root.path().join("textures");
     let before: Vec<_> = ["store.data", "store.manifest"].iter().map(|n| std::fs::read(assets.join(n)).unwrap()).collect();
     let title = tempfile::tempdir().unwrap();
     let opts = Options { threads: 2, percent: 0, dll_dir: PathBuf::new() };

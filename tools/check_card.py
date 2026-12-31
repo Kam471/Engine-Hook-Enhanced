@@ -11,9 +11,11 @@ Tests, examples and benches take their device from `enginehook-test-card`:
   feature `test-card` anywhere the product could get it.
 
 It also keeps the makers of cards in one place (docs/building.md, "A maker in
-one place"): `gpu_build::NVIDIA`, `gpu_build::INTEL` and their cargo features
-are refused outside `MAKERS` and the test files. The code asks `gpu_build.rs`
-a named fact of the card instead.
+one place"): the columns of `gpu_build.rs` (`AMD_AGS`, `AMD_PLAIN`, `NVIDIA`,
+`INTEL`), the cargo features of a maker, and a question for the card's name or
+vendor (`card().name ==`) are refused outside `MAKERS`, the test files and the
+test modules. One program runs on every card: the code asks `gpu_build.rs` a
+named fact of the card instead.
 
 A line that only reads facts, or asks for the card's permission itself, says so:
     // card-check: allow(<reason>)
@@ -60,21 +62,17 @@ PRODUCT = frozenset("""
 
 CARD = {"enginehook-d3d12"}
 
-# A maker of cards named in the code: the constant or the cargo feature.
-MAKER = re.compile(r'gpu_build::(?:\{[^}]*)?\b(?:NVIDIA|INTEL)\b|feature\s*=\s*"(?:nvidia|intel)"')
+# A maker of cards named in the code: a column of the facts, a cargo feature, or
+# the column's name or vendor compared.
+MAKER = re.compile(
+    r'gpu_build::(?:\{[^}]*)?\b(?:AMD_AGS|AMD_PLAIN|NVIDIA|INTEL)\b|feature\s*=\s*"(?:amd|amd-plain|nvidia|intel)"'
+    r"|\bcard\(\)\.(?:name|vendor|corner)\s*(?:[!=]=|\.(?:eq|ne|contains|starts_with)\b)|\bmatch\s+[\w:]*card\(\)\.(?:name|vendor|corner)\b"
+)
 TEST_FILE = re.compile(r"(?:^|/)tests?(?:_\w+)?\.rs$|_tests?\.rs$|/(?:tests|benches|examples)/")
-# Where a maker is named: the facts, the device opening, the modules only one
-# maker has (each names its feature once, there), and the choice of the
-# translator's driver. A new file here is reviewed.
+# Where a maker is named besides `gpu_build.rs`: the one place that recognises
+# the card. A new file here is reviewed.
 MAKERS = frozenset("""
-    crates/enginehook-d3d12/src/gpu_build.rs
-    crates/enginehook-d3d12/src/device.rs
-    crates/enginehook-d3d12/src/device_standard.rs
-    crates/enginehook-d3d12/src/device_start.rs
-    crates/enginehook-d3d12/src/card_probe.rs
-    crates/enginehook-d3d12/src/pipeline/prepare/compile_stack.rs
-    crates/enginehook-d3d12/src/pipeline/make/first_bind.rs
-    crates/enginehook-d3d12/src/pipeline/stage/translator.rs
+    crates/enginehook-d3d12/src/device/recognise.rs
 """.split())
 
 
@@ -103,8 +101,9 @@ def scan(path, text):
     if path.startswith(HELPER):
         return []
     makers = path in MAKERS or TEST_FILE.search(path)
-    module = TEST_MODULE.search(text) if path in PRODUCT else None
-    tests_from = text.count("\n", 0, module.start()) if module else (None if path in PRODUCT else 0)
+    module = TEST_MODULE.search(text)
+    module_at = text.count("\n", 0, module.start()) if module else None
+    tests_from = module_at if path in PRODUCT else 0
     hits = []
     for at, line in enumerate(text.splitlines()):
         bare = line.strip()
@@ -112,7 +111,7 @@ def scan(path, text):
             continue
         if MARKED.search(line):
             hits.append((at + 1, "card-mark", bare))
-        if not makers and MAKER.search(line):
+        if not makers and (module_at is None or at < module_at) and MAKER.search(line):
             hits.append((at + 1, "card-maker", bare))
         if tests_from is None or at < tests_from or bare.startswith("use "):
             continue
@@ -182,7 +181,7 @@ def main():
             print(f"{path}:{number}: [{kind}] {line[:140]}")
     if any(kind == "card-maker" for hits in found.values() for _, kind, _ in hits):
         print("\ncheck_card: a maker of cards is named outside gpu_build.rs. Ask a named fact of the card instead, "
-              "a constant there whose name says what the card does or needs; code only one maker needs goes in a "
+              "a field of `Card` whose name says what the card does or needs; code only one maker needs goes in a "
               "module of its own behind one call (docs/building.md).")
     if bad:
         print(f"\ncheck_card: {bad} fault(s). A test gets its device from enginehook_contract::test_card: "

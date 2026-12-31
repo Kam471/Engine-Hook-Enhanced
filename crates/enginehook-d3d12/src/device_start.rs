@@ -87,7 +87,6 @@ fn uses(device: &ID3D12Device) -> String {
 
 /// Whether `device` has atomics of 64 bits on typed views, which Intel's cards
 /// before the Arc B series lack. No answer is a no.
-#[cfg(feature = "intel")]
 pub(super) fn long_atomics(device: &ID3D12Device) -> bool {
     let options9: Option<D3D12_FEATURE_DATA_D3D12_OPTIONS9> = answer(device, D3D12_FEATURE_D3D12_OPTIONS9);
     options9.is_some_and(|o| o.AtomicInt64OnTypedResourceSupported.as_bool())
@@ -100,7 +99,6 @@ pub(super) fn long_atomics(device: &ID3D12Device) -> bool {
 /// wrote one would be refused at its pipeline. `background` is the driver
 /// making pipelines again while the title runs (the "D3D Background Thread"s).
 /// `heap` is the resource heap tier, 1 on an Arc A; `doubles` are none there.
-#[cfg(any(feature = "nvidia", feature = "intel"))]
 fn card(device: &ID3D12Device) -> String {
     let number = |answer: Option<u32>| answer.map_or_else(|| "?".to_owned(), |n| n.to_string());
     let options: Option<D3D12_FEATURE_DATA_D3D12_OPTIONS> = answer(device, D3D12_FEATURE_D3D12_OPTIONS);
@@ -118,9 +116,7 @@ fn card(device: &ID3D12Device) -> String {
         ("views", options19.map(|o| o.MaxViewDescriptorHeapSize)),
         ("samplers", options19.map(|o| o.MaxSamplerDescriptorHeapSize)),
         ("background", options6.map(|o| u32::from(o.BackgroundProcessingSupported.as_bool()))),
-        #[cfg(feature = "intel")]
         ("heap", options.map(|o| o.ResourceHeapTier.0 as u32)),
-        #[cfg(feature = "intel")]
         ("doubles", options.map(|o| u32::from(o.DoublePrecisionFloatShaderOps.as_bool()))),
     ]
     .map(|(name, answer)| format!("{name}:{}", number(answer)))
@@ -161,9 +157,10 @@ pub(super) fn device(device: &ID3D12Device) {
     sink::add_start_fact("descriptors", descriptors(device));
     sink::add_start_fact("uses", uses(device));
     sink::add_start_fact("tight_buffers", tight_buffers(device));
-    #[cfg(any(feature = "nvidia", feature = "intel"))]
-    sink::add_start_fact("card", card(device));
-    if crate::gpu_build::STAND_IN_TARGETS {
+    if crate::gpu_build::card().told {
+        sink::add_start_fact("card", card(device));
+    }
+    if !crate::gpu_build::card().stand_ins.is_empty() {
         sink::add_start_fact("formats_refused", crate::target_format::start_fact(device));
     }
     crate::wine::record();
@@ -185,18 +182,16 @@ mod tests {
     }
 
     /// The structure of each question is the one Windows expects.
-    #[cfg(any(feature = "nvidia", feature = "intel"))]
     #[test]
     fn the_card_facts_are_all_answered_on_warp() {
         let facts = super::card(&crate::texture::gpu_detile::tests::warp_device());
         let names: Vec<&str> = facts.split(',').map(|f| f.split(':').next().unwrap()).collect();
         let all = ["stencil_ref", "rt", "tiled", "gpu_upload", "tight", "views", "samplers", "background", "heap", "doubles"];
-        assert_eq!(names, all[..if cfg!(feature = "intel") { 10 } else { 8 }]);
+        assert_eq!(names, all);
         assert!(!facts.contains('?'), "{facts}");
     }
 
-    /// The same answer as the start line's, which every flavour asks for.
-    #[cfg(feature = "intel")]
+    /// The same answer as the start line's, which every card is asked for.
     #[test]
     fn the_atomics_an_older_intel_card_lacks_are_asked_as_the_start_line_asks() {
         let device = crate::texture::gpu_detile::tests::warp_device();

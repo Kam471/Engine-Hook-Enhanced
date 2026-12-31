@@ -37,7 +37,7 @@ pub const INTERFACE_MASK: &str = "sample-mask-interface";
 /// The effect database names no interface program.
 const NOT_FOUND: &str = "interface-programs-not-found";
 
-/// The vertex programs' source keys, beside the cache's folders.
+/// The vertex programs' source keys, beside the shader store.
 const FILE: &str = "interface-programs";
 /// The layout of [`FILE`], part of its tag.
 const LAYOUT: &str = "vertex-source-keys/1";
@@ -65,7 +65,8 @@ fn refused(shape: &'static str) -> Error {
 
 /// The programs' source keys: from the file, or from `read` and then kept.
 fn sources(root: &Path, stamp: &str, read: impl FnOnce() -> Option<Vec<Vec<u8>>>) -> Result<Vec<StageKey>> {
-    let path = root.join(FILE);
+    let folder = super::super::prepare::folders::shaders(root);
+    let path = folder.join(FILE);
     let tag = xxhash_rust::xxh3::xxh3_64(format!("{LAYOUT}; {stamp}").as_bytes());
     if let Sealed::Payload(bytes) = read_sealed(&path, tag).map_err(|_| refused("pipeline-cache-io"))?
         && let (keys, []) = bytes.as_chunks::<32>()
@@ -77,7 +78,7 @@ fn sources(root: &Path, stamp: &str, read: impl FnOnce() -> Option<Vec<Vec<u8>>>
     let mut keys: Vec<StageKey> = containers.iter().map(|bytes| crate::pipeline::stage::stage_key::source_key(bytes, super::super::PixelForm::PLAIN)).collect();
     keys.sort_unstable();
     keys.dedup();
-    std::fs::create_dir_all(root).map_err(|_| refused("pipeline-cache-io"))?;
+    std::fs::create_dir_all(folder).map_err(|_| refused("pipeline-cache-io"))?;
     write_sealed(&path, tag, keys.as_flattened()).map_err(|_| refused("pipeline-cache-io"))?;
     tracing::info!(vertices = keys.len(), "pipeline: interface programs read from the title's effects");
     Ok(keys)

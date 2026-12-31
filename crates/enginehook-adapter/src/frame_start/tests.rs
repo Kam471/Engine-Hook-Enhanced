@@ -116,10 +116,25 @@ fn the_hook_goes_on_with_the_titles_own() {
 fn the_scripts_are_told_the_cap_rounded_up() {
     use enginehook_settings::cap::{FpsCap, STEPS};
     use enginehook_settings::model::PresentMode;
-    let told = |cap: FpsCap| whole_fps(cap.period_ns(PresentMode::Vsync, None));
+    let told = |cap: FpsCap| cap.period_ns(PresentMode::Vsync, None).map(whole_fps);
     for fps in STEPS.into_iter().chain([20, 141, 500, 999, 1000]) {
-        assert_eq!(told(FpsCap::whole(fps)), fps);
+        assert_eq!(told(FpsCap::whole(fps)), Some(fps));
     }
-    assert_eq!((told(FpsCap::Fps(59_940)), told(FpsCap::Fps(71_991))), (60, 72));
-    assert_eq!((told(FpsCap::Uncapped), whole_fps(Some(1))), (1000, 1000));
+    assert_eq!((told(FpsCap::Fps(59_940)), told(FpsCap::Fps(71_991))), (Some(60), Some(72)));
+    assert_eq!((told(FpsCap::Uncapped), whole_fps(1)), (None, 1000));
+}
+
+#[test]
+fn without_a_cap_the_scripts_are_told_the_rate_the_game_runs_at() {
+    let run = |mean: f32, fps: f32, seconds: f32| (0..(fps * seconds) as u32).fold(mean, |mean, _| rate::next(mean, 1.0 / fps));
+    for (fps, told) in [(20.0, 60), (45.0, 60), (60.0, 60), (120.0, 120), (144.0, 144), (237.0, 237), (900.0, 900)] {
+        for before in [1.0 / 60.0, 1.0 / 400.0] {
+            assert_eq!(rate::told(run(before, fps, 12.0)), told, "{fps}");
+        }
+    }
+    assert_eq!(rate::told(0.0), 1000);
+    // A stall of three seconds is one long frame, forgotten after five seconds.
+    let after = rate::next(1.0 / 120.0, 3.0);
+    assert!(rate::told(after) >= 60);
+    assert!(rate::told(run(after, 120.0, 5.0)) >= 119);
 }

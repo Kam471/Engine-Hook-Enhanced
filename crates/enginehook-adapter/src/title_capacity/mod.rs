@@ -20,7 +20,8 @@
 //!   region): two reads of the configured count size the region and thread its
 //!   free list; both rows scale the count by the same factor. The allocator's
 //!   null hand-back (no slot left: its title callers write through it) stops
-//!   by name (`slots`).
+//!   by name (`slots`). A slot the title gives back is held until no list reads
+//!   it ([`given_back`]).
 //! - **Node arena** (128 KiB blocks of tables and per-draw data; each takes
 //!   4,096 slots of the placed heap): the three reads of the configured block
 //!   count become the count that fits, only in a flavour whose heap does not
@@ -29,12 +30,22 @@
 //!   parallel loop in flight): the pool maker asks the title configuration for
 //!   their number, once at boot. The row turns that call into a constant. With
 //!   no context free the title itself breaks, as before.
+//! - **Job pool** (304 bytes a job of the title's workers): only read, for the
+//!   measuring build's line (`jobs`).
+//! - **Job pools** (`capacity/object-pools`, [`pools`]): the jobs the title has
+//!   written down, and those somebody waits for. Full while much is loaded, the
+//!   title stops itself. Its own counts times four, asked for when it makes the
+//!   pools. The pools of vehicles' points and of loaded textures:
+//!   [`crate::title_pools`].
 //!
 //! No switch: the table is installed whole or refused.
 
 pub mod blocks;
+pub mod given_back;
 mod install;
+pub mod jobs;
 pub mod plan;
+pub mod pools;
 pub mod slots;
 pub mod stubs;
 #[cfg(test)]
@@ -54,6 +65,12 @@ pub const SEAM_LIST: &str = "capacity/instance-list";
 pub const SEAM_DESCRIPTORS: &str = "capacity/persistent-descriptors";
 /// The job batch contexts' seam.
 pub const SEAM_JOBS: &str = "capacity/job-contexts";
+
+/// The seam of the pools that jobs take a place in.
+pub const SEAM_POOLS: &str = "capacity/object-pools";
+
+/// The seam of the jobs' own pool.
+pub const SEAM_JOB_POOL: &str = "capacity/job-pool";
 
 /// The node arena blocks' seam.
 pub const SEAM_ARENA: &str = "capacity/node-arena";

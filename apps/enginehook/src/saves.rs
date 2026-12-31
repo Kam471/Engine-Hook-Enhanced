@@ -97,7 +97,7 @@ fn show(tree: &Path) {
 }
 
 pub(crate) fn run(action: Action) -> Result<()> {
-    let config = enginehook_host::data_folder::open_for(None)?;
+    let config = crate::moved::open_for(None)?;
     match action {
         Action::List => {
             let place = the_place(&config)?;

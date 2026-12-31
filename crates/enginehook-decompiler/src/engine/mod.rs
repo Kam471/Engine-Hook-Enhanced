@@ -211,8 +211,8 @@ pub fn write(p: &Clean, card: Card, samplers: &dyn Samplers, writer: &mut Writer
 }
 
 /// The text for a PC compiler of a clean program, bound as [`write`] binds its
-/// DXIL, and the samplers it reads of the slots the host books: what a
-/// replacement written by hand starts from.
+/// DXIL, and the samplers it reads of the slots the host books: to
+/// read, and to compile and compare off line. The product never runs it.
 pub fn text(p: &Clean, card: Card, samplers: &dyn Samplers) -> Result<(String, Vec<OwnSampler>), Stopped> {
     let layout = Layout { card, samplers, own: RefCell::default() };
     let text = crate::write::hlsl::pc(p, &layout, &card.options()).map_err(Refused::from)?;

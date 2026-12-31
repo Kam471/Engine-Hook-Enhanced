@@ -16,7 +16,7 @@ use windows::Win32::Graphics::Direct3D12::{
 use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
 
 use super::{
-    classify_gap, cpu_to_gpu, gap, interval, slot_free, ticks_to_ns, GapKind, Lane, SpanKind,
+    classify_gap, cpu_to_gpu, gap, interval, slot_free, ticks_to_ns, to_cpu_ns, GapKind, Lane, SpanKind,
     GPU_DIRECT_GAP_BOUNDARY, GPU_DIRECT_GAP_CPU_LATE, GPU_DIRECT_GAP_WAIT, GPU_ACCEL_BLAS, GPU_ACCEL_DECODE, GPU_ACCEL_REFIT, GPU_ACCEL_REHYDRATE, GPU_ACCEL_TLAS,
     GPU_COMPANION_COPY, GPU_COMPUTE, GPU_COMPUTE_SUBMITS, GPU_DIRECT_SUBMITS, GPU_COMPUTE_GAP, GPU_DIRECT, GPU_DIRECT_GAP, GPU_OTHER, GPU_READBACK_COPY,
     GPU_SPAN_LOST, GPU_UNTIMED, SLOTS, SPAN_SLOTS,
@@ -253,8 +253,16 @@ pub(super) fn drop_wait(waits: Option<usize>) {
 
 /// One read execute of `lane`, submitted for `frame`, folded into its
 /// per-frame span; a finished frame goes to `frame-times.tsv`. Only the
-/// direct and compute queues have per-frame rows.
-pub(super) fn frame_fold(lane: Lane, frequency: u64, span: &mut super::frame_span::FrameSpan, frame: u64, pair: Option<(u64, u64)>) {
+/// direct and compute queues have per-frame rows. The frequencies and the
+/// calibration are as for [`report_busy`].
+pub(super) fn frame_fold(
+    lane: Lane,
+    (frequency, cpu_frequency): (u64, u64),
+    calibration: (u64, u64),
+    span: &mut super::frame_span::FrameSpan,
+    frame: u64,
+    pair: Option<(u64, u64)>,
+) {
     use enginehook_telemetry::frame_times::{gpu, GpuFrame, GpuLane};
     let lane = match lane {
         Lane::Direct => GpuLane::Direct,
@@ -268,6 +276,7 @@ pub(super) fn frame_fold(lane: Lane, frequency: u64, span: &mut super::frame_spa
             span_ns: done.span.map(|ticks| ticks_to_ns(ticks, frequency)),
             busy_ns: ticks_to_ns(done.busy, frequency),
             untimed: done.untimed,
+            end_ns: done.end.and_then(|ticks| to_cpu_ns(ticks, calibration, frequency, cpu_frequency)),
         });
     }
 }
@@ -545,7 +554,7 @@ impl BracketTimer {
             }
             account(self.lane, self.frequency, &mut state.last_end, (begin, end), state.submitted[slot], state.waited[slot]);
             let frame = state.frames[slot];
-            frame_fold(self.lane, self.frequency, &mut state.span, frame, Some((begin, end)));
+            frame_fold(self.lane, (self.frequency, self.cpu_frequency), state.calibration, &mut state.span, frame, Some((begin, end)));
         }
     }
 }

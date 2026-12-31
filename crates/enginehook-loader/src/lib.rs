@@ -18,7 +18,7 @@ pub mod title_rows;
 
 #[cfg(windows)]
 pub use report::crash::{
-    locate, log_crash, log_crashes_to, note_title_output, report_crashes, report_unhandled,
+    locate, log_crash, log_crashes_to, note_code_mod, note_title_output, report_crashes, report_unhandled,
 };
 #[cfg(all(windows, feature = "diagnostics"))]
 pub use report::crash::save_on_crash;
@@ -32,6 +32,8 @@ pub use report::profile::profile_on_schedule;
 pub use report::sampler::sample_on_request;
 #[cfg(all(windows, feature = "telemetry"))]
 pub use report::sampler::roles::sample_roles_on_request;
+#[cfg(windows)]
+pub use report::faults::log_driver_faults;
 #[cfg(windows)]
 pub use report::stall_threads::register_stall_report;
 #[cfg(windows)]

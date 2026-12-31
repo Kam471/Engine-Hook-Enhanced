@@ -93,6 +93,8 @@ pub struct PoolStats {
     /// few surviving ranges keep from going back.
     pub sparse_blocks: u64,
     pub sparse_free_bytes: u64,
+    /// Free bytes in the blocks that hold at least one range.
+    pub part_free_bytes: u64,
 }
 
 impl<B> Pool<B> {
@@ -138,7 +140,10 @@ impl<B> Pool<B> {
             stats.used_bytes += used;
             if used == 0 {
                 stats.empty_blocks += 1;
-            } else if used < self.block_bytes / 4 {
+                continue;
+            }
+            stats.part_free_bytes += self.block_bytes - used;
+            if used < self.block_bytes / 4 {
                 stats.sparse_blocks += 1;
                 stats.sparse_free_bytes += self.block_bytes - used;
             }
@@ -314,9 +319,9 @@ impl<B: Clone> Pool<B> {
         Ok(())
     }
 
-    /// Takes one empty block out of the pool (the reserve's trim), the one
-    /// in the highest slot so low slots stay dense. A walk over the slots:
-    /// the reserve thread only, never an allocation.
+    /// Takes one empty block out of the pool (the reserve's trim, a request
+    /// Windows refused), the one in the highest slot so low slots stay dense.
+    /// A walk over the slots: never on an allocation's normal path.
     pub fn take_empty(&mut self) -> Option<B> {
         if self.empty == 0 {
             return None;

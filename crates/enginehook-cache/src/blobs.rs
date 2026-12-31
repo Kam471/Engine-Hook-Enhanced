@@ -25,6 +25,7 @@ use crate::generation::KindLock;
 use crate::index::{Entry, Index};
 use crate::manifest::{self, Identity};
 use crate::merge;
+use crate::owner::Owner;
 use crate::pack::{MAX_PACKS, pack_path};
 use crate::refusals::{CACHE_ENTRY_CORRUPT, CACHE_INDEX_CORRUPT, CACHE_IO, CACHE_KEY_RANGE};
 use crate::{Cache, Config, Key, WriterConfig, current_dir};
@@ -136,7 +137,7 @@ fn rebuild(dir: &Path) -> Result<(), Refusal> {
         let end = file.metadata().map_err(|_| CACHE_IO)?.len();
         walk(&mut file, end, |offset, id, stored| {
             let raw_len = (stored.len() - FRAME) as u32;
-            let entry = Entry { pack, offset, stored_len: stored.len() as u32, raw_len, kind: KIND, checksum: crate::checksum(stored) };
+            let entry = Entry { pack, offset, stored_len: stored.len() as u32, raw_len, kind: KIND, checksum: crate::checksum(stored), owner: Owner::NONE };
             entries.push((id.key(), entry));
         })
         .map_err(|_| CACHE_IO)?;
@@ -156,10 +157,7 @@ fn repair(root: &Path) -> Result<(), Refusal> {
     }
     let _lock = lock(root)?;
     merge::recover(&dir)?;
-    if !dir.join("packs").is_dir() {
-        return Ok(());
-    }
-    if !matches!(manifest::read_identity(&dir), Ok(Some(_))) {
+    if manifest::read_identity(&dir)?.is_none() {
         manifest::write_identity(&dir, &identity())?;
     }
     match Index::load(&dir.join("index.bin")) {

@@ -14,6 +14,9 @@ pub const MOST_KEYS: usize = 4;
 /// The wheel's two directions as key codes: Windows assigns neither.
 pub const WHEEL_UP: u8 = 0x0E;
 pub const WHEEL_DOWN: u8 = 0x0F;
+/// Enter with Alt held as one key, only for the program's own actions. Windows
+/// keeps the code for itself.
+pub const ALT_ENTER: u8 = 0x0A;
 /// The mouse that moves, for the pictures only: no key, and no action has it.
 pub const MOUSE_MOVES: u8 = 0x07;
 /// For the pictures only: this one stays empty, the one before it says it all.
@@ -235,6 +238,9 @@ pub enum When {
     /// While the key of [`Action::SwitchCharacter`] shows the choice of the
     /// character, at any [`Place`]. These keys do nothing else then.
     Choosing,
+    /// The program's own, at any time and in the title's window only. The
+    /// title never gets such a key, so no other action has it ([`own`]).
+    Program,
 }
 
 impl When {
@@ -242,7 +248,7 @@ impl When {
     #[must_use]
     pub fn only_in(self, place: Place) -> bool {
         match self {
-            When::Always | When::Fishing | When::Choosing => false,
+            When::Always | When::Fishing | When::Choosing | When::Program => false,
             When::OnFoot => place == Place::Foot,
             When::Riding => matches!(place, Place::Driver | Place::Passenger),
             When::Driving => place == Place::Driver,
@@ -257,7 +263,10 @@ impl When {
     }
 
     fn meets(self, other: When) -> bool {
-        (self == other && matches!(self, When::Always | When::Choosing)) || Place::ALL.iter().any(|&p| self.only_in(p) && other.only_in(p))
+        self == When::Program
+            || other == When::Program
+            || (self == other && matches!(self, When::Always | When::Choosing))
+            || Place::ALL.iter().any(|&p| self.only_in(p) && other.only_in(p))
     }
 }
 
@@ -374,12 +383,26 @@ actions! {
     PartnerBag Choosing "HandOverBag" [b'G'] "Hand over a bag" "With Change character held, next to your partner: the B button";
     PartnerAsk Choosing "AskPartner" [b'T'] "Ask your partner" "With Change character held: the A button, for what the game offers to ask";
     TakeWeapon Choosing "TakeWeapon" [b'C'] "Take your partner's weapon" "With Change character held, next to your partner: LB, only for this";
+    SettingsMenu Program "SettingsMenu" [0x79] "Settings menu" "Opens and closes EngineHook's settings in the game. Without a key they are still in the launcher";
+    PerformanceDisplay Program "PerformanceDisplay" [0x78] "Performance display" "The next of: off, frames a second, compact, full";
+    FullScreen Program "FullScreen" [0x7A, ALT_ENTER] "Full screen" "From a window to full screen and back";
+    ReleaseMouse Program "ReleaseMouse" [0x77] "Release the mouse" "Gives the mouse back to the desktop, or to the game again";
+    VehicleCamera Program "VehicleCamera" [0x76] "Vehicle camera turns back" "The next of: when the mouse rests, never, always";
+    MouseSlower Program "MouseSlower" [0xDB] "Slower mouse" "The camera follows the mouse more slowly, until the game ends";
+    MouseFaster Program "MouseFaster" [0xDD] "Faster mouse" "The camera follows the mouse faster, until the game ends";
+    RecordFrames Program "RecordFrames" [0x74] "Record frame times" "For testers: writes the time of every frame to a file in the logs folder, until pressed again";
 }
 
 impl Action {
     #[must_use]
     pub fn about(self) -> &'static About {
         &ACTIONS[self as usize]
+    }
+
+    /// Whether the action is the program's own and not the title's.
+    #[must_use]
+    pub fn is_own(self) -> bool {
+        self.about().when == When::Program
     }
 }
 
@@ -416,6 +439,12 @@ impl Bindings {
     /// as the defaults have it; the answer names those lines.
     #[must_use]
     pub fn parse(text: &str) -> (Bindings, Vec<String>) {
+        let read = Read::of(text);
+        (read.bindings, read.wrong)
+    }
+
+    /// What the lines of the file say, one by one.
+    fn lines(text: &str) -> (Bindings, Vec<String>) {
         let mut bindings = Bindings::default();
         let mut wrong = Vec::new();
         for (i, line) in text.lines().enumerate() {
@@ -436,7 +465,7 @@ impl Bindings {
     }
 }
 
-/// The number of a `Format = 4` line.
+/// The number of a `Format = 5` line.
 fn format_line(line: &str) -> Option<u32> {
     let (name, number) = line.split('#').next()?.split_once('=')?;
     let name = name.trim().trim_start_matches('\u{FEFF}');
@@ -454,8 +483,8 @@ fn read_line(line: &str) -> Result<(Action, Keys), String> {
     let mut all = Vec::new();
     for name in keys.split(',').map(str::trim) {
         let key = key_code(name).ok_or_else(|| format!("no key is called {name}"))?;
-        if reserved(key) {
-            return Err(format!("{name} has a use of its own in the game window"));
+        if !fits(about.action, key) {
+            return Err(format!("{} cannot have the key {name}", about.name));
         }
         if !all.contains(&key) {
             all.push(key);
@@ -465,13 +494,6 @@ fn read_line(line: &str) -> Result<(Action, Keys), String> {
         return Err(format!("more than {MOST_KEYS} keys"));
     }
     Ok((about.action, Keys::of(&all)))
-}
-
-/// The keys the program itself takes in the game: F6 to F11, `[` and `]`
-/// (F6 is the frame log's unless the settings file names another).
-#[must_use]
-pub fn reserved(key: u8) -> bool {
-    matches!(key, 0x75..=0x7A | 0xDB | 0xDD)
 }
 
 /// The keys that have a name of their own; the first name of a code is the
@@ -487,6 +509,7 @@ const NAMES: &[(&str, u8)] = &[
     ("Backspace", BACKSPACE),
     ("Tab", TAB),
     ("Enter", ENTER),
+    ("Alt+Enter", ALT_ENTER),
     ("Shift", SHIFT),
     ("Ctrl", CTRL),
     ("Alt", ALT),
@@ -521,7 +544,11 @@ const NAMES: &[(&str, u8)] = &[
     ("Period", 0xBE),
     ("Slash", 0xBF),
     ("Backquote", 0xC0),
+    ("LeftBracket", 0xDB),
+    ("[", 0xDB),
     ("Backslash", 0xDC),
+    ("RightBracket", 0xDD),
+    ("]", 0xDD),
     ("Quote", 0xDE),
 ];
 
@@ -541,23 +568,33 @@ pub fn key_code(name: &str) -> Option<u8> {
     if let Some(hex) = name.strip_prefix("0x").or_else(|| name.strip_prefix("0X")) {
         return u8::from_str_radix(hex, 16).ok().filter(|key| (1..0xFF).contains(key));
     }
-    (1..0xFF_u8).find(|&key| key_name(key).eq_ignore_ascii_case(name))
+    let named = NAMES.iter().find(|(known, _)| known.eq_ignore_ascii_case(name)).map(|&(_, key)| key);
+    named.or_else(|| (1..0xFF_u8).find(|&key| key_name(key).eq_ignore_ascii_case(name)))
 }
 
 const HEADER: &str = "\
 # The keyboard and mouse of EngineHook. The game reads this file again when it
 # is saved, also while it runs. The launcher changes it under Keys.
 #
-# Name = key, key        none: no key
+# Name = key, key        up to four keys; none: no key
+# Examples:
+#   Horn = U             another key
+#   Horn = E, U          two keys
+#   Horn = none          no key
 #
 # A letter means its place on a US keyboard, whatever the layout prints.
 # Other keys: Mouse1 to Mouse5, WheelUp, WheelDown, Shift, Ctrl, Alt, Space,
 # Enter, Esc, Tab, CapsLock, Backspace, Insert, Delete, Home, End, PageUp,
-# PageDown, Up, Down, Left, Right, Num0 to Num9, F1 to F5, F12.
-# F6 to F11, [ and ] belong to the program. Delete a line for its default.
+# PageDown, Up, Down, Left, Right, Num0 to Num9, F1 to F12.
+# And: NumMultiply, NumAdd, NumSubtract, NumDecimal, NumDivide, LeftShift,
+# RightShift, LeftCtrl, RightCtrl, LeftAlt, RightAlt, Semicolon, Equals, Comma,
+# Minus, Period, Slash, Backquote, LeftBracket, Backslash, RightBracket, Quote.
+# Alt+Enter only for FullScreen.
+# Any other key by its Windows code, such as 0xE2.
+# EngineHook's own keys are at the end. Delete a line for its default.
 
 # Which default keys this file knows. Leave it.
-Format = 4
+Format = 5
 ";
 
 /// The file with `bindings`, as it is first written.
@@ -568,20 +605,49 @@ pub fn file_text(bindings: &Bindings) -> String {
     for about in ACTIONS {
         if when != Some(about.when) {
             when = Some(about.when);
-            text += match about.when {
-                When::Always => "\n",
-                When::OnFoot => "\n# Only on foot\n",
-                When::Riding => "\n# Only in a car, on a motorbike or in a boat, also as a passenger\n",
-                When::Driving => "\n# Only while driving\n",
-                When::Flying => "\n# Only while flying\n",
-                When::InMenus => "\n# Only in menus and on the map\n",
-                When::Fishing => "\n# Only with a fishing rod, beside what the key does on foot\n",
-                When::Choosing => "\n# Only with the key of SwitchCharacter held: the keys do nothing else then\n",
-            };
+            text += heading(about.when);
         }
+        text += &examples(about);
         text += &line_of(about, bindings.keys(about.action));
     }
     text
+}
+
+/// What stands above a line of the program's own: what the key does, its
+/// default and lines to copy. The title's many have their word behind the line
+/// and the examples at the top.
+fn examples(about: &About) -> String {
+    if about.when != When::Program {
+        return String::new();
+    }
+    let default = about.default.text();
+    let two = about.default.iter().next().map_or_else(|| "Home".to_owned(), key_name);
+    let mut text = format!("\n# {}: {}\n# Default: {default}\n", about.label, about.help);
+    for keys in ["Home", &format!("{two}, End"), "none"] {
+        text += &format!("# {EXAMPLE}{} = {keys}\n", about.name);
+    }
+    text
+}
+
+/// What stands between the `#` and an example.
+const EXAMPLE: &str = "Example: ";
+
+/// What stands above the lines of `when`.
+fn heading(when: When) -> &'static str {
+    match when {
+        When::Always => "\n",
+        When::OnFoot => "\n# Only on foot\n",
+        When::Riding => "\n# Only in a car, on a motorbike or in a boat, also as a passenger\n",
+        When::Driving => "\n# Only while driving\n",
+        When::Flying => "\n# Only while flying\n",
+        When::InMenus => "\n# Only in menus and on the map\n",
+        When::Fishing => "\n# Only with a fishing rod, beside what the key does on foot\n",
+        When::Choosing => "\n# Only with the key of SwitchCharacter held: the keys do nothing else then\n",
+        When::Program => {
+            "\n# EngineHook's own keys. The game never gets them: a key named here does nothing else.\n\
+             # Name = none   removes a key, and the game gets it again\n"
+        }
+    }
 }
 
 fn line_of(about: &About, keys: &Keys) -> String {
@@ -628,17 +694,28 @@ pub fn load(path: &Path) -> io::Result<String> {
     }
 }
 
+mod own;
 mod upgrade;
+pub use own::{GAME_ACTIONS, Lost, OWN_BY_DEFAULT, Read, fits};
 pub use upgrade::{same_key, upgraded};
 
 /// Brings a file of older defaults up to date and keeps the old one beside
-/// it. `Ok(true)`: it was one.
-pub fn bring_up_to_date(path: &Path) -> io::Result<bool> {
+/// it. `Ok(true)`: it was one. `record`: the keys of [`Action::RecordFrames`]
+/// as an older settings file has them, which only a file without that action
+/// takes over.
+pub fn bring_up_to_date(path: &Path, record: impl FnOnce() -> Option<Keys>) -> io::Result<bool> {
     let old = match std::fs::read_to_string(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            if let Some(keys) = record().filter(|keys| *keys != Action::RecordFrames.about().default) {
+                let mut first = Bindings::default();
+                first.set(Action::RecordFrames, keys);
+                save(path, &file_text(&first))?;
+            }
+            return Ok(false);
+        }
         read => read?,
     };
-    let Some(new) = upgraded(&old) else {
+    let Some(new) = upgraded(&old, record) else {
         return Ok(false);
     };
     save(&path.with_extension("old.ini"), &old)?;

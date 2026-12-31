@@ -66,6 +66,7 @@ pub mod late;
 pub mod monitor;
 pub mod pacer;
 pub mod record;
+pub(crate) mod shown;
 #[cfg(feature = "diagnostics")]
 pub mod probe;
 pub mod sample;
@@ -444,9 +445,7 @@ impl PresentCall {
         }
         let called = std::time::Instant::now();
         let answer = enginehook_telemetry::timed!(lane::PRESENT_DXGI, enginehook_telemetry::doing::during(enginehook_telemetry::doing::Doing::Present, || unsafe { self.chain.Present(self.sync_interval, self.flags) }));
-        if let Some(showing) = self.showing.take() {
-            showing.after();
-        }
+        let pictures = self.showing.take().map_or(1, Showing::after);
         record::made(&self.chain, called.elapsed().as_micros() as u64);
         // Three success codes mean something other than "the image was
         // shown", and they are matched before the generic success arm so no
@@ -461,6 +460,7 @@ impl PresentCall {
             return Ok(PresentAnswer::ModeChanged);
         }
         if answer.is_ok() {
+            shown::add(pictures);
             return Ok(PresentAnswer::Presented);
         }
         Err(Error::Hr {

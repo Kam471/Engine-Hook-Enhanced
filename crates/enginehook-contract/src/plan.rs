@@ -465,18 +465,20 @@ pub enum Dst {
     Texture { first: u32, count: u32, top: u32 },
 }
 
-/// How stored content is compressed on disk. The only stored form is
-/// GDeflate (`DSTORAGE_COMPRESSION_FORMAT_GDEFLATE`), decompressed on the GPU
-/// by the backend's DirectStorage queue; the title's own codecs (zlib, raw
-/// DEFLATE, BCPack) are converted once into it, never loaded at runtime.
+/// How stored content is compressed on disk, and so who unpacks it on its way
+/// through the backend's DirectStorage queue. The title's own codecs (zlib, raw
+/// DEFLATE, BCPack) are converted once into these, never loaded at runtime.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StoredCodec {
+    /// `DSTORAGE_COMPRESSION_FORMAT_GDEFLATE`: the card.
     GDeflate,
+    /// Independent blocks (`enginehook_cache::blocks::Blocks`): threads of
+    /// ours that DirectStorage hands the bytes to.
+    Blocks,
 }
 
 /// Content the backend reads from a stored file straight into a booked
-/// resource: no CPU decompress, no
-/// staging copy. The bytes are already in the destination's host layout
+/// resource: no staging copy of ours. The bytes are already in the destination's host layout
 /// (a buffer range, or the `GetCopyableFootprints` image of the texture
 /// subresources `first..first+count` at base offset 0).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -293,6 +293,18 @@ pub fn cpu_to_gpu(cpu: u64, (gpu_at, cpu_at): (u64, u64), gpu_frequency: u64, cp
     u64::try_from(i128::from(gpu_at) + delta).ok().filter(|&t| t != 0)
 }
 
+/// A GPU timestamp in nanoseconds of the CPU's performance counter, from the
+/// queue's calibration `(gpu, cpu)` and the two frequencies; `None` without
+/// them or for a missing value.
+pub fn to_cpu_ns(ticks: u64, (gpu, cpu): (u64, u64), gpu_frequency: u64, cpu_frequency: u64) -> Option<u64> {
+    if ticks == 0 || gpu == 0 || cpu == 0 || gpu_frequency == 0 || cpu_frequency == 0 {
+        return None;
+    }
+    let from_point = (i128::from(ticks) - i128::from(gpu)) * 1_000_000_000 / i128::from(gpu_frequency);
+    let point = i128::from(cpu) * 1_000_000_000 / i128::from(cpu_frequency);
+    u64::try_from(point + from_point).ok()
+}
+
 #[cfg(feature = "telemetry")]
 mod on;
 #[cfg(any(test, feature = "telemetry"))]
@@ -551,6 +563,16 @@ mod tests {
         assert_eq!(ticks_to_ns(5, 0), 0);
         // No overflow on a long interval at a high frequency.
         assert_eq!(ticks_to_ns(u64::MAX / 2, u64::MAX / 2), 1_000_000_000);
+    }
+
+    #[test]
+    fn ticks_land_on_the_cpu_clock_before_and_after_the_calibration() {
+        // 100 MHz GPU, 10 MHz CPU; calibrated at GPU 5000 = CPU 2000 (200 us).
+        let at = |ticks| to_cpu_ns(ticks, (5_000, 2_000), 100_000_000, 10_000_000);
+        assert_eq!(at(5_100), Some(201_000));
+        assert_eq!(at(4_900), Some(199_000));
+        assert_eq!(at(0), None);
+        assert_eq!(to_cpu_ns(1, (0, 0), 1, 1), None);
     }
 
     #[test]

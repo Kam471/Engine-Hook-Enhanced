@@ -74,36 +74,38 @@ fn params_of(bytes: &[u8]) -> Vec<D3D12_ROOT_PARAMETER1> {
 
 #[test]
 fn the_mask_constant_is_appended_after_the_engines_parameters() {
-    let range = [D3D12_DESCRIPTOR_RANGE1 {
-        RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-        NumDescriptors: 4,
-        BaseShaderRegister: 0,
-        RegisterSpace: 0,
-        Flags: D3D12_DESCRIPTOR_RANGE_FLAG_NONE,
-        OffsetInDescriptorsFromTableStart: 0,
-    }];
-    let table = D3D12_ROOT_PARAMETER1 {
-        ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
-        Anonymous: D3D12_ROOT_PARAMETER1_0 {
-            DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE1 { NumDescriptorRanges: 1, pDescriptorRanges: range.as_ptr() },
-        },
-        ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
-    };
-    let engine = [cbv(0, 0), table, constants(3, 0)];
-    let (out, index) = append_mask_param(&blob(&engine, D3D12_ROOT_SIGNATURE_FLAG_NONE)).expect("appended");
-    assert_eq!(index, 3, "the old parameter count");
-    let params = params_of(&out);
-    assert_eq!(params.len(), 4);
-    // The engine's parameters keep their index and shape.
-    assert_eq!(params[0].ParameterType, D3D12_ROOT_PARAMETER_TYPE_CBV);
-    assert_eq!(params[1].ParameterType, D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE);
-    assert_eq!(unsafe { params[2].Anonymous.Constants.Num32BitValues }, 3);
-    let mask = unsafe { params[3].Anonymous.Constants };
-    assert_eq!(params[3].ParameterType, D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS);
-    assert_eq!((mask.ShaderRegister, mask.RegisterSpace, mask.Num32BitValues), (0, QUAD_MASK_SPACE, 1));
-    // The NVIDIA flavour's vertex and mesh programs read it too.
-    let seen = if crate::gpu_build::NVIDIA { D3D12_SHADER_VISIBILITY_ALL } else { D3D12_SHADER_VISIBILITY_PIXEL };
-    assert_eq!(params[3].ShaderVisibility, seen);
+    crate::gpu_build::with_each_card(|card| {
+        let range = [D3D12_DESCRIPTOR_RANGE1 {
+            RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+            NumDescriptors: 4,
+            BaseShaderRegister: 0,
+            RegisterSpace: 0,
+            Flags: D3D12_DESCRIPTOR_RANGE_FLAG_NONE,
+            OffsetInDescriptorsFromTableStart: 0,
+        }];
+        let table = D3D12_ROOT_PARAMETER1 {
+            ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
+            Anonymous: D3D12_ROOT_PARAMETER1_0 {
+                DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE1 { NumDescriptorRanges: 1, pDescriptorRanges: range.as_ptr() },
+            },
+            ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+        };
+        let engine = [cbv(0, 0), table, constants(3, 0)];
+        let (out, index) = append_mask_param(&blob(&engine, D3D12_ROOT_SIGNATURE_FLAG_NONE)).expect("appended");
+        assert_eq!(index, 3, "the old parameter count");
+        let params = params_of(&out);
+        assert_eq!(params.len(), 4);
+        // The engine's parameters keep their index and shape.
+        assert_eq!(params[0].ParameterType, D3D12_ROOT_PARAMETER_TYPE_CBV);
+        assert_eq!(params[1].ParameterType, D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE);
+        assert_eq!(unsafe { params[2].Anonymous.Constants.Num32BitValues }, 3);
+        let mask = unsafe { params[3].Anonymous.Constants };
+        assert_eq!(params[3].ParameterType, D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS);
+        assert_eq!((mask.ShaderRegister, mask.RegisterSpace, mask.Num32BitValues), (0, QUAD_MASK_SPACE, 1));
+        // On an NVIDIA card the vertex and mesh programs read it too.
+        let seen = if card.mask_in_every_stage { D3D12_SHADER_VISIBILITY_ALL } else { D3D12_SHADER_VISIBILITY_PIXEL };
+        assert_eq!(params[3].ShaderVisibility, seen);
+    });
 }
 
 #[test]

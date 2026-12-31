@@ -95,7 +95,9 @@ fn options() -> String {
     if options.is_empty() { "none".to_owned() } else { options.join("+") }
 }
 
-const OPTIONS: [&str; 9] = [
+const OPTIONS: [&str; 11] = [
+    "intel",
+    "amd-plain",
     "telemetry",
     "telemetry-full",
     "telemetry-memory",

@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use crate::pipeline::ShaderStage;
 use super::super::translate::with_test_device;
 use super::*;
-use crate::gpu_build::{AGS, AMD_VENDOR};
+use crate::gpu_build::{AMD_VENDOR, NVIDIA, with_each_card};
 
 const PROGRAM: &[u8] = b"DXBC one program";
 
@@ -59,22 +59,24 @@ fn every_form_of_a_container_is_among_its_source_keys() {
 /// others do.
 #[test]
 fn a_stage_key_says_what_the_translator_is_told_of_the_card() {
-    let source = source_key(PROGRAM, PixelForm::default());
-    let on = |device| with_test_device(device, || host_key(&source));
-    let amd = on((AMD_VENDOR, true, u32::MAX, false, false));
-    let plain = on((AMD_VENDOR, true, 0, false, false));
-    let radv = on((AMD_VENDOR, false, 0, true, false));
-    let other = on((0, false, 0, false, false));
-    assert_eq!(amd != plain, AGS, "the vendor library's own forms");
-    assert_eq!([plain, radv, other].iter().collect::<HashSet<_>>().len(), 3);
-    assert_eq!(on((0, false, 0, true, false)), other, "no other vendor's card has that driver");
-    let cuts = on((AMD_VENDOR, true, u32::MAX, false, true));
-    assert_ne!(cuts, amd, "a device that says its point samplers cut");
-    let nvidia = |cuts| on((0x10de, false, 0, false, cuts));
-    let told = crate::gpu_build::NVIDIA;
-    assert_eq!(nvidia(true) == nvidia(false), told, "its flavour knows that an NVIDIA card cuts");
-    for key in [amd, plain, radv, other, cuts] {
-        assert_eq!(source_of(&key), Some(source));
-    }
-    assert_eq!(source_of(&source), None);
+    with_each_card(|card| {
+        let source = source_key(PROGRAM, PixelForm::default());
+        let on = |device| with_test_device(device, || host_key(&source));
+        let amd = on((AMD_VENDOR, true, u32::MAX, false, false));
+        let plain = on((AMD_VENDOR, true, 0, false, false));
+        let radv = on((AMD_VENDOR, false, 0, true, false));
+        let other = on((0, false, 0, false, false));
+        assert_eq!(amd != plain, card.ags, "the vendor library's own forms");
+        assert_eq!([plain, radv, other].iter().collect::<HashSet<_>>().len(), 3);
+        assert_eq!(on((0, false, 0, true, false)), other, "no other vendor's card has that driver");
+        let cuts = on((AMD_VENDOR, true, u32::MAX, false, true));
+        assert_ne!(cuts, amd, "a device that says its point samplers cut");
+        let nvidia = |cuts| on((0x10de, false, 0, false, cuts));
+        let told = card.vendor == NVIDIA.vendor;
+        assert_eq!(nvidia(true) == nvidia(false), told, "its column knows that an NVIDIA card cuts");
+        for key in [amd, plain, radv, other, cuts] {
+            assert_eq!(source_of(&key), Some(source));
+        }
+        assert_eq!(source_of(&source), None);
+    });
 }

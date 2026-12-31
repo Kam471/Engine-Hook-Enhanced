@@ -63,14 +63,16 @@ fn each_pool_says_what_it_holds_and_what_a_few_ranges_keep() {
         empty_blocks: 1,
         sparse_blocks: 20,
         sparse_free_bytes: GIB,
+        part_free_bytes: 2 * GIB - 1,
     }];
     let detail = Detail { entries: 5, retiring_bytes: 9, ..Default::default() };
     let readings = Readings { video: None, heap_bytes: 0, rows: &rows, dedicated: &[] };
     let (_, tsv) = render(&detail, &readings, 7);
     let expected = format!(
-        "7\tpool\tdef.tex\t64\t{}\tused={} empty-blocks=1 sparse-blocks=20 sparse-free={GIB}",
+        "7\tpool\tdef.tex\t64\t{}\tused={} empty-blocks=1 sparse-blocks=20 sparse-free={GIB} part-free={}",
         4 * GIB,
-        2 * GIB
+        2 * GIB,
+        2 * GIB - 1
     );
     assert!(tsv.lines().any(|l| l == expected), "{tsv}");
     assert!(tsv.lines().any(|l| l == "7\tbook-total\tentries\t5\t0\t"), "{tsv}");
@@ -134,4 +136,18 @@ fn a_placed_structure_is_not_memory_outside_the_allocator() {
     let (line, _) = render(&detail, &Readings { video: Some(&video), heap_bytes: 3 * GIB, rows: &[], dedicated: &[] }, 7);
     assert!(line.contains("accel-bottom.def.accel.ded=1/1.00"), "{line}");
     assert!(line.contains("outside=2.00 outside.accel=0.00 outside.driver=2.00"), "{line}");
+}
+
+#[test]
+fn the_title_rows_say_the_room_and_each_kind_of_refusal() {
+    let mut tsv = String::new();
+    title_rows(&mut tsv, 7, 5 << 20, [1, 22, 0, 333]);
+    assert_eq!(
+        tsv,
+        "7\ttitle-loads\troom\t0\t5242880\t\n\
+         7\ttitle-loads\trefused-lower\t1\t0\t\n\
+         7\ttitle-loads\trefused-first-at-lowest\t22\t0\t\n\
+         7\ttitle-loads\trefused-first-above-lowest\t0\t0\t\n\
+         7\ttitle-loads\trefused-raise\t333\t0\t\n"
+    );
 }

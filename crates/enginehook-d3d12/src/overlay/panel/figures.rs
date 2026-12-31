@@ -24,11 +24,14 @@ pub struct About {
     pub far: (bool, bool),
 }
 
-/// The frames of the last minute.
+/// The title's own frames of the last minute, without generated pictures.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Frames {
     /// The mean time of the last second's frames, milliseconds.
     pub mean: Option<f32>,
+    /// Pictures a second on the window, the generated ones among them; `None`
+    /// without Frame Generation.
+    pub shown: Option<f32>,
     /// The longest frame of each slice of the last [`super::times::GRAPH_MS`],
     /// oldest first; not a number where none ended.
     pub graph: Vec<f32>,
@@ -212,9 +215,9 @@ pub fn limit(f: &Figures) -> Limit {
     };
     let fps = 1000.0 / ms;
     if let Some(cap) = f.holds.cap.filter(|cap| fps >= cap * AT_CAP) {
-        return say("The frame cap is the limit", format!("Held at the {cap:.0} FPS you chose (F10, Display)."));
+        return say("The frame cap is the limit", format!("Held at the {cap:.0} FPS you chose in the settings."));
     }
-    if let Some(rate) = f.holds.vsync.filter(|rate| fps >= rate * AT_CAP) {
+    if let Some(rate) = f.holds.vsync.filter(|rate| f.frames.shown.unwrap_or(fps) >= rate * AT_CAP) {
         return say("V-sync is the limit", format!("One frame for each of the monitor's {rate:.0} pictures a second."));
     }
     let (Some(program), Some(pc)) = (f.load.program, f.load.pc) else {

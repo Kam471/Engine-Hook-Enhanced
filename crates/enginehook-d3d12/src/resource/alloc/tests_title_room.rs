@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 
 use enginehook_contract::refusal::Refusal;
-use enginehook_core::budget::{Gauge, HOLE_ROOM, LiveMark, Room, SPARE_MOST, content_fit, engine_budget};
+use enginehook_core::budget::{Gauge, HOLE_ROOM, LiveMark, PAST_GROWTH, REUSE_KEEP, Room, SPARE_MOST, content_fit, engine_budget, reuse_room};
 
 use super::pool::{self, BlockSource, Pool, PoolAlloc};
 
@@ -44,6 +44,17 @@ fn before(g: &Gauge) -> u64 {
     g.used().saturating_sub(g.spare().min(SPARE_MOST))
 }
 
+/// What it was told while past the OS budget the holes did not count.
+fn without_holes(g: &Gauge) -> u64 {
+    let room = reuse_room(OS_BUDGET.get(), g.used(), g.spare().min(SPARE_MOST));
+    before(g).min(g.budget().saturating_sub(room))
+}
+
+thread_local! {
+    /// The budget of the test's card, for [`without_holes`].
+    static OS_BUDGET: Cell<u64> = const { Cell::new(0) };
+}
+
 struct Card {
     told: fn(&Gauge) -> u64,
     os_budget: u64,
@@ -61,6 +72,10 @@ struct Card {
     frame: u64,
     seed: u64,
     loaded: u64,
+    placed: u64,
+    /// The title's planner lowers a texture that does not fit by a level, a
+    /// quarter of its bytes.
+    lowers: bool,
     most_used: u64,
 }
 
@@ -80,6 +95,8 @@ impl Card {
             frame: 0,
             seed: 0x9E37_79B9_7F4A_7C15,
             loaded: 0,
+            placed: 0,
+            lowers: false,
             most_used: 0,
         }
     }
@@ -125,9 +142,10 @@ impl Card {
     /// One frame: what is told, the admission (one pass, stops at the first
     /// texture without room), and the textures admitted [`LATE`] frames ago.
     fn step(&mut self) {
+        OS_BUDGET.set(self.os_budget);
         self.gauge.publish_query(self.os_budget, self.used(), 0);
         if self.frame % SECOND == 0 {
-            self.gauge.publish_spare(self.free_room());
+            self.gauge.publish_spare(self.free_room(), self.blocks.live.get() * BLOCK);
         }
         // The room in the holes is read five times a second.
         if self.frame.is_multiple_of(SECOND / 5) {
@@ -144,10 +162,14 @@ impl Card {
             self.wanted.pop_front();
             self.coming.push_back((self.frame + LATE, size));
         }
+        if self.lowers && let Some(size) = self.wanted.front_mut() {
+            *size = (*size / 4).max(UNIT);
+        }
         while self.coming.front().is_some_and(|(due, _)| *due <= self.frame) {
             let (_, size) = self.coming.pop_front().unwrap();
             self.place(size);
             self.loaded += size;
+            self.placed += 1;
         }
         self.most_used = self.most_used.max(self.used());
         self.frame += 1;
@@ -227,6 +249,41 @@ fn a_minute_at_a_full_card_loads_what_it_drops_and_stays_under_the_os_budget() {
         assert!(card.loaded * 10 >= dropped * 9, "loaded {} of {} MiB", card.loaded / MIB, dropped / MIB);
         let over = card.most_used.saturating_sub(card.os_budget);
         assert_eq!(over, 0, "{} MiB over the OS budget", over / MIB);
+    }
+}
+
+/// Another program took so much that the process is past the OS budget by
+/// itself: the title goes on in the holes of its heaps, and the heaps grow by
+/// no more than the two blocks and what one second's loads asked for.
+#[test]
+fn past_the_os_budget_the_title_loads_into_the_holes_and_its_heaps_hardly_grow() {
+    for state in HELD {
+        // (Not a whole GiB past it: with as much kept free as [`REUSE_KEEP`] is here, the
+        // share alone brings a third less then. The room that is read holds there:
+        // `under_a_lowered_budget_the_title_still_loads_into_the_holes_it_leaves`.)
+        for under in [REUSE_KEEP / 2, 0, 300 * MIB] {
+            let minute = |told| {
+                let mut card = full_card(told, state);
+                // Where nobody reads the holes: a share of them, whatever fits.
+                card.holes = None;
+                (card.gauge, card.frame) = (Gauge::new(), 0);
+                card.os_budget = if under == REUSE_KEEP / 2 { state[0] + under } else { state[0] - under };
+                let blocks = card.blocks.live.get();
+                card.most_used = 0;
+                card.lowers = true;
+                move_on(&mut card);
+                (card.placed, card.wanted.len() as u64, card.most_used.saturating_sub(card.outside + blocks * BLOCK))
+            };
+            let (old, still, _) = minute(without_holes);
+            let (loaded, waiting, grown) = minute(Gauge::title_used);
+            println!("{} MiB: {old} loaded and {still} waiting, then {loaded} and {waiting}; heaps grew {} MiB", under / MIB, grown / MIB);
+            assert!(under == REUSE_KEEP / 2 || old == 0, "without the holes not one of 400 comes");
+            // At most 12,000 are asked for. A heap made since the last reading stops
+            // the loads for up to a second, so the line comes and goes; it is
+            // worked off each time, which a line that only grew could not be.
+            assert!(loaded * 20 >= (loaded + waiting) * 19 && loaded > 11_000, "{loaded} loaded, {waiting} waiting");
+            assert!(grown <= PAST_GROWTH + 4 * BLOCK, "grew {} MiB", grown / MIB);
+        }
     }
 }
 

@@ -2,6 +2,8 @@
 //! device. The heap allocator runs on a real adapter (a
 //! machine without one fails these by name, like the staging-ring tests).
 
+mod refused;
+
 use std::cell::Cell;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -374,11 +376,11 @@ fn with_no_memory_left_the_spare_blocks_go_and_nothing_in_use() {
     let a = allocator();
     let desc = buffer_desc(MIB, D3D12_RESOURCE_FLAG_NONE);
     let kept = a.create_placed_resource(HeapKind::Default, &desc, D3D12_RESOURCE_STATE_COMMON, None).unwrap();
-    assert_eq!(a.give_back_now(), 0, "its block is in use");
+    assert_eq!(a.free_unused(None).bytes, 0, "its block is in use");
     let held = a.local_bytes();
     a.free_placed(kept).unwrap();
     assert_eq!(a.local_bytes(), held, "the pool's spare");
-    assert_eq!((a.give_back_now(), a.local_bytes()), (held, 0));
+    assert_eq!((a.free_unused(None).bytes, a.local_bytes()), (held, 0));
     let again = a.create_placed_resource(HeapKind::Default, &desc, D3D12_RESOURCE_STATE_COMMON, None).unwrap();
     a.free_placed(again).unwrap();
 }
@@ -715,13 +717,13 @@ fn the_stats_name_blocks_a_few_ranges_keep() {
     let pool = crate::locks::NativeMutex::new(&crate::locks::HEAP_POOL, Pool::<u32>::new(MIB, G, MIB / 32));
     let live: Vec<_> = (0..64).map(|_| pool::alloc(&pool, &src, MIB / 32, G).unwrap()).collect();
     let full = pool.lock().unwrap().stats();
-    assert_eq!((full.blocks, full.empty_blocks, full.sparse_blocks, full.sparse_free_bytes), (2, 0, 0, 0));
+    assert_eq!((full.blocks, full.empty_blocks, full.sparse_blocks, full.sparse_free_bytes, full.part_free_bytes), (2, 0, 0, 0, 0));
     for (a, _) in &live[1..] {
         pool::free(&pool, &src, a).unwrap();
     }
     let stats = pool.lock().unwrap().stats();
     assert_eq!((stats.blocks, stats.empty_blocks, stats.sparse_blocks), (2, 1, 1));
-    assert_eq!(stats.sparse_free_bytes, MIB - MIB / 32);
+    assert_eq!((stats.sparse_free_bytes, stats.part_free_bytes), (MIB - MIB / 32, MIB - MIB / 32), "not those of the empty block");
 }
 
 #[test]
@@ -794,5 +796,16 @@ fn gpu_written_memory_gets_its_own_heaps_apart_from_sampled_textures() {
     assert!(rows.iter().all(|r| r.used_bytes <= r.heap_bytes));
     for p in [rt, sampled, uav, plain] {
         a.free_placed(p).unwrap();
+    }
+}
+
+#[test]
+fn each_category_says_what_it_holds() {
+    use super::HeapCategory::*;
+    use crate::residency::Holds;
+    assert_eq!(Buffers.holds(), Holds::ReadBuffers);
+    assert_eq!(Textures.holds(), Holds::Textures);
+    for category in [Written, RtDs, Msaa, Accel, Build] {
+        assert_eq!(category.holds(), Holds::Written, "{category:?}");
     }
 }

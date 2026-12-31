@@ -311,6 +311,37 @@ pub fn resident(owner: &DeviceOwner, key: Key, mask: u32) -> Result<Option<Proof
     })?
 }
 
+/// What the levels `mask` of the book entry `key` wait for, those on their way
+/// with them (`None`: one of them was never asked for).
+pub(super) fn standing(owner: &DeviceOwner, key: Key, mask: u32) -> Result<Option<enginehook_d3d12::texture::Standing>, Refusal> {
+    owner.book().with(key, |host, _| match host {
+        HostResource::Texture(t) => Ok(t.resident().standing(mask)),
+        _ => Err(UNBOOKED),
+    })?
+}
+
+/// The first mip past `first` from which on the texture `key` holds the asset
+/// `content`, every mip written and proven on the card. `None`: it is another
+/// asset's, or not even its last mip stands. Never waits.
+pub(super) fn held_from(owner: &DeviceOwner, key: Key, content: Content, first: u32, mips: u32) -> Result<Option<u32>, Refusal> {
+    let named = owner.book().with(key, |host, _| match host {
+        HostResource::Texture(t) => Ok(t.resident().content()),
+        _ => Err(UNBOOKED),
+    })??;
+    if named != Some(content) {
+        return Ok(None);
+    }
+    let proofs = owner.book().backend().proofs();
+    for from in first + 1..mips {
+        if let Some(proof) = resident(owner, key, tail_mask(from, mips))?
+            && proofs.reached(&proof)?
+        {
+            return Ok(Some(from));
+        }
+    }
+    Ok(None)
+}
+
 /// What the texture `key` takes on the card, for the reload trace (0: not a
 /// live texture).
 pub(super) fn card_bytes(owner: &DeviceOwner, key: Key) -> u64 {
@@ -514,12 +545,22 @@ pub fn target(owner: &DeviceOwner, current: Option<Current>, plan: &TexturePlan,
 pub unsafe fn publish_new(owner: &DeviceOwner, rec: *mut u8, current: Option<Current>, new: (Key, usize, u32), keep: u32, mips: u32) -> Result<u64, Refusal> {
     let (key, raw, top) = new;
     if keep < mips {
-        undone(current.ok_or(COPY).and_then(|c| retain(owner, c, key, top, keep, mips)), || unbook(owner, key, raw))?;
+        undone(current.ok_or(COPY).and_then(|c| keep_levels(owner, c, key, top, keep, mips)), || unbook(owner, key, raw))?;
     }
     undone(take_over(owner, key, current.map(|c| c.key)), || unbook(owner, key, raw))?;
     // SAFETY: by this function's contract. A record that refuses the new
     // texture never named it: it goes back.
     undone(unsafe { swap(owner, rec, current, raw) }, || unbook(owner, key, raw))
+}
+
+/// [`retain`], now, or by a thread of ours when some of these levels are still
+/// being read into `from`: the title's thread waits for no disk.
+fn keep_levels(owner: &DeviceOwner, from: Current, to: Key, top: u32, keep: u32, mips: u32) -> Result<(), Refusal> {
+    let standing = standing(owner, from.key, tail_mask(keep, mips))?.ok_or(COPY)?;
+    if standing.coming.is_empty() {
+        return retain(owner, from, to, top, keep, mips).map(|_| ());
+    }
+    super::cold::copy(owner, super::cold::Copied { from, to, top, keep, mips }, standing.coming)
 }
 
 /// `answer`, with `undo` run once when it is a refusal.

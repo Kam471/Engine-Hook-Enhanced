@@ -11,13 +11,12 @@ publish.workspace = true
 links = "enginehook-vendor"
 
 [features]
-# The device through AMD GPU Services and its shader intrinsics; without it
-# the standard flavour (docs/building.md, "Build flavours", `gpu_build.rs`).
-amd = []
-# The NVIDIA flavour (experimental): `gpu_build.rs`. Never with `amd`.
-nvidia = []
-# The Intel flavour (experimental): `gpu_build.rs`. Never with `amd` or `nvidia`.
+# Runs on Intel's cards too (experimental, `gpu_build.rs`): without it they are
+# refused by name, `intel-not-supported`.
 intel = []
+# Diagnostic build: an AMD card runs without AGS on Windows too, as under Wine
+# (`device/recognise.rs`). Never the product.
+amd-plain = []
 # Device-removed diagnostics: DRED breadcrumbs and page-fault data in the stop report.
 diagnostics = ["enginehook-core/diagnostics"]
 # GPU timestamp measurement (`gpu_time`): the app's `telemetry` feature.

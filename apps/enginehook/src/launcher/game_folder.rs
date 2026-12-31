@@ -53,13 +53,13 @@ impl State {
             State::NoFolder => "This folder does not exist, or its drive is not connected.".to_owned(),
             State::NoExecutable => format!("{GAME_EXE} is not directly in this folder. Choose the folder that holds it."),
             State::Unreadable(why) => format!("{GAME_EXE} cannot be read: {why}"),
-            State::Missing(names) => format!("Not in the folder: {}. Copy the game's files again.", list(names)),
+            State::Missing(names) => format!("Not in the folder: {}. Put them back, or choose the folder of a whole copy.", list(names)),
             State::Damaged(names) => format!("Damaged, often by an interrupted copy: {}. Copy them again.", list(names)),
             State::OtherVersion => {
                 let known: Vec<String> = enginehook_game::KNOWN_BUILDS.iter().map(|b| format!("{} (BLAKE3 {}...)", b.label, &b.blake3[..8])).collect();
                 format!("EngineHook does not know this version of {GAME_EXE} and cannot start it. It works with: {}.", known.join(", "))
             },
-            State::Found(build) => format!("Version: {build}. All archives are there."),
+            State::Found(build) => format!("Version: {build}. All files it needs are there."),
         }
     }
 }
@@ -98,8 +98,9 @@ pub(super) struct Hashed {
     hash: String,
 }
 
-/// Looks at `folder` (`chosen`: somebody named it). `known`: the last hash.
-pub(super) fn check(folder: &Path, chosen: bool, known: &mut Option<Hashed>) -> State {
+/// Looks at `folder` (`chosen`: somebody named it). `known`: the last hash. `assets`: the
+/// folder of the converted files, which knows what was taken out of the game on purpose.
+pub(super) fn check(folder: &Path, chosen: bool, known: &mut Option<Hashed>, assets: &Path) -> State {
     let exe = folder.join(GAME_EXE);
     if !exe.is_file() {
         return match (chosen, folder.is_dir()) {
@@ -113,14 +114,14 @@ pub(super) fn check(folder: &Path, chosen: bool, known: &mut Option<Hashed>) -> 
         Err(why) => return State::Unreadable(why.to_string()),
     };
     match enginehook_game::identify(&hash) {
-        Some(build) => check_files(folder, build),
+        Some(build) => check_files(folder, build, &crate::rest::taken_out(assets, folder)),
         None => State::OtherVersion,
     }
 }
 
-fn check_files(folder: &Path, build: &'static enginehook_game::KnownBuild) -> State {
+fn check_files(folder: &Path, build: &'static enginehook_game::KnownBuild, out: &[String]) -> State {
     if !crate::run::archive_check_off() {
-        let missing: Vec<String> = crate::run::missing_archives(folder, build.archives).into_iter().map(|(name, _)| name).collect();
+        let missing: Vec<String> = crate::run::missing_archives(folder, build.archives).into_iter().map(|(name, _)| name).filter(|name| !crate::run::has(out, name)).collect();
         if !missing.is_empty() {
             return State::Missing(missing);
         }
@@ -130,7 +131,8 @@ fn check_files(folder: &Path, build: &'static enginehook_game::KnownBuild) -> St
             return State::Damaged(damaged.iter().map(name).collect());
         }
     }
-    let missing = enginehook_game::check_package(build, folder).missing;
+    let mut missing = enginehook_game::check_package(build, folder).missing;
+    missing.retain(|file| !crate::run::has(out, file.path));
     if !missing.is_empty() && !crate::run::file_check_off() {
         return State::Missing(missing.iter().map(|f| f.path.to_owned()).collect());
     }
@@ -154,6 +156,11 @@ fn hash(exe: &Path, known: &mut Option<Hashed>) -> std::io::Result<String> {
 mod tests {
     use super::*;
 
+    /// Nothing was converted, and nothing taken out.
+    fn no_assets() -> &'static Path {
+        Path::new("no such folder")
+    }
+
     fn build() -> &'static enginehook_game::KnownBuild {
         &enginehook_game::KNOWN_BUILDS[0]
     }
@@ -162,9 +169,9 @@ mod tests {
     fn a_folder_without_the_game_says_what_is_wrong() {
         let dir = tempfile::tempdir().unwrap();
         let gone = dir.path().join("gone");
-        assert_eq!(check(&gone, false, &mut None), State::NotChosen);
-        assert_eq!(check(&gone, true, &mut None), State::NoFolder);
-        assert_eq!(check(dir.path(), true, &mut None), State::NoExecutable);
+        assert_eq!(check(&gone, false, &mut None, no_assets()), State::NotChosen);
+        assert_eq!(check(&gone, true, &mut None, no_assets()), State::NoFolder);
+        assert_eq!(check(dir.path(), true, &mut None, no_assets()), State::NoExecutable);
         for state in [State::NotChosen, State::NoFolder, State::NoExecutable, State::Checking] {
             assert!(!state.starts(), "{state:?}");
         }
@@ -175,37 +182,44 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(GAME_EXE), b"MZ not the game").unwrap();
         let mut known = None;
-        assert_eq!(check(dir.path(), true, &mut known), State::OtherVersion);
+        assert_eq!(check(dir.path(), true, &mut known, no_assets()), State::OtherVersion);
         assert!(!State::OtherVersion.starts());
         assert!(State::OtherVersion.detail().contains(&build().blake3[..8]));
         let first = known.clone().unwrap();
         // The remembered hash is used: a false one shows.
         known.as_mut().unwrap().hash = build().blake3.to_owned();
-        assert!(matches!(check(dir.path(), true, &mut known), State::Missing(_)));
+        assert!(matches!(check(dir.path(), true, &mut known, no_assets()), State::Missing(_)));
         assert_ne!(first.hash, build().blake3);
     }
 
     #[test]
     fn missing_and_damaged_archives_are_named() {
         let dir = tempfile::tempdir().unwrap();
-        let State::Missing(names) = check_files(dir.path(), build()) else { panic!("nothing is there") };
+        let State::Missing(names) = check_files(dir.path(), build(), &[]) else { panic!("nothing is there") };
         assert_eq!(names.len(), build().archives.len());
         let detail = State::Missing(names).detail();
         assert!(detail.contains(build().archives[0]) && detail.contains(" more"), "{detail}");
         for name in build().archives {
             std::fs::write(dir.path().join(name), b"9FPR").unwrap();
         }
-        let State::Missing(names) = check_files(dir.path(), build()) else { panic!("the other files are missing") };
+        let State::Missing(names) = check_files(dir.path(), build(), &[]) else { panic!("the other files are missing") };
         assert_eq!(names, [build().required_files[0].path]);
         std::fs::write(dir.path().join(build().archives[1]), [0; 8]).unwrap();
-        assert_eq!(check_files(dir.path(), build()), State::Damaged(vec![build().archives[1].to_owned()]));
+        assert_eq!(check_files(dir.path(), build(), &[]), State::Damaged(vec![build().archives[1].to_owned()]));
         std::fs::write(dir.path().join(build().archives[1]), b"9FPR").unwrap();
         for file in build().required_files {
             let path = dir.path().join(file.path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, b"x").unwrap();
         }
-        assert_eq!(check_files(dir.path(), build()), State::Found(build().label));
+        assert_eq!(check_files(dir.path(), build(), &[]), State::Found(build().label));
+        // An archive and a texture file that were taken out on purpose are no lack.
+        let out = [build().archives[1], build().required_files[0].path].map(|name| name.replace('/', "\\"));
+        for name in &out {
+            std::fs::remove_file(dir.path().join(name)).unwrap();
+        }
+        assert!(matches!(check_files(dir.path(), build(), &[]), State::Missing(_)));
+        assert_eq!(check_files(dir.path(), build(), &out), State::Found(build().label));
     }
 
     #[test]

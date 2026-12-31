@@ -32,7 +32,7 @@ fn fill(root: &Path, count: u32, rule: u8, capacity: Option<u64>) -> Result<(), 
     for n in 0..count {
         match s.get(key(n)) {
             Some(e) if e.kind == rule => {}
-            Some(_) => s.put_replace_wait(key(n), rule, 1, bytes(n, rule))?,
+            Some(_) => s.put_replace_wait(crate::Owner::NONE, key(n), rule, 1, bytes(n, rule))?,
             None => s.put_wait(key(n), rule, 1, bytes(n, rule))?,
         }
         if n % 8 == 0 {

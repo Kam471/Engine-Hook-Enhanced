@@ -12,8 +12,10 @@
 //!   path tests the object's own flag, as it did for the count of first binds.
 //!
 //! A thread of ours takes the notes, replays them ([`policy`]) and rewrites both
-//! tables. Nothing reads them to decide anything.
+//! tables, and a third one of the draws left out ([`mod@left_out`]). Nothing reads
+//! them to decide anything.
 
+mod left_out;
 mod policy;
 #[cfg(test)]
 mod tests;
@@ -29,6 +31,7 @@ use enginehook_telemetry::{count, counters, roles::Role};
 use windows::core::Interface;
 
 use super::super::{GraphicsPipelinePlan, PipelineObject, ShaderStage};
+pub use left_out::left_out;
 use policy::{Load, Outcome, Replay};
 
 counters! {
@@ -114,8 +117,9 @@ impl States {
 pub(in crate::pipeline) struct Create {
     at: u64,
     host: usize,
-    /// The title's program object; 0 for compute.
+    /// The title's program object, and its cache entry; 0 for compute.
     program: usize,
+    entry: usize,
     shape: Shape,
     states: States,
     /// The stages as the other tables name them.
@@ -175,9 +179,18 @@ struct Out {
     book: Mutex<Book>,
 }
 
+/// A create decision of the title.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Decision {
+    program: usize,
+    entry: usize,
+    /// A create slot answered it an object.
+    made: bool,
+}
+
 thread_local! {
-    /// The program of the create decision this thread is in.
-    static PROGRAM: Cell<usize> = const { Cell::new(0) };
+    /// The create decision this thread is in.
+    static DECISION: Cell<Decision> = const { Cell::new(Decision { program: 0, entry: 0, made: false }) };
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -197,12 +210,16 @@ fn note(note: Note) {
     }
 }
 
-/// Runs `f`, the title's decision to create a pipeline of its program object
-/// `program`: the creates inside are filed under it.
-pub fn program<R>(program: usize, f: impl FnOnce() -> R) -> R {
-    let before = PROGRAM.replace(program);
+/// Runs `f`, the title's decision to create the pipeline of its cache entry
+/// `entry` from its program object `program`: the creates inside are filed under
+/// both.
+pub fn decision<R>(program: usize, entry: usize, f: impl FnOnce() -> R) -> R {
+    let before = DECISION.replace(Decision { program, entry, made: false });
+    let began = now();
     let result = f();
-    PROGRAM.set(before);
+    if DECISION.replace(before).made {
+        left_out::ended(entry, began);
+    }
     result
 }
 
@@ -210,10 +227,15 @@ pub fn program<R>(program: usize, f: impl FnOnce() -> R) -> R {
 /// `inputs` names it.
 pub(crate) fn created(object: &PipelineObject, plan: Option<&GraphicsPipelinePlan<'_>>, inputs: Option<u128>) {
     let mesh = plan.is_some_and(|plan| plan.stages.iter().any(|stage| stage.stage == ShaderStage::Mesh));
+    let decision = if plan.is_some() { DECISION.get() } else { Decision::default() };
+    if plan.is_some() {
+        DECISION.set(Decision { made: true, ..decision });
+    }
     note(Note::Create(Create {
         at: now(),
         host: object.host().as_raw() as usize,
-        program: if plan.is_some() { PROGRAM.get() } else { 0 },
+        program: decision.program,
+        entry: decision.entry,
         shape: match plan {
             None => Shape::Compute,
             Some(_) if mesh => Shape::Mesh,
@@ -267,6 +289,8 @@ pub(in crate::pipeline) struct Book {
     by_host: HashMap<usize, u32, Fast>,
     /// The pipelines of each program of the title.
     by_program: HashMap<usize, Vec<u32>, Fast>,
+    /// The pipeline of each entry of the title's cache, and its program there.
+    by_entry: HashMap<usize, (u32, usize), Fast>,
     placements: Vec<Placement>,
     uses: Vec<Use>,
     used: HashSet<usize, Fast>,
@@ -282,6 +306,9 @@ impl Book {
                 let at = *self.by_host.entry(create.host).or_insert(next);
                 if at == next {
                     self.creates.push(create);
+                }
+                if create.entry != 0 {
+                    self.by_entry.insert(create.entry, (at, create.program));
                 }
                 if create.program != 0 {
                     let of = self.by_program.entry(create.program).or_default();
@@ -314,7 +341,7 @@ fn read_seen(path: &Path) -> HashSet<u128, Fast> {
     bytes.as_chunks::<16>().0.iter().map(|name| u128::from_le_bytes(*name)).collect()
 }
 
-/// Starts the notes; both tables go to `dir`.
+/// Starts the notes; the tables go to `dir`.
 pub fn start(dir: &Path) {
     let book = Book { seen: read_seen(&dir.join(SEEN_FILE)), ..Book::default() };
     if OUT.set(Out { dir: dir.to_path_buf(), book: Mutex::new(book) }).is_err() {
@@ -327,7 +354,7 @@ pub fn start(dir: &Path) {
             std::thread::sleep(TAKE);
             let Some(out) = OUT.get() else { return };
             let mut book = lock(&out.book);
-            changed |= take(&mut book);
+            changed |= take(&mut book) | left_out::changed();
             if changed && turn.is_multiple_of(WRITE_EVERY) {
                 write(&out.dir, &book);
                 changed = false;
@@ -368,6 +395,7 @@ fn write(dir: &Path, book: &Book) {
     let files = [
         ("pipeline-first-use.tsv", uses_table(book, &typical, &slow).into_bytes()),
         ("pipeline-placements.tsv", placements_table(book, &typical, &slow).into_bytes()),
+        ("pipeline-left-out.tsv", left_out::table(book, &left_out::rows()).into_bytes()),
         (SEEN_FILE, names),
     ];
     for (name, bytes) in files {
@@ -390,6 +418,10 @@ fn cell(us: Option<u64>) -> String {
     us.map_or(String::new(), |us| format!("{:.3}", ms(us)))
 }
 
+fn list(values: &[u8]) -> String {
+    values.iter().map(u8::to_string).collect::<Vec<_>>().join(":")
+}
+
 /// Per frame its first uses; per frame and thread the time its waits add up to.
 fn frames(book: &Book, outcomes: &[Outcome]) -> (HashMap<u64, u32, Fast>, HashMap<(u64, u32), u64, Fast>) {
     let (mut uses, mut waits) = (HashMap::<_, _, Fast>::default(), HashMap::<_, _, Fast>::default());
@@ -410,7 +442,6 @@ fn uses_table(book: &Book, typical: &Replay, slow: &Replay) -> String {
         let create = book.by_host.get(&used.base).map(|at| book.creates[*at as usize]).unwrap_or_default();
         let seen = book.name(used).map_or("unknown", |name| if book.seen.contains(&name) { "1" } else { "0" });
         let thread = (used.frame, used.tid);
-        let list = |values: &[u8]| values.iter().map(u8::to_string).collect::<Vec<_>>().join(":");
         let _ = writeln!(
             out,
             "{:.3}\t{}\t{}\t{}\t{}\t{}\t{}\t{:016x}\t{:016x}\t{}\t{}\t{}\t{seen}\t{}\t{}\t{}\t{:.3}\t{:.3}\t{}\t{:.3}\t{:.3}\t{}\t{}\t{}\t{}",

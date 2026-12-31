@@ -1,5 +1,5 @@
 //! The texture conversion: converts every streamed texture into the
-//! `assets` cache before the title starts. The boot
+//! `textures` cache before the title starts. The boot
 //! runs it when the stamp does not match ([`super::stamp`]), and
 //! `enginehook prewarm` runs the same step. Two sources, in order, on the
 //! caller's worker pool:
@@ -20,14 +20,14 @@
 //!    missing archive drops a listed record (its key is never asked again);
 //! 4. the reads land in a staging buffer laid out as play's: each at its
 //!    staging offset, read from its archive and decoded by play's own
-//!    decoder ([`crate::dstorage::title::decode_pool::Decoder`]); the reads must cover the
-//!    console image without overlapping, else the record is refused by name
+//!    decoder ([`crate::dstorage::title::decode_pool::Decoder`]); the reads must cover
+//!    the bytes of the missing units without overlapping, else the record is refused by name
 //!    and stays uncached (no guessed byte is ever stored). Only the reads
 //!    that hold bytes of a missing unit are done ([`needed`]);
 //! 5. each missing unit is converted by play's own detile into its
 //!    copyable-footprint image
 //!    ([`enginehook_d3d12::texture::stored::ChainSource::convert`]),
-//!    GDeflate-compressed ([`PREWARM_LEVEL`]) and stored.
+//!    packed in blocks and stored.
 //!
 //! **Cross-check**: a listed unit the walk also produced (same archive,
 //! descriptor, top mip and subresources) must carry the walk's key; if not,
@@ -44,7 +44,8 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use enginehook_cache::{AssetStore, Codec as _, GDeflate, Level};
+use enginehook_cache::blocks::{Order, encode_kept};
+use enginehook_cache::{AssetStore, Originals, Owner};
 use enginehook_contract::boot_step;
 use enginehook_contract::progress::{DiskWork, Signal, note};
 use enginehook_contract::refusal::Refusal;
@@ -55,14 +56,10 @@ use windows::Win32::Graphics::Direct3D12::ID3D12Device;
 use super::convert_list::{self, Listed, ListedRead, Unit};
 use crate::dstorage::title::decode_pool::Decoder;
 use crate::dstorage::title::request::{Codec, Read};
-use super::stored::{KIND_TEXTURE_MIPS, ReadId, file_identity_under};
+use super::stored::{KIND_TEXTURE_MIPS_BLOCKS, ReadId, file_identity_under};
 use super::units::{unit_bytes, unit_key};
 use super::walk::{self, Walked};
-
-/// GDeflate level of the prewarm. Nothing waits for it in play, so it takes
-/// the ratio (BC-like input: ratio 4.03 vs 3.89 at
-/// `Fastest`); the GPU decompresses either at the same cost.
-pub const PREWARM_LEVEL: Level = Level::Default;
+use crate::dstorage::rest::{Original, gone};
 
 /// An archive the record read is no longer where play opened it.
 pub const ARCHIVE_MISSING: Refusal = Refusal::new("stored-convert-archive-missing");
@@ -143,33 +140,30 @@ pub fn drops(refusal: Refusal) -> bool {
     refusal == ARCHIVE_MISSING || refusal == ARCHIVE_CHANGED || refusal == KEY_MISMATCH
 }
 
-/// The staging length of `reads` landing a console image of `image` bytes
-/// (pure): every image byte written by exactly one read, else [`UNCOVERED`]
-/// or [`OVERLAP`]. Reads may end past the image (play's staging does).
-pub fn staging_len(reads: &[ReadId], image: usize) -> Result<usize, Refusal> {
+/// The staging length of `reads` landing in a console image of `image` bytes
+/// (pure): every byte of the `wanted` ranges written by exactly one read, else
+/// [`UNCOVERED`] or [`OVERLAP`]. What nobody wants may stay unwritten: an
+/// upgrade reads only the mips the texture lacks (its first one only the
+/// smallest), the image has the place of them all. Reads may end past the
+/// image (play's staging does).
+pub fn staging_len(reads: &[ReadId], image: usize, wanted: &[(u64, u64)]) -> Result<usize, Refusal> {
     let mut spans = reads
         .iter()
-        .map(|r| {
-            let start = usize::try_from(r.staging_offset).map_err(|_| SIZE)?;
-            let end = start.checked_add(r.destination_size as usize).ok_or(SIZE)?;
-            Ok((start, end))
-        })
+        .map(|r| Ok((r.staging_offset, r.staging_offset.checked_add(u64::from(r.destination_size)).ok_or(SIZE)?)))
         .collect::<Result<Vec<_>, Refusal>>()?;
     spans.sort_unstable();
-    let mut covered = 0;
-    for &(start, end) in &spans {
-        if start < covered {
-            return Err(OVERLAP);
-        }
-        if start > covered && start < image {
-            return Err(UNCOVERED);
-        }
-        covered = end;
+    if spans.windows(2).any(|pair| pair[1].0 < pair[0].1) {
+        return Err(OVERLAP);
     }
-    if covered < image {
+    let written = |&(lo, hi): &(u64, u64)| {
+        let end = spans.iter().fold(lo, |at, &(start, end)| if start <= at { at.max(end) } else { at });
+        end >= hi
+    };
+    if spans.is_empty() || !wanted.iter().all(written) {
         return Err(UNCOVERED);
     }
-    Ok(covered.max(image))
+    let end = spans.last().map_or(0, |span| span.1);
+    Ok(usize::try_from(end).map_err(|_| SIZE)?.max(image))
 }
 
 /// The bytes of `u` in the record's staged image (pure).
@@ -226,18 +220,16 @@ fn read_at(file: &std::fs::File, mut offset: u64, mut out: &mut [u8]) -> Result<
 }
 
 thread_local! {
-    /// The converting thread's decoder, source buffer, image and codec.
-    static WORK: RefCell<Work> = RefCell::new(Work::default());
+    /// The converting thread's decoder, source buffer and image.
+    pub(super) static WORK: RefCell<Work> = RefCell::new(Work::default());
 }
 
 #[derive(Default)]
-struct Work {
+pub(super) struct Work {
     decoder: Decoder,
     source: Vec<u8>,
     staging: Vec<u8>,
     image: Vec<u8>,
-    packed: Vec<u8>,
-    codec: Option<GDeflate>,
 }
 
 /// Lands `read` in `staging` (play's layout) from `file`.
@@ -261,29 +253,86 @@ fn land(work: &mut Work, file: &std::fs::File, read: &ListedRead) -> Result<(), 
 }
 
 /// What every conversion shares.
-struct Context<'a> {
-    cache: &'a AssetStore,
+pub(super) struct Context<'a> {
+    pub(super) cache: &'a AssetStore,
     /// `None`: a dry run (nothing read, converted or stored).
     device: Option<SharedDevice<'a>>,
     archives: Archives,
-    dll_dir: &'a Path,
+    /// What this start may still add to a store of limited size.
+    budget: Option<crate::dstorage::on_demand::Budget>,
 }
 
-/// Converts one record (see the module).
-fn convert(listed: &Listed, ctx: &Context<'_>) -> Outcome {
+impl<'a> Context<'a> {
+    pub(super) fn new(cache: &'a AssetStore, device: Option<&'a ID3D12Device>, title_dir: &Path) -> Self {
+        use std::os::windows::ffi::OsStrExt;
+        let archives = Archives { root: title_dir.as_os_str().encode_wide().collect(), open: Mutex::new(HashMap::new()) };
+        Self { cache, device: device.map(SharedDevice), archives, budget: None }
+    }
+}
+
+/// The original at the host path `path`, with this `identity`.
+fn owner_of(title_dir: &Path, path: &[u16], identity: u64) -> Owner {
+    let path = std::path::PathBuf::from(std::ffi::OsString::from_wide(path));
+    let relative = walk::relative(title_dir, &path).map(|w| String::from_utf16_lossy(&w)).unwrap_or_default();
+    Owner::of(&relative, identity)
+}
+
+/// Converts one record (see the module); its units are the original `owner`'s.
+fn convert(listed: &Listed, owner: Owner, ctx: &Context<'_>) -> Outcome {
+    if ctx.device.is_some() {
+        listed.units.iter().for_each(|u| ctx.cache.claim(u.key, owner));
+    }
+    if ctx.budget.as_ref().is_some_and(|budget| budget.exhausted()) {
+        return Outcome::default();
+    }
     let todo: Vec<&Unit> = listed.units.iter().filter(|u| !ctx.cache.contains(u.key)).collect();
     let mut outcome = Outcome { already: listed.units.len() - todo.len(), ..Outcome::default() };
     if todo.is_empty() {
         return outcome;
     }
-    let converted = WORK.with_borrow_mut(|work| convert_units(listed, &todo, work, ctx, &mut outcome));
+    let converted = WORK.with_borrow_mut(|work| convert_units(listed, &todo, owner, work, ctx, &mut outcome));
     if let Err(refusal) = converted {
         outcome.refused = Some(refusal);
     }
     outcome
 }
 
-fn convert_units(listed: &Listed, todo: &[&Unit], work: &mut Work, ctx: &Context<'_>, outcome: &mut Outcome) -> Result<(), Refusal> {
+fn convert_units(listed: &Listed, todo: &[&Unit], owner: Owner, work: &mut Work, ctx: &Context<'_>, outcome: &mut Outcome) -> Result<(), Refusal> {
+    if ctx.device.is_none() {
+        opened(listed, todo, ctx)?;
+        // The dry run: what would be converted, in console bytes.
+        outcome.converted += todo.len();
+        outcome.raw += todo.iter().map(|u| u.id.size).sum::<u64>();
+        return Ok(());
+    }
+    let mut back = Vec::new();
+    made(listed, todo, work, ctx, &mut |u, image| {
+        let raw_len = u32::try_from(image.len()).map_err(|_| SIZE)?;
+        let packed = encode_kept(image, Order::Halves8, &mut back)?;
+        // Only the payloads count, not metadata, pipelines or shaders.
+        if ctx.budget.as_ref().is_some_and(|budget| !budget.reserve(packed.len() as u64)) {
+            return Ok(());
+        }
+        outcome.raw += u64::from(raw_len);
+        outcome.stored += packed.len() as u64;
+        ctx.cache.put_replace_wait(owner, u.key, KIND_TEXTURE_MIPS_BLOCKS, raw_len, packed)?;
+        note(Signal::Convert);
+        outcome.converted += 1;
+        Ok(())
+    })
+}
+
+/// The archives of a record's reads, and the sizes of its staging and its image.
+struct Opened {
+    files: Vec<Arc<Result<std::fs::File, Refusal>>>,
+    staging: usize,
+    image: usize,
+    /// The bytes of the units asked for in the staged image.
+    wanted: Vec<(u64, u64)>,
+}
+
+/// The checks of a record before anything of it is read (steps 2 to 4).
+fn opened(listed: &Listed, todo: &[&Unit], ctx: &Context<'_>) -> Result<Opened, Refusal> {
     for u in &listed.units {
         if unit_key(&listed.desc, &listed.facts, &u.id) != u.key || listed.reads.iter().any(|r| r.id.archive != u.id.archive) {
             return Err(KEY_MISMATCH);
@@ -292,38 +341,30 @@ fn convert_units(listed: &Listed, todo: &[&Unit], work: &mut Work, ctx: &Context
     let files = listed.reads.iter().map(|r| ctx.archives.open(&r.path, r.id.archive)).collect::<Result<Vec<_>, Refusal>>()?;
     let ids: Vec<ReadId> = listed.reads.iter().map(|r| r.id).collect();
     let image = usize::try_from(listed.image).map_err(|_| SIZE)?;
-    let len = staging_len(&ids, image)?;
-    let Some(device) = &ctx.device else {
-        // The dry run: what would be converted, in console bytes.
-        outcome.converted += todo.len();
-        outcome.raw += todo.iter().map(|u| u.id.size).sum::<u64>();
-        return Ok(());
-    };
+    let wanted = todo.iter().map(|u| staged(listed, u)).collect::<Result<Vec<_>, Refusal>>()?;
+    Ok(Opened { files, staging: staging_len(&ids, image, &wanted)?, image, wanted })
+}
+
+/// What a converted unit is handed to: the unit and its image.
+pub(super) type Made<'a> = &'a mut dyn FnMut(&Unit, &[u8]) -> Result<(), Refusal>;
+
+/// Reads what the units `todo` of `listed` need and hands each one's converted
+/// image to `each`. The context has a device.
+pub(super) fn made(listed: &Listed, todo: &[&Unit], work: &mut Work, ctx: &Context<'_>, each: Made<'_>) -> Result<(), Refusal> {
+    let device = ctx.device.as_ref().ok_or(SIZE)?;
+    let Opened { files, staging: len, image, wanted } = opened(listed, todo, ctx)?;
     work.staging.clear();
     enginehook_telemetry::zeroed!(PREWARM_IMAGE, len, work.staging.resize(len, 0));
-    let wanted = todo.iter().map(|u| staged(listed, u)).collect::<Result<Vec<_>, Refusal>>()?;
     for (read, file) in listed.reads.iter().zip(&files).filter(|(r, _)| needed(&r.id, &wanted)) {
         let file = file.as_ref().as_ref().map_err(|r| *r)?;
         land(work, file, read)?;
         note(Signal::Convert);
     }
-    if work.codec.is_none() {
-        // One thread each: the conversion's count is the number of workers.
-        work.codec = Some(GDeflate::load(ctx.dll_dir, 1, PREWARM_LEVEL)?);
-    }
     let plan = listed.facts.plan();
     let source = ChainSource::new(&plan, &work.staging[..image], listed.top)?;
     for u in todo {
         source.convert(device.0, u.id.first, u.id.count, &mut work.image)?;
-        let raw_len = u32::try_from(work.image.len()).map_err(|_| SIZE)?;
-        let mut packed = std::mem::take(&mut work.packed);
-        packed.clear();
-        work.codec.as_ref().ok_or(SIZE)?.compress(&work.image, &mut packed)?;
-        outcome.raw += u64::from(raw_len);
-        outcome.stored += packed.len() as u64;
-        ctx.cache.put_wait(u.key, KIND_TEXTURE_MIPS, raw_len, packed)?;
-        note(Signal::Convert);
-        outcome.converted += 1;
+        each(u, &work.image)?;
     }
     Ok(())
 }
@@ -368,9 +409,10 @@ pub const SOURCES: [&str; 2] = ["store walk", "play's list"];
 /// `image_hash` installed at `title_dir` (see the module), on `pool`.
 /// `device` `None` is a dry run: every store and the list are walked and
 /// keyed and the cache is asked, nothing is read, converted or stored and
-/// the list is kept. `dll_dir` holds `dstorage.dll` (the GDeflate codec).
+/// the list is kept.
 /// Stores whose identity is in `unchanged` are not walked, unless the cache
-/// starts empty. `cancel` is checked per job: when set, the jobs left do
+/// starts empty or has units that do not say whose they are. At the end the units
+/// no store asks for any more go ([`AssetStore::sweep`]). `cancel` is checked per job: when set, the jobs left do
 /// nothing, what was stored is finished and [`CANCELLED`] answered. Every store opened, read landed, unit
 /// stored and job finished is a watchdog signal ([`Signal::Convert`]).
 #[allow(clippy::too_many_arguments)]
@@ -380,12 +422,10 @@ pub fn prewarm(
     cache_root: &Path,
     image_hash: &str,
     title_dir: &Path,
-    dll_dir: &Path,
     unchanged: &[u64],
     cancel: &AtomicBool,
     progress: Progress,
 ) -> Result<Report, Refusal> {
-    use std::os::windows::ffi::OsStrExt;
     let migrated = |m: enginehook_cache::Migrate| match m {
         enginehook_cache::Migrate::Begin { units, bytes } => println!("prewarm        textures migrating {units} units, {:.1} GiB", bytes as f64 / (1u64 << 30) as f64),
         enginehook_cache::Migrate::Copied { units, bytes } => println!("prewarm          migrated {units} units, {:.1} GiB", bytes as f64 / (1u64 << 30) as f64),
@@ -396,23 +436,37 @@ pub fn prewarm(
         enginehook_cache::Opening::Migrate(m) => migrated(m),
         enginehook_cache::Opening::Recheck(r) => super::stamp::rechecked("textures", r, progress),
     };
-    let cache = AssetStore::open_write_with(cache_root, "assets", &super::stored::identity(), &opening)?;
+    let gone = gone::absent(cache_root, title_dir, "ttpf")?;
+    if !gone.is_empty() && AssetStore::lost(cache_root, super::stamp::STORE_KIND, &super::stored::identity())? {
+        return Err(gone::needed(&gone));
+    }
+    let cache = AssetStore::open_write_with(cache_root, super::stamp::STORE_KIND, &super::stored::identity(), &opening)?;
+    let there = super::stamp::stores(title_dir, &gone)?;
     let unchanged = super::stamp::spared(cache_root, &cache, unchanged, device.is_none())?;
+    let unchanged = if device.is_some() && cache.unowned() { &[] } else { unchanged };
     let identity = convert_list::identity(image_hash);
     let list_path = cache.dir().join(convert_list::FILE);
     let records = convert_list::read(&list_path, &identity)?;
-    let ctx = Context {
-        cache: &cache,
-        device: device.map(SharedDevice),
-        archives: Archives { root: title_dir.as_os_str().encode_wide().collect(), open: Mutex::new(HashMap::new()) },
-        dll_dir,
-    };
+    let mut ctx = Context::new(&cache, device, title_dir);
+    let dynamic = crate::dstorage::on_demand::streams();
+    if dynamic && device.is_some() {
+        let used = match std::fs::metadata(cache.data_path()) {
+            Ok(meta) => meta.len(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+            Err(_) => u64::MAX,
+        };
+        let free = enginehook_cache::free_space(cache_root).unwrap_or(0);
+        ctx.budget = Some(crate::dstorage::on_demand::Budget::new(crate::dstorage::on_demand::limit(), used, free));
+    }
     let mut report = Report::default();
     // The walk: every page of every store, one job each.
     let wanted: HashSet<Place> = records.iter().flat_map(|l| l.units.iter().map(move |u| place(l, u))).collect();
     let walked_keys: Mutex<HashMap<Place, enginehook_cache::Key>> = Mutex::new(HashMap::new());
-    let mut stores = Vec::new();
-    for path in walk::stores(title_dir) {
+    let mut stores = if device.is_some() && !dynamic { gone_stores(&cache, cache_root, title_dir, &gone, unchanged, &records)? } else { Vec::new() };
+    report.unchanged += gone.iter().filter(|o| unchanged.contains(&o.identity)).count();
+    // Only revisit ranges requested by the previous session. Never enumerate
+    // and convert every texture page while the original files are read in play.
+    for path in walk::stores(title_dir)?.into_iter().filter(|_| !dynamic) {
         let opened = Walked::open(title_dir, &path);
         note(Signal::Convert);
         match opened {
@@ -425,6 +479,9 @@ pub fn prewarm(
     let jobs: Vec<(usize, usize)> = stores.iter().enumerate().flat_map(|(s, w)| (0..w.store.pages.len()).map(move |p| (s, p))).collect();
     report.pages = jobs.len();
     let walk: Mutex<(Section, usize)> = Mutex::new((Section::default(), 0));
+    // The stores with a page that could not be walked.
+    let cut: Mutex<HashSet<u64>> = Mutex::new(HashSet::new());
+    let owners: Vec<Owner> = stores.iter().map(|w| owner_of(title_dir, &w.path, w.archive)).collect();
     let done = AtomicUsize::new(0);
     let step = (jobs.len() / 100).max(1);
     let run = |i: usize| -> Result<(), Refusal> {
@@ -442,7 +499,7 @@ pub fn prewarm(
             Ok((listed, unkeyed)) => {
                 section.unkeyed += unkeyed;
                 for l in &listed {
-                    let o = run_guarded(|| convert(l, &ctx));
+                    let o = run_guarded(|| convert(l, owners[s], &ctx));
                     tally(&mut section, l, &o);
                     if let Some(refusal) = o.refused {
                         *section.refused.entry(refusal.name()).or_default() += 1;
@@ -458,7 +515,10 @@ pub fn prewarm(
                     }
                 }
             }
-            Err(refusal) => *section.refused.entry(refusal.name()).or_default() += 1,
+            Err(refusal) => {
+                *section.refused.entry(refusal.name()).or_default() += 1;
+                cut.lock().unwrap_or_else(|e| e.into_inner()).insert(stores[s].archive);
+            }
         }
         merge(&mut walk.lock().unwrap_or_else(|e| e.into_inner()).0, section);
         note(Signal::Convert);
@@ -488,8 +548,9 @@ pub fn prewarm(
             return Err(refusal);
         }
         let l = &records[i];
+        let owner = l.reads.first().map_or(Owner::NONE, |r| owner_of(title_dir, &r.path, r.id.archive).listed());
         let mismatch = l.units.iter().any(|u| walked_keys.get(&place(l, u)).is_some_and(|k| *k != u.key));
-        let outcome = if mismatch { Outcome { refused: Some(WALK_MISMATCH), ..Outcome::default() } } else { run_guarded(|| convert(l, &ctx)) };
+        let outcome = if mismatch { Outcome { refused: Some(WALK_MISMATCH), ..Outcome::default() } } else { run_guarded(|| convert(l, owner, &ctx)) };
         let _ = outcomes[i].set(outcome);
         note(Signal::Convert);
         let n = listed_done.fetch_add(1, Ordering::Relaxed) + 1;
@@ -500,6 +561,14 @@ pub fn prewarm(
     // The caller helped its batches: its buffers and codec go now (the boot
     // goes on to start the title on this thread).
     WORK.with_borrow_mut(|work| *work = Work::default());
+    if ctx.device.is_some() && !cancel.load(Ordering::Relaxed) && cache.failed().is_none() {
+        let cut = cut.into_inner().unwrap_or_else(|e| e.into_inner());
+        let whole = |id: u64| !cut.contains(&id) && stores.iter().any(|w| w.archive == id);
+        // An entry that says nothing may be one play asked for by itself: no earlier
+        // program noted it, and without it play stops.
+        let originals = Originals::new(there.iter().map(|s| (s.owner(), whole(s.identity))), true);
+        super::stamp::swept("textures", cache.sweep(&originals)?);
+    }
     boot_step::at("finishing the store", 0, 0);
     cache.finish()?;
     if cancel.load(Ordering::Relaxed) {
@@ -528,6 +597,36 @@ pub fn prewarm(
         convert_list::rewrite(&list_path, &identity, &kept)?;
     }
     Ok(report)
+}
+
+/// The stores of the `gone` originals that are walked, from their rests: every unit
+/// they or play's list ask for is stored, else nothing is converted and the refusal
+/// names the files to put back.
+fn gone_stores(cache: &AssetStore, cache_root: &Path, title_dir: &Path, gone: &[Original], unchanged: &[u64], records: &[Listed]) -> Result<Vec<Walked>, Refusal> {
+    let lacks = |l: &Listed| l.units.iter().any(|u| !cache.contains(u.key));
+    let mut out = Vec::new();
+    let mut needed = Vec::new();
+    for original in gone {
+        let mut lacking = records.iter().any(|l| l.reads.iter().any(|r| r.id.archive == original.identity) && lacks(l));
+        if !unchanged.contains(&original.identity) {
+            let walked = original.rest(cache_root).and_then(|rest| Walked::gone(title_dir, original, rest));
+            note(Signal::Convert);
+            match walked {
+                Ok(w) => {
+                    lacking |= (0..w.store.pages.len()).any(|page| w.records(page).is_ok_and(|(listed, _)| listed.iter().any(lacks)));
+                    out.push(w);
+                }
+                Err(refusal) => {
+                    tracing::warn!(refusal = refusal.name(), original = original.relative, "conversion: what was kept of an original cannot be used");
+                    lacking = true;
+                }
+            }
+        }
+        if lacking {
+            needed.push(original.clone());
+        }
+    }
+    if needed.is_empty() { Ok(out) } else { Err(gone::needed(&needed)) }
 }
 
 fn merge(into: &mut Section, from: Section) {

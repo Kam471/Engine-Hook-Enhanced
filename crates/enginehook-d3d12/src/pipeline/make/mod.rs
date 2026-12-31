@@ -7,8 +7,6 @@ pub(super) mod build;
 pub(super) mod check;
 pub(super) mod create;
 pub mod depth_bias;
-// The standard flavour leaves out its AGS table, not that table's imports.
-#[cfg_attr(not(feature = "amd"), allow(unused_imports))]
 pub(super) mod derived_root;
 pub(super) mod driver_key;
 pub(super) mod first_bind;

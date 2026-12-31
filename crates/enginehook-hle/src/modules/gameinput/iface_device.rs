@@ -81,7 +81,7 @@ pub(super) extern "system" fn set_rumble(this: *const Device, params: *const [f3
     };
     // The host write (to the pad's driver or a HID output report) happens on
     // the poll thread at its next poll, at most `POLL` later.
-    let motors = Motors::of(levels, enginehook_pads::settings::trigger_motors()).scaled(
+    let motors = Motors::of(levels, enginehook_pads::settings::motors()).scaled(
         enginehook_pads::settings::rumble_gain() * f32::from(enginehook_settings::hub::rumble()) / 100.0,
         enginehook_pads::settings::trigger_rumble_gain(),
     );

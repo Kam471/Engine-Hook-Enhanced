@@ -3,7 +3,7 @@
 //! from. Lives in the host texture, the one owner, and is dropped with it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use enginehook_contract::proof::Proof;
 use enginehook_core::resources::{Content, Key};
@@ -27,8 +27,47 @@ struct Marks {
     superseded: AtomicBool,
 }
 
+/// Mips a thread of ours is still reading or copying: it is made when they are
+/// asked for and ends with the proof of what wrote them. Nothing of a ticket
+/// waits for a thread of the title, so whoever waits for one goes on.
+#[derive(Default)]
+pub struct Ticket {
+    proof: Mutex<Option<Proof>>,
+    ended: Condvar,
+}
+
+impl Ticket {
+    /// The mips were written (or their texture is gone: [`Proof::NONE`]).
+    pub fn end(&self, proof: Proof) {
+        *self.proof.lock().unwrap_or_else(PoisonError::into_inner) = Some(proof);
+        self.ended.notify_all();
+    }
+
+    /// Blocks until [`Self::end`]; its proof.
+    pub fn wait(&self) -> Proof {
+        let mut proof = self.proof.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if let Some(proof) = *proof {
+                return proof;
+            }
+            proof = self.ended.wait(proof).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+/// What a range of mips waits for ([`Resident::standing`]).
+#[derive(Default)]
+pub struct Standing {
+    /// The proof of the mips already written, or handed to the card.
+    pub proof: Proof,
+    /// Whoever still works on the others.
+    pub coming: Vec<Arc<Ticket>>,
+}
+
 #[derive(Default)]
 struct Held {
+    /// Mips on their way that nobody has handed to the card yet.
+    coming: Vec<(u32, Arc<Ticket>)>,
     /// Mips written together, and by whom. No mip is in two of them.
     parts: Vec<(u32, Proof)>,
     /// [`Resident::take_over`].
@@ -80,10 +119,41 @@ impl Resident {
         }
     }
 
+    /// The mips `mask` are on their way: until [`Self::arrive`] they count as
+    /// not resident.
+    pub fn expect(&self, mask: u32, ticket: Arc<Ticket>) {
+        self.marks().held().coming.push((mask, ticket));
+    }
+
+    /// What `ticket` stood for was written and marked.
+    pub fn arrive(&self, ticket: &Arc<Ticket>) {
+        self.marks().held().coming.retain(|(_, other)| !Arc::ptr_eq(other, ticket));
+    }
+
+    /// Every mip of `mask` is resident or on its way: what is to be waited
+    /// for. `None` when one of them is neither.
+    pub fn standing(&self, mask: u32) -> Option<Standing> {
+        let held = self.marks.get()?.held();
+        let mut standing = Standing::default();
+        let mut mips = 0;
+        for (theirs, ticket) in held.coming.iter().filter(|(theirs, _)| theirs & mask != 0) {
+            mips |= theirs;
+            standing.coming.push(Arc::clone(ticket));
+        }
+        for &(theirs, by) in held.parts.iter().filter(|(theirs, _)| theirs & mask != 0) {
+            mips |= theirs;
+            standing.proof = standing.proof.and(by);
+        }
+        (mask != 0 && mips & mask == mask).then_some(standing)
+    }
+
     /// The proof that completes `mask` when every mip of it is resident: that
     /// of the producers of these mips.
     pub fn covers(&self, mask: u32) -> Option<Proof> {
         let held = self.marks.get()?.held();
+        if held.coming.iter().any(|(theirs, _)| theirs & mask != 0) {
+            return None;
+        }
         let (mips, proof) = held
             .parts
             .iter()
@@ -164,6 +234,24 @@ mod tests {
         r.mark(Resident::mask(0, 5), load(7));
         assert_eq!(r.covers(Resident::mask(0, 5)), Some(load(7).and(Proof::copy(2))));
         assert!(r.marks().held().parts.len() <= 32);
+    }
+
+    #[test]
+    fn mips_on_their_way_are_waited_for_and_not_shown() {
+        let r = Resident::default();
+        r.mark(Resident::mask(4, 5), Proof::copy(3));
+        let ticket = Arc::new(Ticket::default());
+        r.expect(Resident::mask(2, 2), Arc::clone(&ticket));
+        assert_eq!(r.covers(Resident::mask(2, 7)), None);
+        assert_eq!(r.covers(Resident::mask(4, 5)), Some(Proof::copy(3)), "the ones it had are shown meanwhile");
+        let standing = r.standing(Resident::mask(2, 7)).unwrap();
+        assert_eq!((standing.proof, standing.coming.len()), (Proof::copy(3), 1));
+        assert!(r.standing(Resident::mask(1, 8)).is_none(), "nobody was asked for mip 1");
+        r.mark(Resident::mask(2, 2), Proof::copy(8));
+        r.arrive(&ticket);
+        ticket.end(Proof::copy(8));
+        assert_eq!(standing.coming[0].wait(), Proof::copy(8));
+        assert_eq!(r.covers(Resident::mask(2, 7)), Some(Proof::copy(8)));
     }
 
     #[test]

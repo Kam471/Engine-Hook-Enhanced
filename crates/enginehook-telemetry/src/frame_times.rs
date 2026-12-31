@@ -13,11 +13,19 @@
 //!   of `enginehook-d3d12` ([`gpu`]) a few frames later, once the timestamps
 //!   it already places at command-list boundaries were resolved and read
 //!   back: the span from the first list's begin to the last list's end of
-//!   the work submitted for that frame, and the busy time inside it.
+//!   the work submitted for that frame, the busy time inside it and the
+//!   moment that last list ended.
 //!
 //! The frame index of a submission is [`frame_index`]: work submitted after
 //! present `n - 1` belongs to frame `n`, the frame the CPU record of present
 //! `n` closes.
+//!
+//! `gpu_end_s` is the end of the frame's last timed list on the direct queue,
+//! on the clock of `t_s`. From one frame's to the next is the pace at which
+//! the card finishes frames; `wall_ms` is the pace of the present calls, which
+//! run ahead of the card by up to two frames. It is no new timestamp. Our own
+//! present list, the last of a frame, carries none: the picture is finished a
+//! little later, by about the same in every frame.
 //!
 //! Cost on the frame path: per present two TSC reads, a handful of relaxed
 //! atomics, one `QueryThreadCycleTime` and one `try_send` of a small `Copy`
@@ -52,7 +60,7 @@ const CHANNEL: usize = 1024;
 const FLUSH: Duration = Duration::from_secs(1);
 
 /// The tab-separated header of `frame-times.tsv`. Empty cells are unknown.
-pub const HEADER: &str = "frame\tt_s\twall_ms\tcpu_ms\trender_busy_ms\tpresent_ms\tpace_ms\tgpu_direct_ms\tgpu_direct_busy_ms\tgpu_compute_ms\tgpu_compute_busy_ms\tuntimed\tdropped";
+pub const HEADER: &str = "frame\tt_s\twall_ms\tcpu_ms\trender_busy_ms\tpresent_ms\tpace_ms\tgpu_direct_ms\tgpu_direct_busy_ms\tgpu_compute_ms\tgpu_compute_busy_ms\tuntimed\tdropped\tgpu_end_s";
 
 /// A timed queue of the GPU record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,12 +91,14 @@ pub struct CpuFrame {
 
 impl GpuFrame {
     /// Two queues of one kind in one frame: the busy times add up (they may
-    /// overlap), the span is the longer one (each queue has its own clock).
+    /// overlap), the span is the longer one (each queue has its own clock),
+    /// the end the later one.
     fn with(self, other: Self) -> Self {
         Self {
             span_ns: self.span_ns.max(other.span_ns),
             busy_ns: self.busy_ns + other.busy_ns,
             untimed: self.untimed + other.untimed,
+            end_ns: self.end_ns.max(other.end_ns),
             ..self
         }
     }
@@ -105,6 +115,9 @@ pub struct GpuFrame {
     pub busy_ns: u64,
     /// Executes of the frame that carried no timestamps.
     pub untimed: u32,
+    /// The last list's end, in nanoseconds of the performance counter
+    /// (`None`: no execute was timed, or the queue has no calibration yet).
+    pub end_ns: Option<u64>,
 }
 
 /// What the frame path sends to the writer.
@@ -235,9 +248,31 @@ impl Joiner {
     }
 }
 
-/// Writes `row` as one `frame-times.tsv` line: ticks become milliseconds at
-/// `ns_per_tick`, `t_s` counts from the TSC `origin`.
-pub fn write_row(out: &mut impl Write, row: &Row, origin: u64, ns_per_tick: f64, dropped: u64) -> std::io::Result<()> {
+/// What the writer needs to put both clocks on `t_s`.
+#[derive(Clone, Copy, Debug)]
+pub struct Clocks {
+    /// The TSC of second 0.
+    pub origin: u64,
+    pub ns_per_tick: f64,
+    /// The performance counter (nanoseconds) and the TSC at one moment. One
+    /// for the whole run, so an error in it moves every frame alike.
+    pub joined: Option<(u64, u64)>,
+}
+
+impl Clocks {
+    /// A time of the performance counter as `t_s` counts it; the first
+    /// frame's GPU work may end before second 0.
+    fn counter_s(&self, ns: u64) -> Option<f64> {
+        let (at_ns, at_ticks) = self.joined?;
+        let joined = (i128::from(at_ticks) - i128::from(self.origin)) as f64 * self.ns_per_tick;
+        Some((joined + (i128::from(ns) - i128::from(at_ns)) as f64) / 1e9)
+    }
+}
+
+/// Writes `row` as one `frame-times.tsv` line: ticks become milliseconds, the
+/// times of a moment count from `clocks.origin`.
+pub fn write_row(out: &mut impl Write, row: &Row, clocks: &Clocks, dropped: u64) -> std::io::Result<()> {
+    let &Clocks { origin, ns_per_tick, .. } = clocks;
     let ms = |ticks: Option<u64>| ticks.map(|t| t as f64 * ns_per_tick / 1e6);
     let cell = |v: Option<f64>| v.map(|v| format!("{v:.3}")).unwrap_or_default();
     let cpu = row.cpu.unwrap_or_default();
@@ -252,9 +287,10 @@ pub fn write_row(out: &mut impl Write, row: &Row, origin: u64, ns_per_tick: f64,
     };
     let (direct, direct_busy, direct_untimed) = gpu(0);
     let (compute, compute_busy, compute_untimed) = gpu(1);
+    let end = row.gpu[0].and_then(|g| g.end_ns).and_then(|ns| clocks.counter_s(ns));
     writeln!(
         out,
-        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{direct}\t{direct_busy}\t{compute}\t{compute_busy}\t{}\t{dropped}",
+        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{direct}\t{direct_busy}\t{compute}\t{compute_busy}\t{}\t{dropped}\t{}",
         row.frame,
         t.map(|t| format!("{t:.4}")).unwrap_or_default(),
         cell(ms(cpu.wall)),
@@ -263,6 +299,7 @@ pub fn write_row(out: &mut impl Write, row: &Row, origin: u64, ns_per_tick: f64,
         cell(ms(cpu.present)),
         cell(ms(cpu.pace)),
         direct_untimed + compute_untimed,
+        end.map(|s| format!("{s:.6}")).unwrap_or_default(),
     )
 }
 
@@ -372,6 +409,7 @@ pub fn start(path: &Path) -> std::io::Result<()> {
 
 fn write_loop(rx: &Receiver<Record>, out: &mut BufWriter<File>) {
     let start = (Instant::now(), clock::ticks());
+    let joined = clock::counter_ns().map(|ns| (ns, clock::ticks()));
     let mut joiner = Joiner::new();
     let mut origin = 0u64;
     let mut last_flush = Instant::now();
@@ -384,7 +422,7 @@ fn write_loop(rx: &Receiver<Record>, out: &mut BufWriter<File>) {
             if origin == 0 {
                 origin = row.cpu.map_or(0, |c| c.at);
             }
-            let _ = write_row(out, row, origin, ns_per_tick, dropped);
+            let _ = write_row(out, row, &Clocks { origin, ns_per_tick, joined }, dropped);
         };
         match record {
             Ok(record) => joiner.push(record, &mut emit),

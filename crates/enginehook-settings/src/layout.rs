@@ -1,16 +1,20 @@
 //! The words of the settings (names, values, help), shared by the F10 menu
 //! ([`crate::menu_view`]) and the launcher.
 
-use enginehook_text::t;
+use std::borrow::Cow;
 
+use enginehook_keys::bindings::Action;
+use enginehook_text::{Text, m, t};
+
+use crate::hub::shortcuts;
 use crate::knobs::{KNOBS, LEVELS};
 use crate::model::{Applies, Field, Fsr4Model, Settings, Upscaler, own_upscaler};
 use crate::words::{shown, switch};
 
 /// The FSR 4 choice in the menu while the user's own upscaler answers its calls.
-pub(crate) const OWN_LABEL: enginehook_text::Text = t::F10_UPSCALER_OWN;
-pub(crate) const OWN_ABOUT: enginehook_text::Text = t::F10_UPSCALER_OWN_ABOUT;
-pub(crate) const OWN_MODEL: enginehook_text::Text = t::F10_UPSCALER_OWN_MODEL;
+pub(crate) const OWN_LABEL: Text = t::F10_UPSCALER_OWN;
+pub(crate) const OWN_ABOUT: Text = t::F10_UPSCALER_OWN_ABOUT;
+pub(crate) const OWN_MODEL: Text = t::F10_UPSCALER_OWN_MODEL;
 
 /// The value text of `field`.
 pub fn value_text(settings: &Settings, field: Field) -> &'static str {
@@ -54,6 +58,9 @@ pub fn value_text(settings: &Settings, field: Field) -> &'static str {
         Field::FirstPerson => switch(settings.first_person),
         Field::FirstPersonFov => settings.first_person_fov.label(),
         Field::TextureDetail => settings.texture_detail.label(),
+        Field::LowVideoMemory => switch(settings.low_video_memory),
+        Field::GrassDistance => settings.distances.grass.label(),
+        Field::WorldDistances => settings.distances.world.label(),
         Field::Effect(effect) => switch(settings.effects.on(effect)),
         Field::HdrOutput => switch(settings.hdr),
         Field::Hdr(knob) => knob.shown(settings.hdr_look.get(knob)),
@@ -87,42 +94,50 @@ pub fn value_text(settings: &Settings, field: Field) -> &'static str {
 
 /// The label of `field`.
 pub fn label_text(field: Field) -> &'static str {
+    label_in(field, Text::get)
+}
+
+/// The label of `field` in the language `read` takes.
+pub(crate) fn label_in(field: Field, read: fn(Text) -> &'static str) -> &'static str {
     match field {
-        Field::FpsCap => t::F10_FPS_CAP.get(),
-        Field::Present => t::F10_PRESENT.get(),
-        Field::Internal => t::F10_OUTPUT.get(),
-        Field::Upscaler => t::F10_UPSCALER.get(),
-        Field::RenderScale => t::F10_RENDER_SCALE.get(),
-        Field::Fsr4Model => t::F10_FSR4_MODEL.get(),
-        Field::DlssModel => t::F10_DLSS_MODEL.get(),
+        Field::FpsCap => read(t::F10_FPS_CAP),
+        Field::Present => read(t::F10_PRESENT),
+        Field::Internal => read(t::F10_OUTPUT),
+        Field::Upscaler => read(t::F10_UPSCALER),
+        Field::RenderScale => read(t::F10_RENDER_SCALE),
+        Field::Fsr4Model => read(t::F10_FSR4_MODEL),
+        Field::Language => read(t::F10_LANGUAGE),
+        Field::InterfaceLanguage => read(t::F10_INTERFACE_LANGUAGE),
+        Field::Subtitles => read(t::F10_SUBTITLES),
+        Field::DlssModel => read(t::F10_DLSS_MODEL),
         Field::RayReconstruction => "Ray Reconstruction",
-        Field::FrameGeneration => t::F10_FRAME_GENERATION.get(),
+        Field::FrameGeneration => read(t::F10_FRAME_GENERATION),
         // A product's name.
         Field::SharpHud => "Sharper HUD",
-        Field::FrameMaker => t::F10_FRAME_MAKER.get(),
+        Field::FrameMaker => read(t::F10_FRAME_MAKER),
         Field::NeuralRendering => "Neural Rendering",
         Field::FineHair => "Finer hair",
         Field::Reflex => "NVIDIA Reflex",
-        Field::Language => t::F10_LANGUAGE.get(),
-        Field::InterfaceLanguage => t::F10_INTERFACE_LANGUAGE.get(),
-        Field::Subtitles => t::F10_SUBTITLES.get(),
         // A product's name.
         Field::AntiLag => "AMD Anti-Lag 2",
+        Field::FirstPerson => read(t::F10_FIRST_PERSON),
+        Field::FirstPersonFov => read(t::F10_FIRST_PERSON_FOV),
+        Field::TextureDetail => read(t::F10_TEXTURE_DETAIL),
+        Field::LowVideoMemory => read(t::F10_LOW_MEMORY),
+        Field::GrassDistance => read(t::F10_GRASS_DISTANCE),
+        Field::WorldDistances => read(t::F10_WORLD_DISTANCES),
+        Field::PerfOverlay => read(t::F10_PERF_OVERLAY),
+        Field::OverlayCorner => read(t::F10_COUNTER_CORNER),
+        Field::CounterSize => read(t::F10_COUNTER_SIZE),
+        Field::OverlayScale => read(t::F10_TEXT_SIZE),
+        Field::Title(index) => KNOBS.get(index).map_or("?", |k| read(k.label)),
+        Field::Preset => read(t::F10_PRESET),
+        Field::Profile => read(t::F10_PROFILE),
+        Field::Effect(effect) => read(effect.name()),
         Field::MaxRayTracing => "Max Ray Tracing (Beer RR)",
-        Field::SpeedLimiter => t::F10_SPEED_LIMITER.get(),
+        Field::SpeedLimiter => read(t::F10_SPEED_LIMITER),
         Field::Rumble => "Controller rumble",
         Field::TriggerRumble => "Xbox trigger rumble",
-        Field::FirstPerson => t::F10_FIRST_PERSON.get(),
-        Field::FirstPersonFov => t::F10_FIRST_PERSON_FOV.get(),
-        Field::TextureDetail => t::F10_TEXTURE_DETAIL.get(),
-        Field::PerfOverlay => t::F10_PERF_OVERLAY.get(),
-        Field::OverlayCorner => t::F10_COUNTER_CORNER.get(),
-        Field::CounterSize => t::F10_COUNTER_SIZE.get(),
-        Field::OverlayScale => t::F10_TEXT_SIZE.get(),
-        Field::Title(index) => KNOBS.get(index).map_or("?", |k| k.label.get()),
-        Field::Preset => t::F10_PRESET.get(),
-        Field::Profile => t::F10_PROFILE.get(),
-        Field::Effect(effect) => effect.label(),
         Field::HdrOutput => "HDR output",
         Field::Hdr(knob) => knob.label(),
         Field::Neural(knob) => knob.label(),
@@ -130,50 +145,95 @@ pub fn label_text(field: Field) -> &'static str {
     }
 }
 
+/// [`label_text`] in the menu: with the key in force that does the same, when
+/// there is one.
+pub(crate) fn label_with_key(field: Field) -> Cow<'static, str> {
+    let label = label_text(field);
+    let key = if field == Field::PerfOverlay { shortcuts::name(Action::PerformanceDisplay) } else { None };
+    key.map_or(Cow::Borrowed(label), |key| m::f10_value_with_note(label, &key).into())
+}
+
 /// The one-line description of `field` shown under the focused row.
 pub fn about_text(settings: &Settings, field: Field) -> &'static str {
     match field {
-        Field::Title(index) => KNOBS.get(index).map_or("", |k| k.about.get()),
         Field::Upscaler if settings.upscaler == Upscaler::Temporal && own_upscaler() => OWN_ABOUT.get(),
         Field::Fsr4Model if own_upscaler() => OWN_MODEL.get(),
-        Field::Upscaler => settings.upscaler.about(),
-        Field::Preset => t::F10_PRESET_ABOUT.get(),
-        Field::Profile => t::F10_PROFILE_ABOUT.get(),
-        Field::FpsCap => t::F10_FPS_CAP_ABOUT.get(),
-        Field::Present => t::F10_PRESENT_ABOUT.get(),
-        Field::Internal => t::F10_OUTPUT_ABOUT.get(),
-        Field::RenderScale => t::F10_RENDER_SCALE_ABOUT.get(),
-        Field::Fsr4Model => t::F10_FSR4_MODEL_ABOUT.get(),
-        Field::DlssModel => t::F10_DLSS_MODEL_ABOUT.get(),
-        Field::RayReconstruction => t::F10_RAY_RECONSTRUCTION_ABOUT.get(),
+        Field::Upscaler => settings.upscaler.about().get(),
         Field::FrameGeneration if crate::nvidia::missing().generation_later => "The game was started with it off: begins at the next start.",
-        Field::FrameGeneration => t::F10_FRAME_GENERATION_ABOUT.get(),
+        _ => help_in(field, Text::get),
+    }
+}
+
+/// That description, whatever is chosen, in the language `read` takes.
+pub(crate) fn help_in(field: Field, read: fn(Text) -> &'static str) -> &'static str {
+    match field {
+        Field::Title(index) => KNOBS.get(index).map_or("", |k| read(k.about)),
+        Field::Upscaler => read(t::F10_UPSCALER),
+        Field::Preset => read(t::F10_PRESET_ABOUT),
+        Field::Profile => read(t::F10_PROFILE_ABOUT),
+        Field::FpsCap => read(t::F10_FPS_CAP_ABOUT),
+        Field::Present => read(t::F10_PRESENT_ABOUT),
+        Field::Internal => read(t::F10_OUTPUT_ABOUT),
+        Field::RenderScale => read(t::F10_RENDER_SCALE_ABOUT),
+        Field::Fsr4Model => read(t::F10_FSR4_MODEL_ABOUT),
+        Field::PerfOverlay => read(t::F10_PERF_OVERLAY_ABOUT),
+        Field::OverlayCorner => read(t::F10_COUNTER_CORNER_ABOUT),
+        Field::CounterSize => read(t::F10_COUNTER_SIZE_ABOUT),
+        Field::OverlayScale => read(t::F10_TEXT_SIZE_ABOUT),
+        Field::Language => read(t::F10_LANGUAGE_ABOUT),
+        Field::InterfaceLanguage => read(t::F10_INTERFACE_LANGUAGE_ABOUT),
+        Field::Subtitles => read(t::F10_SUBTITLES_ABOUT),
+        Field::AntiLag => read(t::F10_ANTI_LAG_ABOUT),
+        Field::FirstPerson => read(t::F10_FIRST_PERSON_ABOUT),
+        Field::FirstPersonFov => read(t::F10_FIRST_PERSON_FOV_ABOUT),
+        Field::TextureDetail => read(t::F10_TEXTURE_DETAIL_ABOUT),
+        Field::LowVideoMemory => read(t::F10_LOW_MEMORY_ABOUT),
+        Field::GrassDistance => read(t::F10_GRASS_DISTANCE_ABOUT),
+        Field::WorldDistances => read(t::F10_WORLD_DISTANCES_ABOUT),
+        Field::DlssModel => read(t::F10_DLSS_MODEL_ABOUT),
+        Field::RayReconstruction => read(t::F10_RAY_RECONSTRUCTION_ABOUT),
+        Field::FrameGeneration => read(t::F10_FRAME_GENERATION_ABOUT),
         Field::SharpHud => "Keeps prompts and HUD sharp in the extra frames.",
-        Field::FrameMaker => t::F10_FRAME_MAKER_ABOUT.get(),
+        Field::FrameMaker => read(t::F10_FRAME_MAKER_ABOUT),
         Field::NeuralRendering => "DLSS 5. Needs nvngx_dlssnr.dll. Costs FPS. Ctrl+F3.",
         Field::FineHair => "Thinner, sharper strands. Needs DLSS. Restart to apply.",
-        Field::Reflex => t::F10_REFLEX_ABOUT.get(),
-        Field::PerfOverlay => t::F10_PERF_OVERLAY_ABOUT.get(),
-        Field::OverlayCorner => t::F10_COUNTER_CORNER_ABOUT.get(),
-        Field::CounterSize => t::F10_COUNTER_SIZE_ABOUT.get(),
-        Field::OverlayScale => t::F10_TEXT_SIZE_ABOUT.get(),
-        Field::Language => t::F10_LANGUAGE_ABOUT.get(),
-        Field::InterfaceLanguage => t::F10_INTERFACE_LANGUAGE_ABOUT.get(),
-        Field::Subtitles => t::F10_SUBTITLES_ABOUT.get(),
-        Field::AntiLag => t::F10_ANTI_LAG_ABOUT.get(),
-        Field::MaxRayTracing => t::F10_MAX_RAY_TRACING_ABOUT.get(),
-        Field::SpeedLimiter => t::F10_SPEED_LIMITER_ABOUT.get(),
+        Field::Reflex => read(t::F10_REFLEX_ABOUT),
+        Field::MaxRayTracing => read(t::F10_MAX_RAY_TRACING_ABOUT),
+        Field::SpeedLimiter => read(t::F10_SPEED_LIMITER_ABOUT),
         Field::Rumble => "How hard the grips shake. 100 % is the game's own.",
         Field::TriggerRumble => "Extra: the car in an Xbox pad's triggers. Off: as the game.",
-        Field::FirstPerson => t::F10_FIRST_PERSON_ABOUT.get(),
-        Field::FirstPersonFov => t::F10_FIRST_PERSON_FOV_ABOUT.get(),
-        Field::TextureDetail => t::F10_TEXTURE_DETAIL_ABOUT.get(),
-        Field::Effect(effect) => effect.about(),
         Field::HdrOutput => "HDR10 picture. Turn on HDR in Windows first, then restart.",
         Field::Hdr(knob) => knob.about(),
         Field::Neural(knob) => knob.about(),
         Field::Speed(knob) => knob.about(),
+        Field::Effect(effect) => read(effect.about()),
     }
+}
+
+/// Which way `field` costs speed or memory, one menu line, in the language
+/// `read` takes; `None`: its line of help says it, or there is nothing to say.
+pub(crate) fn cost_in(field: Field, read: fn(Text) -> &'static str) -> Option<&'static str> {
+    let text = match field {
+        Field::Title(index) => KNOBS.get(index)?.cost?,
+        Field::TextureDetail => t::F10_COST_TEXTURE_DETAIL,
+        Field::GrassDistance => t::F10_COST_GRASS,
+        Field::WorldDistances => t::F10_COST_NEARER,
+        Field::Effect(_) => t::F10_COST_ON_GPU,
+        _ => return None,
+    };
+    Some(read(text))
+}
+
+/// The help of `field` as the launcher shows it: what it changes and what it
+/// costs. When it counts is one line for the whole page there; F10 shows the
+/// same two under its list, and [`applies_text`] with them.
+pub fn help_text(settings: &Settings, field: Field) -> String {
+    let about = about_text(settings, field);
+    if matches!(field, Field::Title(index) if KNOBS.get(index).is_none_or(|knob| !knob.state.adjustable())) {
+        return about.to_owned();
+    }
+    let parts: Vec<&str> = std::iter::once(about).chain(cost_in(field, Text::get)).collect();
+    parts.join(". ")
 }
 
 /// When a change shows, in a word or two for a row.

@@ -3,16 +3,17 @@
 //! system for focus or input: the client's message handler hands each key
 //! down to [`crate::hub::key`] and drops the ones it answers `true` for.
 //!
-//! F9 and F10 are always taken. While the menu is open every navigation key
-//! below is taken too, so the title never sees menu input.
+//! The keys of the overlay and of the menu itself are the player's choice
+//! ([`crate::hub::shortcuts`]) and always taken. While the menu is open every
+//! navigation key below is taken too, so the title never sees menu input.
 
 /// A key the overlay or the menu acts on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
     /// Cycles the performance overlay.
-    F9,
+    Overlay,
     /// Opens or closes the menu.
-    F10,
+    Menu,
     Up,
     Down,
     Left,
@@ -27,7 +28,8 @@ pub enum Key {
     /// The first and the last row (`Home`, `End`).
     First,
     Last,
-    /// `Right`, a button's press, or the way to the setting that decides.
+    /// `Right`, a button's press, or the way to the setting that decides. Held
+    /// down it presses once.
     Enter,
     /// Closes the menu.
     Escape,
@@ -50,16 +52,14 @@ pub mod vk {
     pub const RIGHT: u32 = 0x27;
     pub const DOWN: u32 = 0x28;
     pub const DELETE: u32 = 0x2E;
-    pub const F1: u32 = 0x70;
+    /// The defaults of the overlay's key and of the menu's.
     pub const F9: u32 = 0x78;
     pub const F10: u32 = 0x79;
 }
 
-/// The key a virtual-key code is, with Shift held or not.
+/// The key that steers the open menu, with Shift held or not.
 pub fn from_vk(code: u32, shift: bool) -> Option<Key> {
     Some(match code {
-        vk::F9 => Key::F9,
-        vk::F10 => Key::F10,
         vk::UP if shift => Key::PreviousGroup,
         vk::DOWN if shift => Key::NextGroup,
         vk::UP => Key::Up,

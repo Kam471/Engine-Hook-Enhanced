@@ -1,0 +1,286 @@
+# Site table of the seam input/speed-limiter.
+
+format = 1
+
+[image]
+blake3 = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93"
+sha256 = "e95020b2fa4a721db3df59fdecf75621730ac559d8835252f6c3b658d5a08993"
+size = 120181760
+
+[[site]]
+seam = "input/speed-limiter"
+name = "notch_profile"
+rva = 0xd1b59a
+bytes = "e8f1060000"
+blake3 = "6ad722008c33e3cf0705d74f31fe4dcde5344878e2f09c7711da65043b8afc60"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "call-redirect"
+target_rva = 0xd1bc90
+
+[[site]]
+seam = "input/speed-limiter"
+name = "notch_gate"
+rva = 0xd1b5b3
+bytes = "e8f8040000"
+blake3 = "ed5c38619c94dbc1c1ddbd080800cbb131e90a8e04796294bac72f10f8a1f20e"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "call-redirect"
+target_rva = 0xd1bab0
+
+[[site]]
+seam = "input/speed-limiter"
+name = "notch_source"
+rva = 0xd1b611
+bytes = "e8faf9ffff"
+blake3 = "3b09b0dbf1398b45f135a7915279e7c0c226bba7efcad5b56388757628be331b"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "call-redirect"
+target_rva = 0xd1b010
+
+[[site]]
+seam = "input/speed-limiter"
+name = "drive"
+rva = 0x381e39f
+bytes = "e88c190000"
+blake3 = "df211dac8fe940bf9db8c0f05fcc77db31dc52e3ae59302fc9344d32748d8149"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "call-redirect"
+target_rva = 0x381fd30
+
+[[site]]
+seam = "input/speed-limiter"
+name = "drive_update"
+rva = 0x381fef4
+bytes = "e887625fff"
+blake3 = "4ba546ac1af898b5802621c753937094661f8bb8e0c94423a730711d9d57cf75"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "call-redirect"
+target_rva = 0x2e16180
+
+[[site]]
+seam = "input/speed-limiter"
+name = "set_flag"
+rva = 0x1a7b4d0
+bytes = "565755534883ec2881fa004000000f8481000000"
+blake3 = "5a9d9db9e5edd00b7174d06633bbe94e1a86861251642aa11cedfe0969990f0f"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "callee"
+
+[[site]]
+seam = "input/speed-limiter"
+name = "blocked"
+rva = 0x4fa7490
+bytes = "4883ec28e887c70c004885c0740b8a80e9000000"
+blake3 = "70d30c2c81dc8d1cd70c51f12520316f5a348b4535fa6acd565af53eb103bebd"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "callee"
+
+[[site]]
+seam = "input/speed-limiter"
+name = "main_view"
+rva = 0x4e761d0
+bytes = "488b05a1b2a404c3"
+blake3 = "8f43f4801b37a2e0140990b436fa4dd379c1b07d3c2f19222a674c7998426098"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "callee"
+
+[[site]]
+seam = "input/speed-limiter"
+name = "is_current"
+rva = 0x4e6be10
+bytes = "48390dd156a5040f94c0c3"
+blake3 = "aa2209cdcdae594f4107e816fe16ade9e95805db610934ba41a10f3c5ac518b6"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "callee"
+
+[[site]]
+seam = "input/speed-limiter"
+name = "vehicle_data"
+rva = 0x50572a0
+bytes = "89c82500003e003d00000400753a81e1ffff01000faf0d296db605488b052e6db60583c1120fb70448483dffff00007417488b0d286db605480faf8128010000"
+blake3 = "0c2a782c5beb662a12a5c9314fa41e3db888121990e37b7f34742dc0ddac82c9"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "callee"
+
+[[site]]
+seam = "input/speed-limiter"
+name = "driving_of"
+rva = 0x4ec2d10
+bytes = "89c82500003e003d00000400753a81e1ffff01000faf0db9b2cf05488b05beb2cf0583c10c0fb70448483dffff00007417488b0db8b2cf05480faf81c8000000"
+blake3 = "7d328807af702b29bfc895ec1708ea6b2488eb3716ba960096dc1ae484816c1b"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "callee"
+
+[[site]]
+seam = "input/speed-limiter"
+name = "gears_of"
+rva = 0x4e24670
+bytes = "89c82500003e003d00000400753a81e1ffff01000faf0d5999d905488b055e99d90583c1110fb70448483dffff00007417488b0d5899d905480faf8118010000"
+blake3 = "1af9ef75430e3d3b60381d9b695f82ece1cc7ca109d1e7f9fe5a005160c023cc"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "callee"
+
+[[site]]
+seam = "input/speed-limiter"
+name = "pull_index"
+rva = 0xbed810
+bytes = "b82501000085c97501c3"
+blake3 = "d055fb5f982d615191b43de08f04576530fb7704c5a4838175eb7f093d3ee9c7"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "callee"
+
+[[site]]
+seam = "input/speed-limiter"
+name = "control_record"
+rva = 0x501bda0
+bytes = "564883ec204489c8440fb64c24504c89c6"
+blake3 = "ee0550b864f83827d5bdac730beff46cc6d6b892d43706d4b3200efe82f505ea"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "callee"
+
+[[site]]
+seam = "input/speed-limiter"
+name = "control_input"
+rva = 0x501bc50
+bytes = "4885c9740df68158010000020f850e000000"
+blake3 = "306686956d0ba5bab504477aee8f9e371012d162cdf57b9bda0ce0187108c4e6"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "callee"
+
+[[site]]
+seam = "input/speed-limiter"
+name = "input_value"
+rva = 0x501bc80
+bytes = "4883ec284189d031d2e8b2c9d9ffc5f82e0542b2fa00"
+blake3 = "048a4167f503e91198e6cbfabb9902071a4c5b92a6979303d22548e29306b01c"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "callee"
+
+[[site]]
+seam = "input/speed-limiter"
+name = "input_flags"
+rva = 0x381d96c
+bytes = "448b3ddd651907"
+blake3 = "5e9c6e4713304a0d306744b712215918c4106b4b4c794d306e17c193614b5be4"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "global"
+operand = 3
+instruction = 7
+global_rva = 0xa9b3f50
+
+[[site]]
+seam = "input/speed-limiter"
+name = "wait"
+rva = 0x381feb5
+bytes = "81fad6060000"
+blake3 = "5e7f76faf583510a93f170b7ec6ee39c5dec91d93464837a84d512d78dddd3db"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "number"
+operand = 2
+value = 1750
+
+[[site]]
+seam = "input/speed-limiter"
+name = "stamp"
+rva = 0x381feee
+bytes = "89ae14010000"
+blake3 = "927f5c46f1d3b3448ada7768e0ab27baea7769e753863ae46f4970ed2506e262"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "reviewed"]
+
+[site.fields]
+form = "number"
+operand = 2
+value = 0x114

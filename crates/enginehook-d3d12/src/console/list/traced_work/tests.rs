@@ -14,9 +14,9 @@ use crate::pipeline::{
     RootSignaturePlan, ShaderBytecode, ShaderContainer, ShaderStage, TableCbvParams,
 };
 
-#[path = "../../../../build_replacements.rs"]
+#[path = "../../../../build_dxc.rs"]
 #[allow(dead_code)]
-mod table;
+mod compiler;
 
 /// Traces the structure of its root view and one it finds through its table's
 /// base word, as a translated program does.
@@ -97,11 +97,11 @@ fn root(device: &ID3D12Device) -> RootSignatureObject {
 }
 
 fn program(device: &ID3D12Device, root: &RootSignatureObject, source: &str, name: u64) -> PipelineObject {
-    let dxc = table::find_dxc().expect("the pinned dxc (docs/building.md)");
+    let dxc = compiler::find_dxc().expect("the pinned dxc (docs/building.md)");
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("traced.hlsl");
     std::fs::write(&path, source).unwrap();
-    let bytes = table::compile(&dxc, &path, 8, &dir.path().join("traced.dxil")).unwrap();
+    let bytes = compiler::compile(&dxc, &path, "cs_6_6", &dir.path().join("traced.dxil")).unwrap();
     let stage = ShaderBytecode { stage: ShaderStage::Compute, bytes: &bytes, container: ShaderContainer::HostDxil };
     let root = RootSignature::borrowed(root.host());
     let plan = ComputePipelinePlan { root_signature: &root, stage, node_mask: 0, flags: D3D12_PIPELINE_STATE_FLAGS(0), cached_pso: None };

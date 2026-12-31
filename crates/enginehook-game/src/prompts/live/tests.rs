@@ -442,7 +442,7 @@ fn an_icon_on_the_screen_follows_the_device_and_the_keys() {
     assert_eq!(player.sees(x), [pad_name(32), nothing()]);
     player.next_frame(texts[6]);
     assert_eq!(player.sees(texts[6]), [pad_name(32), nothing()], "a pad has both");
-    assert_eq!(player.sees(stick)[0], titles_name(17), "that pad has the same stick");
+    assert_eq!(player.sees(stick)[0], pad_name(17), "the sticks are redrawn too");
     assert_eq!(player.sees(player.prompt(30)), [pad_name(30), nothing()], "a new prompt at once");
 
     DEVICE.store(0, Ordering::Relaxed);
@@ -477,9 +477,9 @@ fn the_movie_keeps_everything_of_the_titles_and_adds_the_rest() {
     let known = super::super::fixtures::known_icons();
     assert_eq!(made.has.live, known.iter().map(|(number, _)| *number).collect::<Vec<_>>());
     assert_eq!(made.has.labels, all_labels());
-    assert!(made.has.pad.contains(&30) && !made.has.pad.contains(&17));
+    assert_eq!(made.has.pad.len(), made.has.live.len(), "every icon has that pad's picture");
     let named = |name: &str| classes.iter().any(|(_, class)| *class == name.as_bytes());
-    assert!(named(CAP) && named(MOUSE) && named(&key_name(0)) && named(&middle_name(0)) && named(&pad_name(30)) && !named(&pad_name(17)));
+    assert!(named(CAP) && named(MOUSE) && named(&key_name(0)) && named(&middle_name(0)) && named(&pad_name(30)) && named(&pad_name(17)));
 
     let without = make(&original, &square, false).unwrap();
     assert!(without.has.pad.is_empty() && without.movie.len() < made.movie.len());

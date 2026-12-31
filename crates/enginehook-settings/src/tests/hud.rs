@@ -138,6 +138,18 @@ fn the_levels_show_what_they_say() {
 }
 
 #[test]
+fn frame_generation_shows_the_real_rate_beside_the_displayed_one() {
+    let texts = |level| {
+        let rates = Rates { shown: Some(286.4), ..rates(72.0) };
+        let hud = Hud { counter: Some((level, rates)), ..hud(Corner::TopLeft, None, &[]) };
+        let (_, shapes) = laid(&hud, P1080, 1.0);
+        shapes.into_iter().filter_map(|s| if let Shape::Text { text, .. } = s { Some(text.into_owned()) } else { None }).collect::<Vec<_>>()
+    };
+    assert_eq!(texts(Level::Fps), ["72", "real FPS", "286", "displayed"]);
+    assert_eq!(texts(Level::Details), ["72", "real FPS", "286", "displayed", "13.9", "ms", "58", "1% low"]);
+}
+
+#[test]
 fn notices_stand_beside_the_counter_and_never_on_it() {
     let notices = [Notice::Compiling { left: 1284, of: 2038 }, Notice::Recording { seconds: 42 }];
     for output in [P1080, (3440, 1440), (1280, 720)] {
@@ -238,7 +250,33 @@ fn the_notices_say_it_shortly() {
     assert_eq!(said(Notice::Recording { seconds: 102 }), "Recording frames|1:42");
     assert_eq!(said(Notice::Saved("a.csv".into())), "Frame log saved|a.csv");
     assert_eq!(said(Notice::NotSaved), "Frame log not written: the log says why|");
+    assert_eq!(said(Notice::Unlocked { id: 14 }), "Achievement unlocked|Cunning Stunts");
+    assert_eq!(said(Notice::Found { count: 1 }), "1 achievement found in your save|");
+    assert_eq!(said(Notice::Found { count: 28 }), "28 achievements found in your save|");
     assert_eq!(thousands(1_234_567), "1,234,567");
+}
+
+#[test]
+fn an_achievement_shows_its_picture_and_the_others_keep_their_height() {
+    use crate::achievements::pictures::Picture;
+    let notices = [Notice::Ready, Notice::Unlocked { id: 14 }, Notice::Unlocked { id: 999 }, Notice::Found { count: 3 }];
+    for corner in Corner::ALL {
+        let (laid, shapes) = laid(&hud(corner, None, &notices), P1080, 1.0);
+        let mut all = plates(&laid, &shapes);
+        let tall = (60.0 * laid.scale).round();
+        let one = (PLATE * laid.scale).round();
+        assert_eq!(all.iter().map(|p| p.3).collect::<Vec<_>>(), [one, tall, one, one], "{corner:?}");
+        let (x, y, w, h) = all[1];
+        let pictures: Vec<_> = shapes.iter().filter_map(|s| if let Shape::Picture { x, y, side, picture, faint } = s { Some((*x, *y, *side, *picture, *faint)) } else { None }).collect();
+        let [(px, py, side, Picture::Of(14), false)] = pictures[..] else { panic!("one picture: {pictures:?}") };
+        let k = laid.scale;
+        let (px, py, side) = (laid.at.0 as f32 + px * k, laid.at.1 as f32 + py * k, side * k);
+        assert!(px > x && py > y && px + side < x + w && py + side < y + h, "{corner:?}: inside its plate");
+        // None over another, and none over the edge of the picture.
+        all.sort_by(|a, b| a.1.total_cmp(&b.1));
+        assert!(all.windows(2).all(|two| two[0].1 + two[0].3 < two[1].1), "{corner:?}: {all:?}");
+        assert_eq!((all[0].1, all[3].1 + all[3].3), (laid.at.1 as f32, (laid.at.1 as usize + laid.size.1) as f32));
+    }
 }
 
 #[test]
@@ -262,7 +300,7 @@ fn the_keys_of_the_file_read_back() {
     assert_eq!([1, 2, 3].map(Size::of_scale), Size::ALL);
 }
 
-/// While frames are generated the shown rate stands after the game's own.
+/// While frames are generated the game's own rate and the displayed one stand side by side.
 #[test]
 fn the_shown_rate_stands_beside_the_games_own() {
     let words = |shown: Option<f32>, level: Level| {
@@ -272,6 +310,6 @@ fn the_shown_rate_stands_beside_the_games_own() {
         shapes.iter().filter_map(|s| if let Shape::Text { text, .. } = s { Some(text.to_string()) } else { None }).collect::<Vec<_>>()
     };
     assert_eq!(words(None, Level::Fps), ["33", "FPS"]);
-    assert_eq!(words(Some(3.0), Level::Fps), ["33", "FPS", "99", "shown"]);
-    assert_eq!(words(Some(3.0), Level::Details).len(), 8);
+    assert_eq!(words(Some(99.0), Level::Fps), ["33", "real FPS", "99", "displayed"]);
+    assert_eq!(words(Some(99.0), Level::Details).len(), 8);
 }

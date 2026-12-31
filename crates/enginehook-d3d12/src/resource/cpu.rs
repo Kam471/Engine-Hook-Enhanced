@@ -32,7 +32,8 @@ impl CpuBlock {
             return Err(CPU_ALLOC);
         }
         // SAFETY: a fresh anonymous allocation; the result is checked below.
-        let ptr = enginehook_telemetry::zeroed!(PAGES_CPU_BUFFER, len, unsafe { VirtualAlloc(None, len, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) });
+        let fresh = || unsafe { VirtualAlloc(None, len, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) };
+        let ptr = enginehook_telemetry::zeroed!(PAGES_CPU_BUFFER, len, enginehook_contract::commit_wait::pages("a buffer only the CPU reads", len, fresh));
         if ptr.is_null() {
             return Err(CPU_ALLOC);
         }

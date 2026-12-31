@@ -174,7 +174,7 @@ dependencies = [
 
 [[package]]
 name = "enginehook"
-version = "3.2.0"
+version = "3.4.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -206,7 +206,7 @@ dependencies = [
 
 [[package]]
 name = "enginehook-adapter"
-version = "3.2.0"
+version = "3.4.0"
 dependencies = [
  "blake3",
  "enginehook-cache",
@@ -224,7 +224,6 @@ dependencies = [
  "enginehook-text",
  "foldhash",
  "libdeflater",
- "lz4-sys",
  "opus-pure",
  "serde",
  "tempfile",
@@ -238,12 +237,13 @@ dependencies = [
 
 [[package]]
 name = "enginehook-cache"
-version = "3.2.0"
+version = "3.4.0"
 dependencies = [
  "enginehook-contract",
  "enginehook-telemetry",
  "foldhash",
  "hashbrown",
+ "lz4-sys",
  "parking_lot",
  "serde",
  "tempfile",
@@ -257,7 +257,7 @@ dependencies = [
 
 [[package]]
 name = "enginehook-contract"
-version = "3.2.0"
+version = "3.4.0"
 dependencies = [
  "enginehook-test-card",
  "tracing",
@@ -265,7 +265,7 @@ dependencies = [
 
 [[package]]
 name = "enginehook-core"
-version = "3.2.0"
+version = "3.4.0"
 dependencies = [
  "enginehook-contract",
  "enginehook-telemetry",
@@ -274,7 +274,7 @@ dependencies = [
 
 [[package]]
 name = "enginehook-d3d12"
-version = "3.2.0"
+version = "3.4.0"
 dependencies = [
  "blake3",
  "enginehook-cache",
@@ -298,7 +298,7 @@ dependencies = [
 
 [[package]]
 name = "enginehook-decompiler"
-version = "3.2.0"
+version = "3.4.0"
 dependencies = [
  "enginehook-contract",
  "thiserror",
@@ -308,11 +308,11 @@ dependencies = [
 
 [[package]]
 name = "enginehook-formats"
-version = "3.2.0"
+version = "3.4.0"
 
 [[package]]
 name = "enginehook-game"
-version = "3.2.0"
+version = "3.4.0"
 dependencies = [
  "enginehook-formats",
  "enginehook-keys",
@@ -326,13 +326,14 @@ dependencies = [
 
 [[package]]
 name = "enginehook-hle"
-version = "3.2.0"
+version = "3.4.0"
 dependencies = [
  "enginehook-contract",
  "enginehook-formats",
  "enginehook-host",
  "enginehook-keys",
  "enginehook-loader",
+ "enginehook-mods",
  "enginehook-pads",
  "enginehook-pe",
  "enginehook-saves",
@@ -352,7 +353,7 @@ dependencies = [
 
 [[package]]
 name = "enginehook-host"
-version = "3.2.0"
+version = "3.4.0"
 dependencies = [
  "anyhow",
  "enginehook-contract",
@@ -367,7 +368,7 @@ dependencies = [
 
 [[package]]
 name = "enginehook-keys"
-version = "3.2.0"
+version = "3.4.0"
 dependencies = [
  "enginehook-contract",
  "tempfile",
@@ -375,7 +376,7 @@ dependencies = [
 
 [[package]]
 name = "enginehook-loader"
-version = "3.2.0"
+version = "3.4.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -391,7 +392,7 @@ dependencies = [
 
 [[package]]
 name = "enginehook-mods"
-version = "3.2.0"
+version = "3.4.0"
 dependencies = [
  "blake3",
  "enginehook-contract",
@@ -401,7 +402,7 @@ dependencies = [
 
 [[package]]
 name = "enginehook-pads"
-version = "3.2.0"
+version = "3.4.0"
 dependencies = [
  "enginehook-contract",
  "tracing",
@@ -411,7 +412,7 @@ dependencies = [
 
 [[package]]
 name = "enginehook-pe"
-version = "3.2.0"
+version = "3.4.0"
 dependencies = [
  "object",
  "thiserror",
@@ -419,11 +420,11 @@ dependencies = [
 
 [[package]]
 name = "enginehook-rt-gather"
-version = "3.2.0"
+version = "3.4.0"
 
 [[package]]
 name = "enginehook-saves"
-version = "3.2.0"
+version = "3.4.0"
 dependencies = [
  "enginehook-contract",
  "enginehook-host",
@@ -436,7 +437,7 @@ dependencies = [
 
 [[package]]
 name = "enginehook-seam"
-version = "3.2.0"
+version = "3.4.0"
 dependencies = [
  "blake3",
  "enginehook-contract",
@@ -450,17 +451,19 @@ dependencies = [
 
 [[package]]
 name = "enginehook-settings"
-version = "3.2.0"
+version = "3.4.0"
 dependencies = [
  "enginehook-contract",
+ "enginehook-keys",
  "enginehook-text",
+ "libdeflater",
  "tracing",
  "windows-sys 0.101.0",
 ]
 
 [[package]]
 name = "enginehook-shader-tuning"
-version = "3.2.0"
+version = "3.4.0"
 dependencies = [
  "blake3",
  "enginehook-decompiler",
@@ -468,7 +471,7 @@ dependencies = [
 
 [[package]]
 name = "enginehook-simd"
-version = "3.2.0"
+version = "3.4.0"
 dependencies = [
  "tracing",
  "windows-sys 0.101.0",
@@ -476,7 +479,7 @@ dependencies = [
 
 [[package]]
 name = "enginehook-telemetry"
-version = "3.2.0"
+version = "3.4.0"
 dependencies = [
  "enginehook-contract",
  "windows-sys 0.101.0",
@@ -484,14 +487,14 @@ dependencies = [
 
 [[package]]
 name = "enginehook-test-card"
-version = "3.2.0"
+version = "3.4.0"
 dependencies = [
  "windows",
 ]
 
 [[package]]
 name = "enginehook-text"
-version = "3.2.0"
+version = "3.4.0"
 
 [[package]]
 name = "equivalent"

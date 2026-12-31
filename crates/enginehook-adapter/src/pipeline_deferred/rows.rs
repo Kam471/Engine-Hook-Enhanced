@@ -10,6 +10,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use enginehook_contract::refusal::Refusal;
 
@@ -28,6 +29,10 @@ pub(super) enum State {
     Early { since: u64 },
     /// The title posted its create. `wanted`: a draw asked meanwhile.
     Posted { wanted: bool },
+    /// The first draw that found it runs its create, for a pipeline the process
+    /// holds only. `since`: when; `posted`: the title posted it, before or
+    /// meanwhile; `slow`: a draw waited for it in vain.
+    Tried { since: u64, posted: bool, slow: bool },
     /// A thread runs its create, which may be answered "not yet" or not.
     /// `owed`: it was put off before, and a draw makes it now.
     Making { may_wait: bool, wanted: bool, owed: bool },
@@ -59,6 +64,10 @@ pub(super) enum Want {
     /// The title's own create of it has not ended: the draw is left out, as the
     /// title does.
     Coming,
+    /// Nobody runs its create yet and no draw tried: this one does ([`tried`]).
+    Try,
+    /// Another draw tries: this one waits for that, a moment.
+    Wait,
     /// It was put off: the draw makes it, or waits for the draw that does.
     Make,
     /// Its create ended.
@@ -70,9 +79,10 @@ pub(super) fn posted(row: &mut Option<State>) -> Result<(), Refusal> {
     *row = Some(match *row {
         None => State::Posted { wanted: false },
         Some(State::Early { .. }) => State::Posted { wanted: true },
+        Some(State::Tried { since, posted: false, slow }) => State::Tried { since, posted: true, slow },
         // The portrait came first: the job finds nothing to do.
         Some(State::Making { .. } | State::Done) => return Ok(()),
-        Some(State::Posted { .. } | State::Deferred) => return Err(TWICE),
+        Some(State::Posted { .. } | State::Tried { .. } | State::Deferred) => return Err(TWICE),
     });
     Ok(())
 }
@@ -84,7 +94,7 @@ pub(super) fn begin(row: &mut Option<State>) -> Begin {
         None | Some(State::Early { .. }) => (false, false),
         Some(State::Posted { wanted }) => (!wanted, false),
         Some(State::Deferred) => (false, true),
-        Some(State::Making { .. }) => return Begin::Join,
+        Some(State::Making { .. } | State::Tried { .. }) => return Begin::Join,
         Some(State::Done) => return Begin::Over,
     };
     *row = Some(State::Making { may_wait, wanted: false, owed });
@@ -103,10 +113,29 @@ pub(super) fn end(row: &mut Option<State>, not_yet: bool) -> Result<End, Refusal
     Ok(end)
 }
 
+/// The draw that was told [`Want::Try`] ran the create; `not_yet`: the process
+/// does not hold the pipeline, and the title's own create makes it as if nobody
+/// had tried.
+pub(super) fn tried(row: &mut Option<State>, not_yet: bool) -> Result<(), Refusal> {
+    *row = Some(match *row {
+        Some(State::Tried { .. }) if !not_yet => State::Done,
+        Some(State::Tried { posted: true, .. }) => State::Posted { wanted: true },
+        Some(State::Tried { since, .. }) => State::Early { since },
+        _ => return Err(SYNC),
+    });
+    Ok(())
+}
+
 /// A draw, or the portrait, found no pipeline in an entry, at `now`
-/// (milliseconds). From here on its create is not put off.
-pub(super) fn want(row: &mut Option<State>, now: u64) -> Result<Want, Refusal> {
+/// (milliseconds). From here on its create is not put off. `may_try`: a draw,
+/// which can run the create itself; the first one does, and no other.
+pub(super) fn want(row: &mut Option<State>, now: u64, may_try: bool) -> Result<Want, Refusal> {
     let next = match *row {
+        None | Some(State::Posted { wanted: false }) if may_try => {
+            *row = Some(State::Tried { since: now, posted: row.is_some(), slow: false });
+            return Ok(Want::Try);
+        }
+        Some(State::Tried { slow, .. }) => return Ok(if slow { Want::Coming } else { Want::Wait }),
         None => State::Early { since: now },
         Some(State::Early { since }) if now > since + NEVER => return Err(UNPOSTED),
         Some(State::Posted { .. }) => State::Posted { wanted: true },
@@ -164,7 +193,28 @@ impl Rows {
         end
     }
 
-    pub(super) fn want(&self, entry: usize, now: u64) -> Result<Want, Refusal> {
-        Self::step(&mut self.lock(), entry, |row| want(row, now))
+    pub(super) fn want(&self, entry: usize, now: u64, may_try: bool) -> Result<Want, Refusal> {
+        Self::step(&mut self.lock(), entry, |row| want(row, now, may_try))
+    }
+
+    pub(super) fn tried(&self, entry: usize, not_yet: bool) -> Result<(), Refusal> {
+        let tried = Self::step(&mut self.lock(), entry, |row| tried(row, not_yet));
+        self.ended.notify_all();
+        tried
+    }
+
+    /// Waits until the draw that tries `entry` has ended, `most` at most; no
+    /// later draw waits for one that took longer.
+    pub(super) fn wait_tried(&self, entry: usize, most: Duration) {
+        let until = Instant::now() + most;
+        let mut rows = self.lock();
+        while let Some(State::Tried { slow, .. }) = rows.get_mut(&entry) {
+            let left = until.saturating_duration_since(Instant::now());
+            if *slow || left.is_zero() {
+                *slow = true;
+                return;
+            }
+            rows = self.ended.wait_timeout(rows, left).unwrap_or_else(PoisonError::into_inner).0;
+        }
     }
 }

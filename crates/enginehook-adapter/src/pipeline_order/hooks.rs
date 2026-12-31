@@ -49,9 +49,10 @@ pub extern "system" fn pso_decision(pipeline: *mut u8) -> u64 {
     let engine: extern "system" fn(*mut u8) -> u64 = unsafe { std::mem::transmute(original) };
     let create = || enginehook_d3d12::pipeline::with_pixel_shader(force, || engine(pipeline));
     let decide = || crate::pipeline_deferred::decide(pipeline.expose_provenance(), create);
-    // The measuring build files the create under the set, the title's program.
+    // The measuring build files the create under the set, the title's program,
+    // and the record, the entry of its cache.
     #[cfg(feature = "telemetry")]
-    return enginehook_d3d12::pipeline::measure::first_use::program(set as usize, decide);
+    return enginehook_d3d12::pipeline::measure::first_use::decision(set as usize, pipeline.expose_provenance(), decide);
     #[cfg(not(feature = "telemetry"))]
     decide()
 }

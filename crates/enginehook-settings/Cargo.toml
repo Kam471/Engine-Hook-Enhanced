@@ -9,7 +9,9 @@ publish.workspace = true
 
 [dependencies]
 enginehook-contract.workspace = true
+enginehook-keys.workspace = true
 enginehook-text.workspace = true
+libdeflater.workspace = true
 tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]

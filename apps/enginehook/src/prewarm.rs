@@ -12,11 +12,11 @@
 //!    title's device: adapter, requirements and pipeline facts), then the
 //!    extra pre-create lists merged (`pipeline::merge_extra_lists`);
 //! 2. `crate::pieces::ensure`: every archive zlib piece the title reads into
-//!    CPU memory, inflated once into the `pieces` store;
+//!    CPU memory, inflated once into the `world` store;
 //! 3. `crate::convert::ensure_textures`: every texture of every `.ttpf` store
 //!    under the title's folder (the store walk), then every upgrade play
 //!    missed (`assets/convert.list`), is read from the archives, decoded,
-//!    detiled, GDeflate-compressed and stored per unit, on the worker pool with
+//!    detiled, packed in blocks and stored per unit, on the worker pool with
 //!    the conversion's threads; converted records leave the list and the stamp
 //!    is written;
 //! 4. `crate::precompile::ensure`: the shader stage (the boot's listing and
@@ -64,7 +64,7 @@
 //! `--dry-run` runs step 3 only, without a device: every store and the list
 //! are walked and keyed, the cache is asked and the counts printed; nothing
 //! is read past the store headers, converted or stored. The cache is opened
-//! as play opens it: an `assets` folder of another converter version is
+//! as play opens it: a `textures` folder of another converter version is
 //! cleared, as the next run would; one of the same version written under
 //! another title image is adopted (kept, `dstorage::texture_store::stored::adopts`).
 
@@ -75,6 +75,8 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
+use enginehook_adapter::title_settings::overlay;
+use enginehook_contract::refusal::stop;
 use enginehook_d3d12::pipeline::{self, PipelineWalk, PrecreateReport};
 
 use crate::progress::{PIPELINES, Progress, Stage};
@@ -88,10 +90,18 @@ pub(crate) const NEW_DRIVER_CACHE: &str = "prewarm-driver-cache-new";
 /// starting game (`for_game`), whose log and progress go where those of the
 /// game do.
 pub(crate) fn start(exe: &Path, limit: Option<usize>, dry_run: bool, fresh_driver_cache: bool, for_game: bool, channel: Option<&str>) -> Result<()> {
+    let lock = if for_game { crate::play::with_the_game } else { crate::play::one_at_a_time };
+    as_command(Some(exe), channel, || lock().and_then(|()| run(exe, limit, dry_run, fresh_driver_cache, for_game)))
+}
+
+/// Runs `work` on the converted files as a command of its own: from a console, or as the
+/// child of the launcher or of a starting game, whose log and progress go where those of
+/// the game do. `exe`: the game's, when the work needs it.
+pub(crate) fn as_command(exe: Option<&Path>, channel: Option<&str>, work: impl FnOnce() -> Result<()>) -> Result<()> {
     use crate::{play, progress::link};
     // First: until then the launcher's pipes could reach another process.
     let connected = link::connect(channel);
-    let config = enginehook_host::data_folder::open_for(Some(exe))?;
+    let config = crate::moved::open_for(exe)?;
     let by_launcher = connected.inspect_err(|e| play::record_startup_error(&config, play::Log::Preparation, e))?;
     if by_launcher {
         play::open_log(&config, play::Log::Preparation, "preparation")?;
@@ -101,11 +111,10 @@ pub(crate) fn start(exe: &Path, limit: Option<usize>, dry_run: bool, fresh_drive
     if by_launcher {
         enginehook_seam::panic::install();
     }
-    if let Some(dir) = exe.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+    if let Some(dir) = exe.and_then(Path::parent).filter(|dir| !dir.as_os_str().is_empty()) {
         enginehook_host::privacy::game(dir);
     }
-    let lock = if for_game { play::with_the_game } else { play::one_at_a_time };
-    let done = play::check_build().and_then(|()| lock()).and_then(|()| run(exe, limit, dry_run, fresh_driver_cache));
+    let done = play::check_build().and_then(|()| work());
     if by_launcher && let Err(e) = &done {
         // Nobody sees the console's line: the launcher reads the log.
         enginehook_contract::sink::urgent(&format!("Error: {e:#}\n"));
@@ -113,22 +122,29 @@ pub(crate) fn start(exe: &Path, limit: Option<usize>, dry_run: bool, fresh_drive
     done
 }
 
-fn run(exe: &Path, limit: Option<usize>, dry_run: bool, fresh_driver_cache: bool) -> Result<()> {
+fn run(exe: &Path, limit: Option<usize>, dry_run: bool, fresh_driver_cache: bool, for_game: bool) -> Result<()> {
     let begun = Instant::now();
     // The launcher's child has no window of its own, and its workers are at low priority.
     enginehook_hle::runtime::stay_at_full_speed();
     let cfg = enginehook_host::Config::load()?;
     // First: the pool's size is a setting.
-    enginehook_adapter::title_settings::overlay::load(&cfg.data_dir);
+    overlay::load(&cfg.settings_dir());
+    // Before the pool: held to the user's number, it has threads for a larger one.
+    let _kept = enginehook_host::conversion_threads::keep();
+    // The pool's threads have the stack the card's compiler needs.
+    enginehook_adapter::device::recognise_or_stop();
     // The title is closed: the shared worker pool takes the conversion's threads.
     let pool = enginehook_d3d12::workers::start_shared_offline()
         .map_err(|r| anyhow::anyhow!("prewarm: worker pool: {}", r.name()))?;
     let title = crate::precompile::Title::of(exe).with_context(|| format!("reading {}", exe.display()))?;
     crate::run::known_build(&title.image_hash)?;
-    let cache = cfg.cache_subdir(enginehook_host::layout::CONVERTED)?;
+    let cache = cfg.game_data()?;
+    let assets = cache.join(enginehook_host::layout::ASSETS);
     let title_dir = exe.parent().context("prewarm: the title's folder")?;
+    crate::convert::say_way(&assets);
+    crate::progress::load::folders(&[&cache, title_dir]);
     if dry_run {
-        dry_run_textures(pool, &cache, &title.image_hash, title_dir)?;
+        dry_run_textures(pool, &assets, &title.image_hash, title_dir)?;
         println!("prewarm        dry run done in {:.1} s", begun.elapsed().as_secs_f64());
         return Ok(());
     }
@@ -137,20 +153,24 @@ fn run(exe: &Path, limit: Option<usize>, dry_run: bool, fresh_driver_cache: bool
     println!("prewarm        device on {} (vendor {:04x})", open.adapter().name, open.adapter().vendor);
     // As the game's start: the shaders of Max Ray Tracing only where it can run.
     let _ = enginehook_adapter::max_ray_tracing::no_room(open.device());
+    if for_game {
+        // The game would stop for it after all the work below.
+        overlay::saved_model(&open).unwrap_or_else(|r| stop("settings/fsr4-model", r));
+    }
     pipeline::merge_extra_lists(&cache, shipped_list(&title.image_hash).as_ref()).map_err(|e| anyhow::anyhow!("prewarm: extra pipeline lists: {e}"))?;
 
     let window = OnceCell::new();
     let mut compacted = Vec::new();
     let pieces = Instant::now();
     if limit.is_none() {
-        let (_, c) = crate::pieces::ensure(&cache, title_dir, exe, &title.image_hash, &window)
+        let (_, c) = crate::pieces::ensure(&assets, title_dir, exe, &title.image_hash, &window)
             .map_err(|r| anyhow::anyhow!("prewarm: pieces: {}", r.name()))?;
         compacted.push(c);
     }
     let pieces = pieces.elapsed();
     let textures = Instant::now();
     if limit.is_none() {
-        let (_, c) = crate::convert::ensure_textures(&cache, title_dir, &title.image_hash, &window, &open, Some(pool))
+        let (_, c) = crate::convert::ensure_textures(&assets, title_dir, &title.image_hash, &window, &open, Some(pool))
             .map_err(|r| anyhow::anyhow!("prewarm: textures: {}", r.name()))?;
         compacted.push(c);
     }
@@ -285,12 +305,10 @@ fn said(files: &[pipeline::DriverFile]) -> (Vec<String>, bool) {
 /// asked, nothing converted or stored.
 fn dry_run_textures(pool: &enginehook_d3d12::workers::Pool, cache: &Path, image_hash: &str, title_dir: &Path) -> Result<()> {
     use enginehook_adapter::dstorage::texture_store::prewarm;
-    let exe = std::env::current_exe().context("prewarm: the product's own path")?;
-    let dll_dir = exe.parent().context("prewarm: the product's directory")?;
     println!("prewarm        textures on {} threads (dry run)", pool.workers() + 1);
     let progress = |source: &str, _: usize, _: usize, done: u64, total: u64| println!("prewarm          {source}: {done} / {total}");
     let never = std::sync::atomic::AtomicBool::new(false);
-    let r = prewarm::prewarm(None, pool, cache, image_hash, title_dir, dll_dir, &[], &never, &progress)
+    let r = prewarm::prewarm(None, pool, cache, image_hash, title_dir, &[], &never, &progress)
         .map_err(|r| anyhow::anyhow!("prewarm: textures: {}", r.name()))?;
     crate::convert::print_report(&r, false);
     Ok(())

@@ -231,16 +231,17 @@ impl Showing {
         }
     }
 
-    /// Right after the call.
-    pub(crate) fn after(self) {
+    /// Right after the call: how many pictures it gave the window, by what the
+    /// driver says, the title's own among them.
+    pub(crate) fn after(self) -> u32 {
         mark(abi::PRESENT_END, self.number);
         let mut state = state();
-        let Some(generation) = GENERATION.get().filter(|_| state.on != 0) else { super::adaptive::healthy(false); return };
+        let Some(generation) = GENERATION.get().filter(|_| state.on != 0) else { super::adaptive::healthy(false); return 1 };
         let mut answer = abi::DlssgState::default();
         // SAFETY: a structure to fill, no options.
         if !super::done(unsafe { (generation.state)(&abi::ViewportHandle::new(VIEWPORT), &mut answer, std::ptr::null()) }) {
             super::adaptive::healthy(false);
-            return;
+            return 1;
         }
         super::adaptive::healthy(state.on == 1 && state.alone == 0 && answer.status == 0);
         ALL.fetch_add(u64::from(answer.num_frames_actually_presented), Relaxed);
@@ -263,6 +264,7 @@ impl Showing {
                 "frame generation: since the start"
             );
         }
+        answer.num_frames_actually_presented
     }
 }
 
@@ -282,26 +284,6 @@ pub(crate) fn resizing() {
 /// Whether frames are being generated.
 pub fn generating() -> bool {
     chain_ready() && state().on != 0
-}
-
-/// The frames the window shows for one of the title's, by what the driver said
-/// in about the last second; `None` while none are generated. For one caller,
-/// who comes a few times a second.
-pub fn shown_for_one() -> Option<f32> {
-    static SEEN: Mutex<VecDeque<(Instant, u64, u64)>> = Mutex::new(VecDeque::new());
-    let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
-    if !generating() {
-        seen.clear();
-        return None;
-    }
-    let now = (Instant::now(), OURS.load(Relaxed), ALL.load(Relaxed));
-    seen.push_back(now);
-    while seen.len() > 2 && now.0 - seen[1].0 >= Duration::from_secs(1) {
-        seen.pop_front();
-    }
-    let (_, ours, all) = *seen.front()?;
-    let of = now.1.checked_sub(ours).filter(|&n| n > 0)?;
-    Some(now.2.saturating_sub(all) as f32 / of as f32)
 }
 
 #[cfg(test)]

@@ -7,6 +7,7 @@ use std::cell::{Cell, RefCell};
 use enginehook_contract::plan::{Decode, Dst, InitialLayout, LoadLane, Purpose, TextureFlags, TextureShape};
 use enginehook_contract::proof::{DIRECT_ROUTE, Proof};
 use enginehook_contract::texture::Swizzle;
+use enginehook_core::budget::Rooms;
 use enginehook_core::resources::{Content, QueueUse};
 use enginehook_d3d12::console::queue::{FrameOrder, RetireClocks};
 use enginehook_d3d12::descriptor::heaps;
@@ -127,11 +128,14 @@ impl Engine {
             texture_update: 0,
             slot_construct: 0,
             submit: 0,
+            job_append: 0,
             descriptor_init: 0,
             resource_replace: replace as *const () as usize,
             page_locks: self.locks.as_ptr() as usize,
             lock_acquire: acquire as *const () as usize,
             lock_release: let_go as *const () as usize,
+            frame: 0,
+            gate: 0,
         }
     }
 
@@ -208,7 +212,7 @@ impl Engine {
 
     /// Everything over a bound of nothing is chosen and made shorter.
     fn shrink(&self) -> Vec<(Shrink, Replacement)> {
-        self.owner().book().bound_retained(0).unwrap();
+        self.owner().book().bound_retained(Rooms::NONE).unwrap();
         while make_some(self.owner()) {}
         self.owner().book().made_shrinks(SLOTS)
     }
@@ -371,13 +375,13 @@ fn the_slot_ends_with_a_shorter_texture_of_the_same_levels() {
     assert_eq!(e.owner().book().given_up_len(), (0, 0));
     // The longer one goes the way of a replaced texture, and is not kept.
     assert_eq!(deferred(), [old.raw]);
-    e.owner().book().bound_retained(1 << 30).unwrap();
+    e.owner().book().bound_retained(Rooms { small: 1 << 29, large: 1 << 29 }).unwrap();
     e.release(old.raw);
     assert_eq!(e.owner().book().retained_len(), 0, "its successor holds all of it");
     // The shorter one holds the same asset: dropped, it answers its next ask.
     e.release(new.raw);
     assert_eq!(e.owner().book().retained_len(), 1);
-    e.owner().book().bound_retained(0).unwrap();
+    e.owner().book().bound_retained(Rooms::NONE).unwrap();
 }
 
 /// The load of the levels has not landed: the copy stays on the CPU behind it,
@@ -526,7 +530,7 @@ fn a_texture_released_with_its_record_takes_the_shrink_along() {
 fn a_worker_that_comes_too_late_makes_nothing() {
     let mut e = Engine::new();
     let (_record, old) = e.lowered(0, 2);
-    e.owner().book().bound_retained(0).unwrap();
+    e.owner().book().bound_retained(Rooms::NONE).unwrap();
     // The book's half alone: the filing still stands when the worker looks.
     e.owner().book().release(old.key, QueueUse::NONE).unwrap();
     while make_some(e.owner()) {}

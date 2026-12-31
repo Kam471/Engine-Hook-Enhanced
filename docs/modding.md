@@ -11,37 +11,90 @@ mod's data file is `crates/enginehook-adapter/src/mod_files/`.
 | The mods folder: reading, order, switches, conflicts, zip, log, report | built |
 | `enginehook --check-mod <folder or zip>` for authors | built |
 | Start once without mods (`--no-mods`), mods held off after a bad start | built |
+| The launcher's Mods page: the list, a switch for each mod | built |
 | Data files replaced in the running game (`data/`) | built, not yet proven in a run |
 | Texture packages and other whole files (`files/`) | studied, not built |
 | Streamed models, textures, maps, sounds (`stream/`) | not built |
-| Programs (DLL, ASI, scripts for a script host) | not loaded |
+| Mods with their own code (DLL, ASI), off until the player allows each file | built |
+| Programs inside a mod's folder or zip, scripts for a script host | not loaded |
 
 A good mod with none of the kinds that are built is read, listed and named in
 the log as `not_used_yet`: the game runs as without it.
 
 ## For players
 
-1. Open the data folder (the launcher shows where it is) and make a folder
-   `mods` in it. It is never the game's folder: EngineHook does not write,
-   rename or remove one file of the game, with or without mods.
+1. Open **Mods** in the launcher and press **Open mods folder**. It is the
+   folder `mods` of the data folder, never the game's folder: EngineHook does
+   not write, rename or remove one file of the game, with or without mods.
 2. Put each mod there as it came: **one folder or one zip per mod**.
-3. Start the game. The log says which mods are in use and which are left out,
-   each with the reason in a plain sentence.
+3. Come back to the launcher. The page lists every mod with its version and
+   author, whether the next start uses it, and if not, why, in the sentences
+   the game's log has.
 
 - **Order**: a file that two mods carry is taken from the one that comes
   later. Without a list, mods go by folder name; `mods/load_order.json` gives
-  another order. The launcher has no page for mods yet. The log names the winner
-  and the loser of every shared file.
-- **Off**: add `.disabled` to the mod's folder name.
+  another order. The Mods page shows each mod's number in the order but does not
+  change it. The log names the winner and the loser of every shared file.
+- **On and off**: the switch on the Mods page. It is saved in
+  `mods/load_order.json`, by the mod's `id`, and counts from the next start; a
+  mod that you remove and put back keeps it. The first switch writes the present
+  order down: a mod added after that comes last. Nothing in the mod is
+  changed. Adding `.disabled` to the mod's folder name also turns it off, until
+  the switch says otherwise.
+- **A `load_order.json` that cannot be read** counts for nothing: every mod is on
+  again, in the order of the folder names, and the page and the log say so. The
+  next switch writes a new list and keeps the old one as `load_order.json.old1`.
 - **One start without mods**: `enginehook --no-mods`. Nothing in the folder
   changes.
 - **After a game that did not end in order** (a stop or a crash) with mods in
-  use, the next start keeps every mod off and says so in the log. To turn them
-  on again, delete the file `held-off` in `mods/.enginehook/`. No mod is blamed
-  by guessing.
+  use, the next start keeps every mod off and says so in the log. The Mods page
+  then has a button **Turn mods on again**; deleting the file `held-off` in
+  `mods/.enginehook/` does the same. No mod is blamed by guessing.
 - **Removing a mod** is deleting its folder or zip. The game's files were
   never changed, so there is nothing to restore.
 - Mods are for single-player. EngineHook has no online play.
+
+### Mods with their own code
+
+A `.dll` or `.asi` file is not content: it is code of other people that runs on
+your computer. **It can do whatever you can**: read and delete files, take
+passwords, install programs, use the internet. EngineHook cannot check it and
+cannot stop it. Say yes only to files whose author and source you trust.
+
+1. Put the file right in the mods folder, not inside a mod's folder or a zip.
+2. On the Mods page turn on **Mods with their own code** and answer the
+   question. This alone loads nothing.
+3. Turn on the file itself. The question shows its name, size, signature and
+   SHA-256.
+
+- The answer counts for exactly that file. One that is new, renamed or changed
+  (an update too) stays off until you allow it again.
+- What you allowed is in `code-mods.allowed` in the data folder, sealed by
+  Windows for your user on this PC. A copy from another PC, or one that came
+  with a mod, allows nothing; one that cannot be read turns everything off.
+  A mod whose code already runs could change it: nothing prevents that.
+- Links, files on another computer and 32-bit files are never loaded, and none
+  is loaded while EngineHook runs as administrator. It never asks for that.
+- `enginehook --no-mods` starts without these too, and after a game that did not
+  end in order they are held off with the other mods.
+- The log names each file with its SHA-256 (`mods: FOREIGN CODE`), and a crash
+  report says which were loaded and which were on the stack.
+
+For authors: the file is loaded with `LoadLibraryExW` by its full path, in the
+order of the file names, after EngineHook's hooks are in and before the game's
+first instruction.
+
+- The libraries it imports are looked for in System32 only. One that was allowed
+  and loaded before it is found by its name.
+- An error in `DllMain` or one that takes longer than 30 seconds ends the
+  game by name (`code-mod-start-crashed`, `code-mod-start-hung`). One that answers
+  `FALSE` is left out.
+- Changing the game's code where EngineHook has a hook ends the game by name
+  (`code-mod-over-hook`): this is looked at after each load and then each second.
+- An `.asi` is a DLL with another ending. EngineHook does not call
+  `InitializeASI`, does not stand in for `version.dll`, `dinput8.dll` and the like,
+  and has no script hook, no hook library and no interface that says where the
+  game lies in memory. `GetModuleHandle(NULL)` is `enginehook.exe`, not the game.
 
 `mods/.enginehook/` is the program's own: unpacked zips, the last report
 (`report.json`), the notes about the last start. It can be deleted at any time.
@@ -98,8 +151,8 @@ keys are kept and ignored.
 
 ### What is never taken
 
-- Programs: `.dll`, `.asi`, `.exe`, scripts for a script host. They are named
-  and left out; the mod's content files are still used.
+- Programs inside a mod: `.dll`, `.asi`, `.exe`, scripts for a script host. They
+  are named and left out (see "Mods with their own code"); the mod's content files are still used.
 - Changes to the game's archives on disk (`.rpf` files, `patch/` folders).
 - A path that leaves the mod's folder, a link, a name longer than 250 bytes.
 - A zip that is encrypted, split, larger than 16 GiB unpacked, with more than
@@ -139,6 +192,9 @@ mod's file is the one it reads.
   name helps.
 - A file that is a packed resource or an archive of the game is not a data
   file and is left out by name.
+- A file that is left out does not count: an earlier mod's file of that name is
+  used instead, and a mod of which no file is left is "Not used"
+  (`no_file_left` in the log and in the report).
 - A reader of the title that does not look its file up by name never sees a
   mod's file. At the end of a game the log lists, for each mod, the files the
   title asked for and those it never asked for: the second list is how an

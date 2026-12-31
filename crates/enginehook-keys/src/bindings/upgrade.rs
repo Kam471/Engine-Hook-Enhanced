@@ -1,7 +1,9 @@
 //! A keys file of older defaults.
 //!
-//! One of `Format = 2` or `3` only lacks lines: it gets them, and its own stay.
-//! But one: R for the partner in danger was the default of `Format = 3`. With
+//! One of `Format = 2`, `3` or `4` only lacks lines: it gets them, and its own
+//! stay, with every comment of the player's. The program's own keys were no
+//! lines before `Format = 5`; that of the frame log was in the settings file.
+//! One line does not stay: R for the partner in danger was the default of `Format = 3`. With
 //! Alt, which shows the choice, R belongs to the drivers' overlays.
 //!
 //! One from before that has no such line. Its lines were all written with the
@@ -9,7 +11,7 @@
 //! player: it gets today's default. A line with other keys is kept, and its
 //! keys are taken away from the actions that would share them only now.
 
-use super::{ACTIONS, About, Action, Bindings, Keys, When, file_text, format_line, is_line_of, key_code, with_keys};
+use super::{ACTIONS, About, Action, Bindings, GAME_ACTIONS, Keys, When, examples, file_text, format_line, heading, is_line_of, key_code, with_keys};
 
 /// The defaults the first files were written with.
 const FIRST: &[(Action, &str)] = &[
@@ -67,14 +69,17 @@ fn touches(keys: &Keys, key: u8) -> bool {
     keys.iter().any(|k| same_key(k, key) || same_key(key, k))
 }
 
-/// The text of a file of the first defaults with today's; `None`: the file
-/// knows today's already.
+/// The text of a file of older defaults with today's; `None`: the file knows
+/// today's already. `record`: [`super::bring_up_to_date`].
 #[must_use]
-pub fn upgraded(old: &str) -> Option<String> {
-    match old.lines().find_map(format_line) {
-        None => {}
-        Some(2 | 3) => return Some(with_new_lines(old)),
-        Some(_) => return None,
+pub fn upgraded(old: &str, record: impl FnOnce() -> Option<Keys>) -> Option<String> {
+    let format = old.lines().find_map(format_line);
+    if format.is_some_and(|format| !(2..=4).contains(&format)) {
+        return None;
+    }
+    let record = record().unwrap_or(Action::RecordFrames.about().default);
+    if let Some(format) = format {
+        return Some(with_new_lines(old, format, record));
     }
     // A line that is not there, or cannot be read, reads as today's default.
     let read = Bindings::parse(old).0;
@@ -83,7 +88,8 @@ pub fn upgraded(old: &str) -> Option<String> {
         first_default(action).is_some_and(|first| keys != first && keys != action.about().default).then_some(keys)
     };
     let mut new = Bindings::default();
-    for about in ACTIONS {
+    new.set(Action::RecordFrames, record);
+    for about in GAME_ACTIONS {
         let keys = chosen(about.action).unwrap_or_else(|| {
             let first = first_default(about.action).unwrap_or_default();
             let free = |key: &u8| {
@@ -98,22 +104,53 @@ pub fn upgraded(old: &str) -> Option<String> {
     Some(file_text(&new))
 }
 
-/// `old` of `Format = 2` or `3` with a line for every action it does not name. A key
+/// The lines of our own at the top of an older file that today's keys made
+/// wrong, by their ends.
+const OLD_WORDS: [(&str, &str); 6] = [
+    ("Num0 to Num9, F1 to F5, F12.", "Num0 to Num9, F1 to F12."),
+    ("Num0 to Num9, F1 to F6, F12.", "Num0 to Num9, F1 to F12."),
+    ("Num0 to Num9, F1 to F4, F12.", "Num0 to Num9, F1 to F12."),
+    ("# F6 to F11, [ and ] belong to the program. Delete a line for its default.", OWN_AT_THE_END),
+    ("# F5 to F11, [ and ] belong to the program. Delete a line for its default.", OWN_AT_THE_END),
+    ("# F7 to F11, [ and ] belong to the program. Delete a line for its default.", OWN_AT_THE_END),
+];
+const OWN_AT_THE_END: &str = "# EngineHook's own keys are at the end. Delete a line for its default.";
+
+/// `old` of `Format = 2` to `4` with a line for every action it does not name. A key
 /// it uses at the same time for something else is not in the new line.
-fn with_new_lines(old: &str) -> String {
+fn with_new_lines(old: &str, format: u32, record: Keys) -> String {
     let named = |about: &&About| old.lines().any(|line| is_line_of(line, about));
     let read = Bindings::parse(old).0;
     let mut new = String::new();
     for line in old.lines() {
-        new += if format_line(line).is_some() { "Format = 4" } else { line };
+        let was_ours = OLD_WORDS.iter().find(|(words, _)| line.starts_with('#') && line.trim_end().ends_with(words));
+        match was_ours {
+            Some((words, today)) => new.extend([line.trim_end().trim_end_matches(words), today]),
+            None if format_line(line).is_some() => new += "Format = 5",
+            None => new += line,
+        }
         new.push('\n');
     }
-    for about in ACTIONS.iter().filter(|about| !named(about)) {
+    for about in GAME_ACTIONS.iter().filter(|about| !named(about)) {
         let taken = |key: u8| {
             ACTIONS.iter().filter(named).any(|a| a.when.meets(about.when) && touches(read.keys(a.action), key))
         };
         let free: Vec<u8> = about.default.iter().filter(|&key| !taken(key)).collect();
         new = with_keys(&new, about.action, Keys::of(&free));
+    }
+    let own = || ACTIONS[GAME_ACTIONS.len()..].iter();
+    let none_yet = !own().any(|about| named(&about));
+    if none_yet {
+        new += heading(When::Program);
+    }
+    for about in own().filter(|about| !named(about)) {
+        if none_yet {
+            new += &examples(about);
+        }
+        new = with_keys(&new, about.action, if about.action == Action::RecordFrames { record } else { about.default });
+    }
+    if format == 4 {
+        return new;
     }
     let danger = Action::PartnerInDanger.about();
     let today = |key| danger.default.contains(key);

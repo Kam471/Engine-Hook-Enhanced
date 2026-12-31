@@ -83,7 +83,6 @@ fn entries_of(path: &Path, stop: &AtomicBool) -> io::Result<usize> {
 }
 
 /// The files in `dir` whose name begins with `key`, by name.
-#[cfg_attr(not(feature = "amd"), allow(dead_code))]
 fn files_of(dir: &Path, key: &str, stop: &AtomicBool) -> io::Result<Vec<DriverFile>> {
     let listing = match std::fs::read_dir(dir) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -102,15 +101,17 @@ fn files_of(dir: &Path, key: &str, stop: &AtomicBool) -> io::Result<Vec<DriverFi
     Ok(files)
 }
 
-/// The driver's files of the name the cache folder `root` is prepared under.
-/// None in a flavour without an application name, or before the first
+/// The driver's files of the name the game data folder `root` is prepared under.
+/// None on a card whose device has no application name, or before the first
 /// preparation. No device is needed. The files are open while this runs: it
 /// must not overlap a start of the game, whose driver opens them.
 ///
 /// Refusal: `driver-cache-files-unread`.
-#[cfg(feature = "amd")]
 pub fn driver_files(root: &Path, stop: &AtomicBool) -> Result<Vec<DriverFile>, Refusal> {
     use crate::driver_cache::{dxc_cache, game_name, name_hash};
+    if !crate::gpu_build::card().ags {
+        return Ok(Vec::new());
+    }
     let generation = super::old_sets::libraries(root)?.map(|dir| super::epoch::read(&dir)).transpose().map_err(|_| DRIVER_CACHE_UNREAD)?;
     let (Some(generation), Some(dir)) = (generation.flatten(), dxc_cache()) else { return Ok(Vec::new()) };
     files_of(&dir, &format!("{:08x}", name_hash(&game_name(&generation))), stop).map_err(|error| {
@@ -119,12 +120,6 @@ pub fn driver_files(root: &Path, stop: &AtomicBool) -> Result<Vec<DriverFile>, R
         }
         DRIVER_CACHE_UNREAD
     })
-}
-
-/// None: this flavour's device has no application name.
-#[cfg(not(feature = "amd"))]
-pub fn driver_files(_root: &Path, _stop: &AtomicBool) -> Result<Vec<DriverFile>, Refusal> {
-    Ok(Vec::new())
 }
 
 #[cfg(test)]

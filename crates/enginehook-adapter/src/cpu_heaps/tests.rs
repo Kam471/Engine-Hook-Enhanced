@@ -134,7 +134,7 @@ fn the_rows_parse_and_every_digest_matches_its_bytes() {
     let table = table();
     assert!(table.verify_sites().is_empty());
     let rows: Vec<_> = table.by_seam(SEAM).collect();
-    assert_eq!(rows.len(), 16);
+    assert_eq!(rows.len(), 17);
     for row in &rows {
         assert_eq!(
             row.blake3,
@@ -154,6 +154,7 @@ fn the_rows_parse_and_every_digest_matches_its_bytes() {
     assert_eq!(forms("block-alloc-call"), 1);
     assert_eq!(forms("heap-construct-call"), 1);
     assert_eq!(forms("indirect-call-redirect"), 9);
+    assert_eq!(forms("arena-size"), 1);
     assert!(table.image.is_known());
 }
 
@@ -166,7 +167,7 @@ struct FakeImage {
 
 impl FakeImage {
     fn new(table: &SiteTable) -> FakeImage {
-        let len = 0x0222_0000;
+        let len = 0x0619_0000;
         // SAFETY: a fresh read-write allocation of `len` bytes.
         let base = unsafe {
             VirtualAlloc(
@@ -247,6 +248,12 @@ fn install_patches_every_site_and_leaves_the_rest() {
     for row in table.by_seam(SEAM) {
         let rva = row.rva.unwrap();
         let new = image.at(rva, row.bytes.len());
+        if row.fields["form"].as_str() == Some("arena-size") {
+            // (The title's own where the PC has too little left.)
+            assert!([0x4940_0000, 0x7C00_0000u64].iter().any(|size| new == size.to_le_bytes()));
+            touched += row.bytes.len();
+            continue;
+        }
         assert_ne!(new, &row.bytes[..], "{} was patched", row.name);
         match row.fields["form"].as_str().unwrap() {
             "call-redirect" | "block-alloc-call" | "heap-construct-call" => assert_eq!(new[0], 0xE8),

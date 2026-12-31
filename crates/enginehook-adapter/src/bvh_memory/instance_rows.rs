@@ -116,6 +116,60 @@ pub unsafe fn write(request: *const u8, to: *mut u8, layout: &Layout, named: &mu
     Ok(named.len() as u32)
 }
 
+/// What a list has that a card may not take (measuring build).
+#[cfg(feature = "telemetry")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Odd {
+    pub rows: u32,
+    /// Rows of no structure: legal, rays pass them.
+    pub no_structure: u32,
+    /// Rows whose structure does not start at a multiple of 256.
+    pub not_aligned: u32,
+    /// Rows whose matrix has an infinite number or none in the three rows a
+    /// descriptor takes.
+    pub not_finite: u32,
+    /// The first such row, and its structure.
+    pub first: Option<(u32, u64)>,
+}
+
+/// Looks at the sources [`write`] takes, without writing. `None`: nothing odd.
+///
+/// # Safety
+/// `request` is laid out as `layout` says and its sources are readable.
+#[cfg(feature = "telemetry")]
+pub unsafe fn odd(request: *const u8, layout: &Layout) -> Option<Odd> {
+    // SAFETY: fields of the request, by this function's contract.
+    let (sources, entries, select) = unsafe {
+        (
+            request.add(layout.sources).cast::<*const Source>().read_unaligned(),
+            request.add(layout.entries).cast::<u32>().read_unaligned() & layout.entries_mask,
+            request.add(layout.select).cast::<u64>().read_unaligned() & (u64::MAX >> (u64::BITS - MEMBER_BITS)),
+        )
+    };
+    if sources.is_null() {
+        return None;
+    }
+    let mut odd = Odd::default();
+    for index in 0..entries as usize {
+        // SAFETY: one of the `entries` sources; an unaligned read.
+        let source = unsafe { sources.add(index).read_unaligned() };
+        if (source.word >> MEMBER_SHIFT) & select == 0 {
+            continue;
+        }
+        let row = odd.rows;
+        odd.rows += 1;
+        let not_finite = source.transform.iter().any(|column| column[..3].iter().any(|value| !value.is_finite()));
+        let not_aligned = source.address % 256 != 0;
+        odd.no_structure += u32::from(source.address == 0);
+        odd.not_aligned += u32::from(not_aligned);
+        odd.not_finite += u32::from(not_finite);
+        if not_finite || not_aligned {
+            odd.first.get_or_insert((row, source.address));
+        }
+    }
+    (odd.no_structure + odd.not_aligned + odd.not_finite != 0).then_some(odd)
+}
+
 /// Bytes written over the start of the title's loop.
 pub const SPAN: usize = 23;
 

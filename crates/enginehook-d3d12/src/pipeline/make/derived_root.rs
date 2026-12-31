@@ -4,7 +4,7 @@
 //! read each parameter at a register the translator derives from that index
 //! alone (`enginehook_decompiler::engine`). So the host signature
 //! keeps the title's parameters, their order, types (but one), sizes,
-//! visibilities and descriptor flags (but the NVIDIA flavour's,
+//! visibilities and descriptor flags (but NVIDIA's,
 //! `descriptor_flags`), and only re-declares where each one is
 //! read:
 //!
@@ -34,8 +34,8 @@
 //!
 //! After the view words comes the AMD driver-extension table: one UAV range
 //! at `u0` in `AMD_EXT_SPACE` (1 DWORD, never bound), which every stage that
-//! uses an AGS intrinsic declares ([`append_amd_ext`]); the standard
-//! flavour has none.
+//! uses an AGS intrinsic declares ([`append_amd_ext`]); on a card without
+//! AGS there is none.
 //!
 //! A local root signature (ray tracing, never bound on a list) passes
 //! unchanged.
@@ -110,8 +110,9 @@ pub fn derive_root_signature(blob: &[u8]) -> Result<(Vec<u8>, u32, TableCbvParam
     };
     let mut params = host_parameters(title)?;
     let words_param = append_words(&mut params);
-    #[cfg(feature = "amd")]
-    append_amd_ext(&mut params);
+    if crate::gpu_build::card().ags {
+        append_amd_ext(&mut params);
+    }
     let ranges = super::table_cbv_param::plan(title, &params);
     let tables = super::table_cbv_param::append(title, &mut params, &ranges);
     let host = D3D12_VERSIONED_ROOT_SIGNATURE_DESC {
@@ -165,7 +166,6 @@ pub(in crate::pipeline) fn append_words(params: &mut Vec<D3D12_ROOT_PARAMETER1>)
 /// The AMD driver-extension UAV range (`u0` in `AMD_EXT_SPACE`,
 /// [`AMD_EXT_SPACE`]): no real resource, never bound; the
 /// AGS device's compiler consumes every access to it.
-#[cfg(feature = "amd")]
 static AMD_EXT_RANGE: D3D12_DESCRIPTOR_RANGE1 = D3D12_DESCRIPTOR_RANGE1 {
     RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_UAV,
     NumDescriptors: 1,
@@ -179,7 +179,6 @@ static AMD_EXT_RANGE: D3D12_DESCRIPTOR_RANGE1 = D3D12_DESCRIPTOR_RANGE1 {
 /// the signature keeps the quad-mask DWORD; answers whether it did. A stage
 /// that uses an intrinsic on a signature without it is the named refusal
 /// `amd-ext-root-signature-full` at the PSO create (`root_layout.rs`).
-#[cfg(feature = "amd")]
 pub(in crate::pipeline) fn append_amd_ext(params: &mut Vec<D3D12_ROOT_PARAMETER1>) -> bool {
     use super::table_cbv_param::{MASK_RESERVE, cost};
     if cost(params) + 1 + MASK_RESERVE > MAX_ROOT_DWORDS {
@@ -200,8 +199,8 @@ pub(in crate::pipeline) fn append_amd_ext(params: &mut Vec<D3D12_ROOT_PARAMETER1
 /// it, and the title's were only ever held against a GPU that does not. Every
 /// project that runs the title on those cards binds them so (seen in LarpCity
 /// and Leonida, whose notes name constants the GPU writes while they are bound).
-const fn descriptor_flags(title: D3D12_ROOT_DESCRIPTOR_FLAGS) -> D3D12_ROOT_DESCRIPTOR_FLAGS {
-    if crate::gpu_build::ROOT_DATA_VOLATILE { D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE } else { title }
+fn descriptor_flags(title: D3D12_ROOT_DESCRIPTOR_FLAGS) -> D3D12_ROOT_DESCRIPTOR_FLAGS {
+    if crate::gpu_build::card().root_data_volatile { D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE } else { title }
 }
 
 /// The host parameter of each title parameter, same index, same order.

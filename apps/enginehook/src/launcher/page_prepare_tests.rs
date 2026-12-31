@@ -1,10 +1,26 @@
 use super::super::canvas::{Canvas, px};
 use super::super::scene::{Hot, Shape};
 use super::*;
+use crate::progress::load::Disk;
 use crate::progress::{CHECK, COMPACT, PIPELINES, TEXTURES};
 
 fn at(done: u64, total: u64) -> Snapshot {
-    Snapshot { stage: TEXTURES, step: 1, name: "x64a.rpf".into(), index: 1, count: 7, done, total, seconds: 3_725 }
+    Snapshot { stage: TEXTURES, step: 1, name: "x64a.rpf".into(), index: 1, count: 7, done, total, seconds: 3_725, note: None }
+}
+
+fn page<'a>(at: Option<&'a Snapshot>) -> Preparing<'a> {
+    Preparing { at, stopping: false, skipped: false, load: None, chosen: None, why: false }
+}
+
+/// Every kind of figures the page can get.
+pub(in super::super) fn loads() -> Vec<Load> {
+    let logical = u32::from(processors());
+    let disk = |letter, busy| Some(Disk { letter, busy, read: 12_345_000_000, written: 999_000_000 });
+    let load = |usable, disk, limit| Load { used: usable * 10, usable, disk, limit };
+    let mut all = vec![load(1, disk(Some('C'), 100), Limit::Processor), load(logical, disk(None, 7), Limit::Processor), load(256, None, Limit::Other)];
+    all.extend([Limit::Disk, Limit::Memory(1), Limit::Memory(12), Limit::Programs, Limit::Both, Limit::Other].map(|limit| load(logical, disk(Some('W'), 100), limit)));
+    all.push(load(logical, disk(None, 100), Limit::Disk));
+    all
 }
 
 fn texts(view: &Preparing<'_>, area: Rect) -> Vec<String> {
@@ -32,28 +48,28 @@ fn the_bar_follows_the_units_and_never_leaves_its_track() {
 #[test]
 fn the_page_says_which_steps_are_done_and_which_are_to_come() {
     let now = at(1, 2);
-    let shown = texts(&Preparing { at: Some(&now), stopping: false, skipped: false }, AREA);
+    let shown = texts(&page(Some(&now)), AREA);
     for wanted in ["Done", "In work", "To come", "Source:", "x64a.rpf", "Elapsed: 01:02:05", KEEPS] {
         assert!(shown.iter().any(|t| t == wanted), "{wanted}: {shown:?}");
     }
     assert_eq!(shown.iter().filter(|t| *t == "To come").count(), 2);
     // A compaction shows under the step it follows.
     let compact = Snapshot { stage: COMPACT, ..now };
-    let shown = texts(&Preparing { at: Some(&compact), stopping: false, skipped: false }, AREA);
+    let shown = texts(&page(Some(&compact)), AREA);
     assert!(shown.iter().any(|t| t == "Reclaiming disk space") && shown.iter().filter(|t| *t == "Done").count() == 1);
 }
 
 #[test]
 fn a_store_that_is_only_checked_is_said_to_be_checked() {
     let check = Snapshot { stage: CHECK, step: 0, ..at(0, 0) };
-    let shown = texts(&Preparing { at: Some(&check), stopping: false, skipped: false }, AREA);
+    let shown = texts(&page(Some(&check)), AREA);
     assert!(shown.iter().any(|t| t == "Checking the archive pieces") && shown.iter().any(|t| t == "x64a.rpf"), "{shown:?}");
     assert!(!shown.iter().any(|t| t == "Done" || t.to_lowercase().contains("convert")), "{shown:?}");
 }
 
 #[test]
 fn before_the_first_step_nothing_is_claimed() {
-    let shown = texts(&Preparing { at: None, stopping: false, skipped: false }, AREA);
+    let shown = texts(&page(None), AREA);
     assert!(shown.iter().any(|t| t == CHECKING) && shown.iter().any(|t| t == LOADING));
     assert!(!shown.iter().any(|t| t.contains("Elapsed") || t == "Skip" || t == TITLE_TEXT));
 }
@@ -61,7 +77,7 @@ fn before_the_first_step_nothing_is_claimed() {
 fn animated(at: Option<&Snapshot>, phase: Option<u32>) -> Scene {
     let mut s = Scene::new(Hot::default());
     s.phase = phase;
-    build(&Preparing { at, stopping: false, skipped: false }, &mut s, AREA);
+    build(&page(at), &mut s, AREA);
     s
 }
 
@@ -111,15 +127,56 @@ fn the_running_piece_stays_in_its_track_and_comes_round() {
     assert_eq!(segment(track, u32::MAX).h, 10);
 }
 
+#[test]
+fn what_limits_the_speed_is_said_only_once_it_was_measured() {
+    let now = at(1, 2);
+    let shown = texts(&page(Some(&now)), AREA);
+    assert!(shown.iter().any(|t| t == words::measuring()) && !shown.iter().any(|t| t.contains("limits the speed now") || t.contains("busy")), "{shown:?}");
+    let load = Load { used: 41, usable: u32::from(processors()), disk: Some(Disk { letter: Some('D'), busy: 97, read: 182_000_000, written: 1_250_000_000 }), limit: Limit::Disk };
+    let shown = texts(&Preparing { load: Some(load), ..page(Some(&now)) }, AREA);
+    for wanted in ["Disk D limits the speed now", "Disk D: 97% busy, reads 182 MB/s, writes 1.2 GB/s"] {
+        assert!(shown.iter().any(|t| t == wanted), "{wanted}: {shown:?}");
+    }
+    assert!(shown.iter().any(|t| t.starts_with("Processor: 4.1 of ")), "{shown:?}");
+}
+
+/// More of the processor is offered only where there is more.
+#[test]
+fn more_of_the_processor_is_advised_only_where_there_is_more() {
+    let load = |usable| Load { used: 0, usable, disk: None, limit: Limit::Processor };
+    assert_eq!(limit(&load(8), 16).1, words::limited_by_processor_more());
+    assert_eq!(limit(&load(16), 16).1, words::limited_by_processor_all());
+}
+
+#[test]
+fn the_shares_are_numbers_of_the_setting() {
+    let of = |logical| Share::ALL.map(|share| share.threads(logical));
+    assert_eq!(of(16), [Some(4), Some(8), None, Some(16)]);
+    assert_eq!(of(1), [Some(1), Some(1), None, Some(1)], "never none at all");
+}
+
+#[test]
+fn the_answer_to_why_leaves_the_work_and_its_bar_in_sight() {
+    let now = at(1, 2);
+    let shown = texts(&Preparing { why: true, ..page(Some(&now)) }, AREA);
+    for wanted in [words::why_title(), words::button_close(), "x64a.rpf", "Elapsed: 01:02:05"].into_iter().chain(words::why_text()) {
+        assert!(shown.iter().any(|t| t == wanted), "{wanted}: {shown:?}");
+    }
+    assert!(!shown.iter().any(|t| t == words::processors_title() || t == "To come"), "{shown:?}");
+}
+
 /// The page in the narrow window of a direct start, at its least height.
 #[test]
 fn no_text_is_cut_in_the_small_window() {
     let pipelines = Snapshot { stage: PIPELINES, step: 3, ..at(155_713, 155_714) };
     for dpi in [96, 120, 144, 192] {
         let mut canvas = Canvas::new((8, 8), dpi).unwrap();
-        for (at, stopping, skipped) in [(None, false, false), (Some(&pipelines), false, false), (Some(&pipelines), false, true), (Some(&pipelines), true, false)] {
+        let mut views = vec![(None, false, false, None, false), (Some(&pipelines), false, true, None, false), (Some(&pipelines), true, false, None, false)];
+        views.extend([(None, false, false, None, true), (Some(&pipelines), false, false, None, true)]);
+        views.extend(loads().into_iter().map(|load| (Some(&pipelines), false, false, Some(load), false)));
+        for (at, stopping, skipped, load, why) in views {
             let mut s = Scene::new(Hot::default());
-            build(&Preparing { at, stopping, skipped }, &mut s, AREA);
+            build(&Preparing { stopping, skipped, load, why, ..page(at) }, &mut s, AREA);
             for shape in &s.shapes {
                 let Shape::Text { area, text, font, fit, .. } = shape else { continue };
                 let (w, h) = canvas.measure(text, *font, matches!(fit, Fit::Wrap).then_some(area.w));

@@ -22,7 +22,7 @@ pub unsafe fn install(base: usize) {
             at = format_args!("{:#x}", PREFERRED + LOOK_PULL),
             sens = gameinput::mouse_sensitivity(),
             invert_y = gameinput::mouse_invert_y(),
-            "native mouse camera hook installed (auto-releases on Map/Menu/F1; Weapon Wheel uses mouse stick; F8 toggle; [/] sens)"
+            "native mouse camera hook installed (auto-releases on Map/Menu; Weapon Wheel uses mouse stick)"
         ),
         Err(e) => {
             BASE.store(0, Ordering::Release);
@@ -51,7 +51,7 @@ pub unsafe fn install(base: usize) {
                     site = format_args!("{:#x}", PREFERRED + AUTO_CENTER_CALL_SITE),
                     target = format_args!("{:#x}", PREFERRED + AUTO_CENTER_TARGET),
                     auto_center = ?vehicle_auto_center(),
-                    "vehicle camera auto-center hook installed (F7 changes it)"
+                    "vehicle camera auto-center hook installed"
                 ),
                 Err(e) => tracing::warn!(
                     error = %e,

@@ -66,6 +66,8 @@ pub const DESCRIPTOR_SITES: usize = 8;
 pub const RAMP_SITES: usize = 1;
 /// The engine's selector load: the fixed computers.
 pub const SWIZZLE_SITES: usize = 1;
+/// The engine's two half-size targets nothing reads.
+pub const UNREAD_PAIR_SITES: usize = 1;
 /// The call of the DirectStorage page-out.
 pub const PAGE_OUT_SITES: usize = 1;
 /// The engine's `call create_common` (the light grid's cell volume).
@@ -115,6 +117,11 @@ const VIRTUAL_ADDRESS_CALL: [u8; 6] = [0x48, 0x8b, 0x01, 0xff, 0x50, 0x58];
 /// untouched, like the load).
 const SWIZZLE_LOAD: [u8; 4] = [0x44, 0x8a, 0x2c, 0x08];
 const LINEAR_SWIZZLE: [u8; 4] = [0x41, 0xb5, 0x00, 0x90];
+/// The arguments of the first create the unread-pair row replaces, and
+/// `xor eax, eax; jmp +0x63`: past the second create, whose result is then
+/// stored as null.
+const UNREAD_PAIR_ARGUMENTS: [u8; 7] = [0xb9, 0x87, 0x00, 0x88, 0x00, 0x31, 0xd2];
+pub(super) const UNREAD_PAIR_SKIP: [u8; 7] = [0x31, 0xc0, 0xe9, 0x63, 0x00, 0x00, 0x00];
 /// The create_common thunk every plane creator calls.
 const PLANE_CREATE_CALLEE: usize = 0x5204e60;
 const TEXTURE_BACKING_CREATE_CALLEE: usize = 0xcc24a0;
@@ -192,6 +199,8 @@ pub(super) enum Form {
     CpuTexelCall { callee_rva: usize },
     /// The engine's selector load becomes selector 0 (linear).
     LinearSwizzle,
+    /// The engine goes past the creates of its two unread targets.
+    UnreadPairSkip,
     /// A `call rel32` to `callee_rva` stating `class` and `bind` (CPU read) for a
     /// GPU-written texture: the engine's create, then its latest-completed readback
     /// child ([`super::latest`]).
@@ -437,6 +446,7 @@ pub(super) fn decode(entry: &SiteEntry) -> Result<Row<'_>, Refusal> {
             Form::CpuTexelCall { callee_rva: call_callee(entry, rva, bytes)? }
         }
         (Some("linear-swizzle"), SEAM_CREATE) if bytes.len() >= 5 && bytes[..4] == SWIZZLE_LOAD => Form::LinearSwizzle,
+        (Some("unread-pair-skip"), SEAM_CREATE) if bytes == UNREAD_PAIR_ARGUMENTS => Form::UnreadPairSkip,
         (Some("slot-readback-create"), SEAM_CREATE) if bytes.len() == 5 && bytes[0] == 0xE8 => {
             Form::SlotReadbackCreate { callee_rva: call_callee(entry, rva, bytes)? }
         }
@@ -781,6 +791,9 @@ unsafe fn apply(image_base: usize, row: &Row<'_>) -> Result<Vec<u8>, Refusal> {
             Form::LinearSwizzle => {
                 patch(at, row.bytes, &linear_swizzle_bytes(row.bytes)).map_err(detour_failed)?;
             }
+            Form::UnreadPairSkip => {
+                patch(at, row.bytes, &UNREAD_PAIR_SKIP).map_err(detour_failed)?;
+            }
             // The facts were published by `install_table` before any patch.
             Form::SlotReadbackCreate { .. } => {
                 call_stub(at, row.bytes, &far_jump(slot_readback_create as *const () as usize))
@@ -996,6 +1009,7 @@ pub(super) fn shape_ok(rows: &[Row<'_>]) -> Result<(), Refusal> {
         || count(|f| matches!(f, Form::CpuTexelDescriptor { .. })) != DESCRIPTOR_SITES
         || count(|f| matches!(f, Form::CpuTexelCall { .. })) != RAMP_SITES
         || count(|f| matches!(f, Form::LinearSwizzle)) != SWIZZLE_SITES
+        || count(|f| matches!(f, Form::UnreadPairSkip)) != UNREAD_PAIR_SITES
         || count(|f| matches!(f, Form::CpuTexelSource)) != CPU_SOURCE_SITES
         || count(|f| matches!(f, Form::LatestReadbackCreate { .. })) != LATEST_SITES
         || count(|f| matches!(f, Form::LatestReadbackPairs { .. })) != LATEST_PAIR_SITES

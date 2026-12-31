@@ -1,6 +1,6 @@
 //! The build scripts' source strip (`build_strip.rs`).
 
-use super::build_strip::{FNV_START, add_source, amd_ags_form, strip};
+use super::build_strip::{FNV_START, add_source, strip};
 
 fn hash(source: &str) -> [u64; 2] {
     let mut state = FNV_START;
@@ -44,52 +44,6 @@ fn lifetimes_labels_and_raw_names_open_no_literal() {
     assert_eq!(strip("'outer: loop { break 'outer; } // \" x"), "'outer: loop { break 'outer; }");
     assert_eq!(strip("r#type  = 1; // \" x"), "r#type = 1;");
     assert_eq!(strip("m!(bar\"x  y\") // z"), "m!(bar\"x  y\")");
-}
-
-/// The `amd` flavour's identity: code only the standard flavour compiles
-/// leaves it as it was, whatever its shape or the comments on it.
-#[test]
-fn standard_only_code_is_not_in_the_ags_identity() {
-    let plain = "fn f(x: u32) -> u32 { let y = x; match y { 0 => a(), _ => b(y), } } mod z;";
-    let marked = r#"fn f(x: u32) -> u32 {
-        // Why.
-        #[cfg(not(feature = "amd"))]
-        let x = if x > 1 { g(x, 2); 3 } else { ";".len() };
-        let y = x;
-        match y {
-            #[cfg(feature = "amd")]
-            0 => a(),
-            #[cfg(not(feature = "amd"))] // the arm
-            1 => { h(1, 2) },
-            _ => b(y),
-        }
-    }
-    #[cfg(not(feature = "amd"))]
-    #[cfg(test)]
-    mod only;
-    mod z;"#;
-    assert_eq!(strip(&amd_ags_form(marked)), strip(plain));
-    assert_ne!(strip(marked), strip(plain));
-    // A mark in a literal or a comment is text; another condition stays.
-    for kept in [
-        r##"f(r#"#[cfg(not(feature = "amd"))] x;"#)"##,
-        r#"#[cfg(not(feature = "other"))] f();"#,
-        r#"#[cfg(all(test, feature = "amd"))] f();"#,
-    ] {
-        assert_eq!(amd_ags_form(kept), kept);
-    }
-    assert_eq!(strip(&amd_ags_form("a // #[cfg(not(feature = \"amd\"))]\n; b;")), "a ; b;");
-}
-
-/// A mark whose end is not certain stops the build: nothing after it may
-/// leave the identity.
-#[test]
-fn a_standard_only_mark_of_another_shape_is_refused() {
-    for code in ["fn f() { a(); } fn g() { b(); }", "fn f() { a(); }", "1 => { a() } _ => b(),", "x }", "x"] {
-        let source = format!("#[cfg(not(feature = \"amd\"))] {code}");
-        let refused = std::panic::catch_unwind(|| amd_ags_form(&source));
-        assert!(refused.is_err(), "{code}");
-    }
 }
 
 /// Every source the identities are made of: a second strip changes nothing, and
