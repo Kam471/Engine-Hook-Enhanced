@@ -129,7 +129,7 @@ fn a_file_that_cannot_be_read_is_left_alone_and_the_card_still_counts() {
 fn off_asks_exactly_what_was_asked_before() {
     let mut settings = Settings { low_video_memory: false, ..Settings::default() };
     assert_eq!(settings.asked_levels(), [None; KNOB_COUNT]);
-    for profile in Profile::ALL {
+    for profile in Profile::OFFERED {
         settings.set_profile(profile);
         assert_eq!(settings.asked_levels(), settings.title);
     }

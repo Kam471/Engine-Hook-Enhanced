@@ -87,13 +87,14 @@ impl InternalResolution {
     pub const ALL: [InternalResolution; 4] =
         [InternalResolution::P1080, InternalResolution::P1440, InternalResolution::P2160, InternalResolution::P2880];
 
-    /// The choices for a main monitor of `monitor` pixels: up to the largest
-    /// that fits it, and never less than the default. Up to 3840x2160 when
-    /// the monitor is not known: 5120x2880 is for a monitor that has it.
+    /// The choices for a main monitor of `monitor` pixels: up to 3840x2160 on
+    /// every one (on a smaller monitor it is drawn larger and shown smaller, and
+    /// the game may be meant for another screen than the main one). 5120x2880 is
+    /// for a monitor that has it.
     pub fn offered(monitor: Option<(u32, u32)>) -> &'static [InternalResolution] {
         let (w, h) = monitor.unwrap_or(InternalResolution::P2160.size());
         let fits = |v: &InternalResolution| {
-            *v <= InternalResolution::P1440 || (v.size().0 <= w && v.size().1 <= h)
+            *v <= InternalResolution::P2160 || (v.size().0 <= w && v.size().1 <= h)
         };
         &Self::ALL[..Self::ALL.iter().take_while(|v| fits(v)).count()]
     }
@@ -679,6 +680,8 @@ pub struct Settings {
     pub first_person: bool,
     /// How wide the first person view sees (at once).
     pub first_person_fov: FirstPersonFov,
+    /// How wide the view from behind sees, on foot and in vehicles (at once).
+    pub third_person_fov: FirstPersonFov,
     /// How much of its own detail the title asks of every streamed texture (at
     /// once; seam `policy/texture-detail`). At 50 a texture gives up its finest
     /// level at half the distance: one level less nearly everywhere. The
@@ -769,6 +772,7 @@ impl Default for Settings {
             anti_lag: false,
             first_person: false,
             first_person_fov: FirstPersonFov::Title,
+            third_person_fov: FirstPersonFov::Title,
             texture_detail: Share::Full,
             speed_limiter: true,
             rumble: 100,
@@ -834,6 +838,8 @@ pub enum Field {
     /// The key of the first person view on or off.
     FirstPerson,
     FirstPersonFov,
+    /// How wide the view from behind sees ([`FirstPersonFov`]).
+    ThirdPersonFov,
     /// The detail of every streamed texture ([`Settings::texture_detail`]).
     TextureDetail,
     /// The PS5's Adaptive Speed Limiter on or off.
@@ -876,13 +882,13 @@ impl Field {
             Field::FrameGeneration if crate::nvidia::missing().generation_later => Applies::NextLaunch,
             // The limiter asks for the cap every frame, the present lane for the
             // present mode every present.
-            Field::FpsCap | Field::Present | Field::RayReconstruction | Field::FrameGeneration | Field::SharpHud | Field::Reflex | Field::PerfOverlay | Field::OverlayCorner | Field::CounterSize | Field::OverlayScale | Field::InterfaceLanguage | Field::FirstPerson | Field::FirstPersonFov | Field::TextureDetail | Field::GrassDistance | Field::WorldDistances | Field::SpeedLimiter | Field::Rumble | Field::TriggerRumble | Field::NeuralRendering | Field::Neural(_) | Field::Hdr(_) => {
+            Field::FpsCap | Field::Present | Field::RayReconstruction | Field::FrameGeneration | Field::SharpHud | Field::Reflex | Field::PerfOverlay | Field::OverlayCorner | Field::CounterSize | Field::OverlayScale | Field::InterfaceLanguage | Field::FirstPerson | Field::FirstPersonFov | Field::ThirdPersonFov | Field::TextureDetail | Field::GrassDistance | Field::WorldDistances | Field::SpeedLimiter | Field::Rumble | Field::TriggerRumble | Field::NeuralRendering | Field::Neural(_) | Field::Hdr(_) => {
                 Applies::Now
             }
             // Many members at once: the latest of them, the others come before.
             Field::Preset => Self::latest(crate::knobs::preset_members()),
             Field::LowVideoMemory => Self::latest(crate::low_memory::rows()),
-            Field::Profile => Self::latest(Profile::ALL.into_iter().flat_map(Profile::choices).map(|(index, _)| index)),
+            Field::Profile => Self::latest(Profile::OFFERED.into_iter().flat_map(Profile::choices).map(|(index, _)| index)),
         }
     }
 }
@@ -1008,6 +1014,7 @@ impl Settings {
             Field::TriggerRumble => self.trigger_rumble = step(&TriggerRumble::ALL, self.trigger_rumble, forward),
             Field::FirstPerson => self.first_person = !self.first_person,
             Field::FirstPersonFov => self.first_person_fov = step(&FirstPersonFov::ALL, self.first_person_fov, forward),
+            Field::ThirdPersonFov => self.third_person_fov = step(&FirstPersonFov::ALL, self.third_person_fov, forward),
             Field::TextureDetail => self.texture_detail = step(&Share::ALL, self.texture_detail, forward),
             Field::LowVideoMemory => self.low_video_memory = !self.low_video_memory,
             Field::GrassDistance => self.distances.grass = step(&GrassDistance::ALL, self.distances.grass, forward),
@@ -1033,9 +1040,9 @@ impl Settings {
             }
             Field::Profile => {
                 let next = match self.profile() {
-                    Some(now) => step(&Profile::ALL, now, forward),
-                    None if forward => Profile::ALL[0],
-                    None => Profile::ALL[Profile::ALL.len() - 1],
+                    Some(now) => step(&Profile::OFFERED, now, forward),
+                    None if forward => Profile::OFFERED[0],
+                    None => Profile::OFFERED[Profile::OFFERED.len() - 1],
                 };
                 self.set_profile(next);
             }
@@ -1080,6 +1087,7 @@ impl Settings {
             Field::TriggerRumble => TriggerRumble::ALL.iter().map(|&v| with(&|s| s.trigger_rumble = v)).collect(),
             Field::FirstPerson => [false, true].iter().map(|&v| with(&|s| s.first_person = v)).collect(),
             Field::FirstPersonFov => FirstPersonFov::ALL.iter().map(|&v| with(&|s| s.first_person_fov = v)).collect(),
+            Field::ThirdPersonFov => FirstPersonFov::ALL.iter().map(|&v| with(&|s| s.third_person_fov = v)).collect(),
             Field::TextureDetail => Share::ALL.iter().map(|&v| with(&|s| s.texture_detail = v)).collect(),
             Field::LowVideoMemory => [false, true].iter().map(|&v| with(&|s| s.low_video_memory = v)).collect(),
             Field::GrassDistance => GrassDistance::ALL.iter().map(|&v| with(&|s| s.distances.grass = v)).collect(),
@@ -1098,7 +1106,7 @@ impl Settings {
                 let levels = (0..=crate::knobs::MAX_LEVEL).map(Some);
                 std::iter::once(None).chain(levels).map(|v| with(&|s| s.set_preset(v))).collect()
             }
-            Field::Profile => Profile::ALL.iter().map(|&v| with(&|s| drop(s.set_profile(v)))).collect(),
+            Field::Profile => Profile::OFFERED.iter().map(|&v| with(&|s| drop(s.set_profile(v)))).collect(),
         }
     }
 
@@ -1196,6 +1204,7 @@ impl Settings {
             Field::TriggerRumble => self.trigger_rumble = default.trigger_rumble,
             Field::FirstPerson => self.first_person = default.first_person,
             Field::FirstPersonFov => self.first_person_fov = default.first_person_fov,
+            Field::ThirdPersonFov => self.third_person_fov = default.third_person_fov,
             Field::TextureDetail => self.texture_detail = default.texture_detail,
             Field::HdrOutput => self.hdr = default.hdr,
             Field::Hdr(knob) => self.hdr_look.set(knob, knob.default()),

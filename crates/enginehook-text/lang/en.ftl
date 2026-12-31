@@ -36,9 +36,9 @@ f10-tab-achievements = Achievements
 # room: 10
 f10-close = Close
 # The one line at the top of the Advanced page.
-f10-warning = Experimental: these can crash the game, break the picture or slow it down. Change one at a time.
+f10-warning = Warning, not tested: these can crash the game, break the picture or slow it down. Change one at a time.
 # The one line at the top of the Graphics page; $preset is a console's name.
-f10-experimental = Experimental: only the { $preset } preset was tested
+f10-experimental = Warning: only the { $preset } preset was tested. Other settings can break things
 # At the right end of that line: how many of the game's settings are not as in the tested preset.
 # room: 34
 f10-experimental-now =
@@ -250,7 +250,7 @@ f10-scale-50 = 50 % (Performance)
 f10-fsr4-model = FSR 4 model
 f10-fsr4-model-about = Auto lets AMD pick the model that suits the graphics card
 f10-dlss-model = DLSS preset
-f10-dlss-model-about = Auto: K at 100 % (DLAA), M below; a change pauses briefly
+f10-dlss-model-about = As NVIDIA: K from 57 %, M at 50 %, L below; brief pause
 f10-ray-reconstruction-about = Cleans ray-traced light. Auto: E, or F below 67 % scale
 f10-max-ray-tracing-about = Raw reflections for Ray Reconstruction; that must stay on
 f10-only-with-ray-reconstruction = Only with Ray Reconstruction
@@ -278,6 +278,8 @@ f10-speed-limiter = R2 speed limiter (DualSense)
 f10-speed-limiter-about = R2 at the notch: the road's speed. Pulled through: full gas
 f10-first-person-fov = First person field of view
 f10-first-person-fov-about = How far to the sides you see on foot; scopes are unchanged
+f10-third-person-fov = Third person field of view
+f10-third-person-fov-about = On foot and in vehicles, from behind. Aiming still zooms
 f10-fov-game = The game's own
 f10-fov-degrees = { $degrees } degrees
 f10-perf-overlay = Performance overlay

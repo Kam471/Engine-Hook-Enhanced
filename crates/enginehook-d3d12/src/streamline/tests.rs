@@ -1,6 +1,6 @@
 //! The choice, the request's numbers and the modes: no library, no device.
 
-use super::dlss::{Given, MODEL_K, MODEL_M, Request, jitter, mode, model, phase_count};
+use super::dlss::{Given, MODEL_K, MODEL_L, MODEL_M, Request, jitter, mode, model, phase_count};
 use super::*;
 
 fn request() -> Request {
@@ -49,7 +49,9 @@ fn every_render_scale_has_its_mode_and_model() {
     let at = |percent: f32| mode([(3840.0 * percent) as u32, (2160.0 * percent) as u32], [3840, 2160]);
     let modes = [1.0, 1.0 / 1.3, 1.0 / 1.5, 1.0 / 1.7, 0.5].map(at);
     assert_eq!(modes, [abi::DLSS_DLAA, abi::DLSS_MAX_QUALITY, abi::DLSS_MAX_QUALITY, abi::DLSS_BALANCED, abi::DLSS_MAX_PERFORMANCE]);
-    assert_eq!((model(0, abi::DLSS_DLAA), model(0, abi::DLSS_BALANCED), model(12, abi::DLSS_DLAA)), (MODEL_K, MODEL_M, 12));
+    let by_size = [abi::DLSS_DLAA, abi::DLSS_MAX_QUALITY, abi::DLSS_BALANCED, abi::DLSS_MAX_PERFORMANCE, abi::DLSS_ULTRA_PERFORMANCE].map(|mode| model(0, mode));
+    assert_eq!(by_size, [MODEL_K, MODEL_K, MODEL_K, MODEL_M, MODEL_L], "NVIDIA's own table");
+    assert_eq!(model(12, abi::DLSS_DLAA), 12, "the player's choice stands");
 }
 
 #[test]

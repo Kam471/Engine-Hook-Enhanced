@@ -1,6 +1,7 @@
 use enginehook_seam::sitetable::SiteTable;
 use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree};
 
+use super::behind::{self, adjusted};
 use super::flash::needless;
 use super::install::{What, decode, stub};
 use super::lens::{ours, widened};
@@ -48,6 +49,25 @@ fn a_view_on_foot_sees_as_wide_as_asked_and_a_scope_keeps_its_zoom() {
     assert!((across(54.0) - 84.35).abs() < 0.01);
     assert_eq!(widened(140.0, 120.0), 140.0);
     assert!(widened(f32::NAN, 100.0).is_nan());
+}
+
+#[test]
+fn a_wider_view_from_behind_keeps_its_zoom() {
+    let tangent = |v: f32| (v.to_radians() * 0.5).tan();
+    for across in [90.0f32, 95.0, 120.0] {
+        let (normal, zoom) = (adjusted(54.0, across).unwrap(), adjusted(27.0, across).unwrap());
+        let seen = (2.0 * (tangent(normal) * (16.0 / 9.0)).atan()).to_degrees();
+        assert!((seen - across).abs() < 0.001);
+        assert!((tangent(zoom) / tangent(normal) - tangent(27.0) / tangent(54.0)).abs() < 0.0001);
+    }
+    for (native, across) in [(54.0, 0.0), (0.0, 90.0), (f32::NAN, 90.0), (131.0, 90.0)] {
+        assert_eq!(adjusted(native, across), None);
+    }
+    // Not chosen: nothing of the title is read.
+    let mut angle = 54.0;
+    // SAFETY: with no choice it answers before it reads anything.
+    assert!(!unsafe { behind::widen(&mut angle, 0) } && angle == 54.0);
+    assert_eq!(decode(row(&table(), "view_state")).unwrap().what, What::Asked(0x5073c20));
 }
 
 #[test]

@@ -132,7 +132,7 @@ struct Hdr10 {
 
 impl Hdr10 {
     /// The stage's root constants for this present.
-    fn constants(&self) -> [f32; 13] {
+    fn constants(&self) -> [f32; grade::CONSTANTS] {
         let (grade, white) = match self.fixed {
             Some(grade) => (grade, None),
             None => HdrGrade::live(self.peak),
@@ -465,7 +465,7 @@ fn root_signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
         D3D12_ROOT_PARAMETER {
             ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
             Anonymous: D3D12_ROOT_PARAMETER_0 {
-                Constants: D3D12_ROOT_CONSTANTS { ShaderRegister: 0, RegisterSpace: 0, Num32BitValues: 13 },
+                Constants: D3D12_ROOT_CONSTANTS { ShaderRegister: 0, RegisterSpace: 0, Num32BitValues: grade::CONSTANTS as u32 },
             },
             ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
         },

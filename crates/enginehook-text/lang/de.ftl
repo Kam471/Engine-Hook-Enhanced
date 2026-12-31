@@ -23,7 +23,7 @@ f10-tab-game = Spiel
 f10-tab-achievements = Erfolge
 f10-close = Schließen
 f10-warning = Experimentell: Diese Einstellungen können das Spiel abstürzen lassen, das Bild stören oder es verlangsamen. Immer nur eine ändern.
-f10-experimental = Experimentell: getestet ist nur das Profil { $preset }
+f10-experimental = Achtung: getestet ist nur das Profil { $preset }. Anderes kann Fehler machen
 f10-experimental-now =
     { $count ->
         [0] Jetzt: wie getestet
@@ -191,6 +191,8 @@ f10-speed-limiter = R2-Tempohalter (DualSense)
 f10-speed-limiter-about = R2 am Druckpunkt: Tempo der Straße. Durchdrücken: Vollgas
 f10-first-person-fov = Sichtfeld in der Ego-Perspektive
 f10-first-person-fov-about = Wie weit du zu Fuß zur Seite siehst; Zielfernrohre bleiben gleich
+f10-third-person-fov = Sichtfeld von hinten
+f10-third-person-fov-about = Wie weit du zu Fuß und im Auto zur Seite siehst; Zielen zoomt weiter
 f10-fov-game = Das des Spiels
 f10-fov-degrees = { $degrees } Grad
 f10-perf-overlay = Leistungs-Overlay

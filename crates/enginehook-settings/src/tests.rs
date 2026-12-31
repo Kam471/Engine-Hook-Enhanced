@@ -97,8 +97,10 @@ fn the_monitor_sets_the_largest_resolution_offered() {
     assert_eq!(offered(Some((5120, 2880))), [P1080, P1440, P2160, P2880]);
     assert_eq!(offered(Some((3840, 2160))), [P1080, P1440, P2160]);
     assert_eq!(offered(Some((5120, 2160))), [P1080, P1440, P2160], "ultrawide: what fits its height");
-    assert_eq!(offered(Some((3440, 1440))), [P1080, P1440]);
-    assert_eq!(offered(Some((1366, 768))), [P1080, P1440], "the default is always there");
+    // 4K on every monitor: players with a 4K television as their second one missed it.
+    for smaller in [(3440, 1440), (2560, 1440), (1366, 768)] {
+        assert_eq!(offered(Some(smaller)), [P1080, P1440, P2160], "{smaller:?}");
+    }
     assert_eq!(offered(None), [P1080, P1440, P2160], "5K only on a monitor known to have it");
     // A file written for a larger monitor stays valid.
     assert_eq!(file::parse("internal_resolution = 2880p\nupscaler = fsr").expect("5K").output_size(), (5120, 2880));
@@ -451,7 +453,7 @@ fn language_maps_windows_locales_and_round_trips_the_file() {
     assert_eq!(Settings::default().language, Language::Auto);
     assert!(matches!(file::parse("language = klingon"), Err(FileError::BadValue { .. })));
     assert_eq!(Field::Language.applies(), Applies::NextLaunch);
-    assert_eq!(Tab::Game.own_rows(), &[Field::Language, Field::Subtitles, Field::FirstPerson, Field::FirstPersonFov, Field::SpeedLimiter, Field::Rumble, Field::TriggerRumble]);
+    assert_eq!(Tab::Game.own_rows(), &[Field::Language, Field::Subtitles, Field::FirstPerson, Field::FirstPersonFov, Field::ThirdPersonFov, Field::SpeedLimiter, Field::Rumble, Field::TriggerRumble]);
     let mut settings = Settings::default();
     settings.step(Field::Language, true);
     assert_eq!(layout::value_text(&settings, Field::Language), "English");
@@ -600,11 +602,13 @@ fn the_first_person_view_is_off_by_default_and_changes_at_once() {
     settings.reset(Field::FirstPerson);
     for fov in FirstPersonFov::ALL {
         settings.first_person_fov = fov;
+        settings.third_person_fov = fov;
         assert_eq!(file::parse(&file::render(&settings)).expect("round trip"), settings);
         assert_eq!(fov.degrees(), fov.key().parse().unwrap_or(0));
     }
     assert!(file::parse("first_person_fov = 97").is_err());
     settings.reset(Field::FirstPersonFov);
+    settings.reset(Field::ThirdPersonFov);
     assert_eq!(settings, Settings::default());
 }
 
@@ -906,7 +910,7 @@ fn soft_shadows_start_at_low_with_dlss_and_a_choice_stays() {
     let mut off = dlss.clone();
     off.speed.set(crate::speed::SpeedKnob::SteadySun, 1);
     assert_eq!(off.asked(soft), None);
-    for profile in Profile::ALL {
+    for profile in Profile::OFFERED {
         let mut with = dlss.clone();
         with.set_profile(profile);
         assert_eq!((with.asked(soft), with.profile()), (Some(0), Some(profile)));
@@ -914,10 +918,10 @@ fn soft_shadows_start_at_low_with_dlss_and_a_choice_stays() {
         with.title[soft] = Some(2);
         assert_eq!(file::parse(&file::render(&with)).unwrap().asked(soft), Some(2), "{}", profile.key());
     }
-    // A file of the last build: a profile had written high, and one player chose it beside Feroz's.
+    // A file of the last build: a profile had written high, or a player chose it: not to be told apart.
     let older = |profile: &str| format!("defaults = 2\nupscaler = dlss\nconsole_profile = {profile}\ntitle.soft_shadows = high\n");
     assert_eq!(file::parse(&older("series-x")).unwrap().asked(soft), Some(0));
-    assert_eq!(file::parse(&older("ps5-pro-feroz")).unwrap().asked(soft), Some(2));
+    assert_eq!(file::parse(&older("ps5-pro")).unwrap().asked(soft), Some(0));
 }
 
 /// The title is asked for low at the start, for its own again once DLSS goes, and the

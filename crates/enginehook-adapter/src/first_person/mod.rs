@@ -9,6 +9,7 @@
 //! in the frame's own copy of the camera ([`lens`]); the black of a switch is left
 //! out where nothing switches ([`flash`]).
 
+mod behind;
 mod flash;
 mod install;
 mod lens;

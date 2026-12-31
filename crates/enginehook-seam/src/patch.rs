@@ -166,20 +166,21 @@ fn reaches(at: usize, to: usize) -> bool {
 /// A free slot of ours: its page and its address. A five-byte jump from
 /// `target` reaches the slot; when `hook` is given, the slot's own five-byte
 /// jump reaches it too (a direct relay), and when no page can do both this
-/// is [`DetourError::Reach`] and no page is allocated. Nothing is written;
-/// the slot is reserved.
-fn slot_for(target: usize, hook: Option<usize>) -> Result<(usize, usize), DetourError> {
+/// is [`DetourError::Reach`] and no page is allocated. Code in the slot can
+/// also address each of `aimed`. Nothing is written; the slot is reserved.
+fn slot_for(target: usize, hook: Option<usize>, aimed: &[usize]) -> Result<(usize, usize), DetourError> {
     let mut pages = PAGES.lock().unwrap_or_else(|e| e.into_inner());
     let serves = |&(page, used): &(usize, usize)| {
         page.abs_diff(target) <= REACH
             && used + SLOT <= PAGE
             && reaches(target, page + used)
             && hook.is_none_or(|hook| reaches(page + used, hook))
+            && addresses(page, aimed)
     };
     let index = match pages.iter().position(serves) {
         Some(index) => index,
         None => {
-            let page = fresh_page(target, hook)?;
+            let page = fresh_page(target, hook, aimed)?;
             pages.push((page, 0));
             pages.len() - 1
         }
@@ -201,10 +202,19 @@ fn release_slot(page: usize, slot: usize) {
     }
 }
 
+/// How far from a page an address may lie for a 32-bit displacement of any
+/// instruction in it.
+const ADDRESSED: i64 = i32::MAX as i64 - PAGE as i64;
+
+/// Whether an instruction anywhere in `page` can address each of `aimed`.
+fn addresses(page: usize, aimed: &[usize]) -> bool {
+    aimed.iter().all(|&at| (at as i64 - page as i64).abs() <= ADDRESSED)
+}
+
 /// The addresses `page` may take for a slot that `target` reaches and that
-/// reaches `hook`: the two 32-bit windows, intersected. `None` when they do
-/// not meet, which is the only entirely hopeless case.
-fn feasible(target: usize, hook: Option<usize>) -> Option<(i64, i64)> {
+/// reaches `hook` and all of `aimed`: the 32-bit windows, intersected. `None`
+/// when they do not meet, which is the only entirely hopeless case.
+fn feasible(target: usize, hook: Option<usize>, aimed: &[usize]) -> Option<(i64, i64)> {
     const MIN: i64 = i32::MIN as i64;
     const MAX: i64 = i32::MAX as i64;
     let t = target as i64;
@@ -213,6 +223,10 @@ fn feasible(target: usize, hook: Option<usize>) -> Option<(i64, i64)> {
         let h = hook as i64;
         low = low.max(h - JUMP_LEN as i64 - MAX);
         high = high.min(h - JUMP_LEN as i64 - MIN);
+    }
+    for &at in aimed {
+        low = low.max(at as i64 - ADDRESSED);
+        high = high.min(at as i64 + ADDRESSED);
     }
     (low <= high).then_some((low, high))
 }
@@ -224,11 +238,11 @@ fn feasible(target: usize, hook: Option<usize>) -> Option<(i64, i64)> {
 /// then on the other side, so a hook the function cannot reach directly is
 /// still served by a page between them. A page that does not have both
 /// reaches is released and the next candidate tried.
-fn fresh_page(target: usize, hook: Option<usize>) -> Result<usize, DetourError> {
+fn fresh_page(target: usize, hook: Option<usize>, aimed: &[usize]) -> Result<usize, DetourError> {
     const GRANULE: usize = 0x1_0000;
     // 2 GiB of 64 KiB steps on each side: a 32-bit displacement's reach.
     const STEPS: usize = 0x8000;
-    let (low, high) = feasible(target, hook)
+    let (low, high) = feasible(target, hook, aimed)
         .ok_or_else(|| DetourError::Reach(hook.unwrap_or(target)))?;
     let t = target as i64;
     let upward = hook.is_none_or(|hook| hook >= target);
@@ -254,7 +268,7 @@ fn fresh_page(target: usize, hook: Option<usize>) -> Result<usize, DetourError> 
             if page == 0 {
                 continue;
             }
-            if reaches(target, page) && hook.is_none_or(|hook| reaches(page, hook)) {
+            if reaches(target, page) && hook.is_none_or(|hook| reaches(page, hook)) && addresses(page, aimed) {
                 return Ok(page);
             }
             // SAFETY: the allocation just made.
@@ -394,12 +408,22 @@ unsafe fn place(
     // address, which is what the product always needs (the title is ~140 TB
     // from our handlers). That branch is indirect, so it is refused under a
     // CFG policy that reads as on.
-    let (page, relay) = match slot_for(target, Some(hook)) {
+    // The displaced instructions go on addressing what they did from the
+    // copy: a page between the function and a hook some 2 to 4 GiB off can be
+    // too far from it. Such a hook gets the absolute relay beside the function.
+    let aimed: Vec<usize> = (rip_relative.iter())
+        .map(|&at| {
+            let rel = i32::from_le_bytes(displaced[at..at + 4].try_into().expect("four bytes"));
+            (target + at + 4).wrapping_add_signed(rel as isize)
+        })
+        .chain([target])
+        .collect();
+    let (page, relay) = match slot_for(target, Some(hook), &aimed) {
         Ok((page, relay)) => (page, relay),
         Err(_) if mitigations.prohibits_indirect_targets() => {
             return Err(DetourError::IndirectUnderCfg(hook));
         }
-        Err(_) => slot_for(target, None)?,
+        Err(_) => slot_for(target, None, &aimed)?,
     };
     // The slot is reserved: any refusal before the entry is written gives
     // it back, so a failed install does not use up the page.
@@ -487,7 +511,7 @@ fn reach(target: usize, hook: usize, mitigations: Mitigations) -> Result<i32, De
         return i32::try_from(hook as i64 - (target as i64 + JUMP_LEN as i64))
             .map_err(|_| DetourError::Reach(hook));
     }
-    let at = match slot_for(target, Some(hook)) {
+    let at = match slot_for(target, Some(hook), &[]) {
         Ok((page, at)) => {
             let relay = branch(at, hook)?;
             write_ours(page, at, &relay)?;
@@ -497,7 +521,7 @@ fn reach(target: usize, hook: usize, mitigations: Mitigations) -> Result<i32, De
             return Err(DetourError::IndirectUnderCfg(hook));
         }
         Err(_) => {
-            let (page, at) = slot_for(target, None)?;
+            let (page, at) = slot_for(target, None, &[])?;
             let (relay, len) = transfer(at, hook);
             write_ours(page, at, &relay[..len])?;
             at
@@ -803,7 +827,7 @@ pub unsafe fn call_stub(target: usize, old: &[u8], stub: &[u8]) -> Result<(), De
     if stub.len() > SLOT {
         return Err(DetourError::Length(stub.len()));
     }
-    let (page, at) = slot_for(target, None)?;
+    let (page, at) = slot_for(target, None, &[])?;
     let to = i32::try_from(at as i64 - (target as i64 + JUMP_LEN as i64))
         .map_err(|_| DetourError::Reach(at))?;
     write_ours(page, at, stub)?;

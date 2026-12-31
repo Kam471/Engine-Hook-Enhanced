@@ -144,7 +144,7 @@ fn dongle_empty(report: &[u8]) -> bool {
 }
 
 #[cfg(windows)]
-pub(crate) use host::{battery, can, hid_paths, order, pads_into, rumble, stop};
+pub(crate) use host::{battery, can, hid_paths, look_into, order, pads_into, rumble, stop};
 #[cfg(windows)]
 pub use host::Stream;
 
@@ -197,7 +197,7 @@ pub(crate) fn in_path(path: &str) -> Option<Sony> {
 
 #[cfg(windows)]
 mod host {
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{LazyLock, Mutex};
     use std::time::Instant;
 
@@ -266,6 +266,21 @@ mod host {
     /// Appends the connected pads' latest states to `out`; the poll passes
     /// a buffer it reuses, so a connected pad costs no allocation per poll.
     pub(crate) fn pads_into(out: &mut Vec<(u64, PadState)>) {
+        LOOKED_AT.store(false, Ordering::Relaxed);
+        states_into(out);
+    }
+
+    /// The same for pads another program may hand on to us: nothing is written
+    /// to them, for their light and triggers are that program's.
+    pub(crate) fn look_into(out: &mut Vec<(u64, PadState)>) {
+        LOOKED_AT.store(true, Ordering::Relaxed);
+        states_into(out);
+    }
+
+    /// The pads are only looked at ([`look_into`]).
+    static LOOKED_AT: AtomicBool = AtomicBool::new(false);
+
+    fn states_into(out: &mut Vec<(u64, PadState)>) {
         static STARTED: LazyLock<()> = LazyLock::new(|| crate::scan::want(scan));
         LazyLock::force(&STARTED);
         out.extend(lock().iter().filter_map(|pad| Some((pad.id, pad.state?))));
@@ -607,6 +622,7 @@ mod host {
                 }
             }
             if wanted != sent
+                && !LOOKED_AT.load(Ordering::Relaxed)
                 && reports.output > 0
                 && !wrote.is_null()
                 && super::out::due(&sent, &wanted, lit.map(|lit| lit.elapsed()))

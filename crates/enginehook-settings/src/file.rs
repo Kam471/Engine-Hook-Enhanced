@@ -319,28 +319,46 @@ pub fn parse_all(text: &str) -> Read {
     if !read.lines.contains_key("counter_size") {
         read.settings.counter_size = crate::hud::Size::of_scale(read.settings.overlay_scale);
     }
+    // What follows is for files of earlier versions, which are read anew once. A
+    // file that names the row for steady shadows, with a value or as an unset line,
+    // is not one: the same values are the player's own choice there.
+    let older = !read.lines.contains_key(SpeedKnob::SteadySun.key()) && !read.unset.contains_key(SpeedKnob::SteadySun.key());
+    let mut anew: Vec<usize> = read.settings.retire_profile();
     // The PS5 Pro's profile had the sun's shadows ray traced until update 3.1:
     // trees threw squares. A file that has both rows as it set them gets the new ones.
-    if let (Some(Profile::Ps5Pro), Some(sun), Some(cascades)) = (read.settings.console_profile, knobs::by_key("rt_sun"), knobs::by_key(knobs::SUN_CASCADES))
+    if older
+        && let (Some(Profile::Ps5Pro), Some(sun), Some(cascades)) = (read.settings.console_profile, knobs::by_key("rt_sun"), knobs::by_key(knobs::SUN_CASCADES))
         && (read.settings.title[sun], read.settings.title[cascades]) == (Some(2), Some(0))
     {
         (read.settings.title[sun], read.settings.title[cascades]) = (None, Some(2));
+        anew.extend([sun, cascades]);
     }
     // And the lamps' shadows the same way until 30 December (suspected of grey hair indoors).
-    if let (Some(Profile::Ps5Pro), Some(lamps), Some(maps)) = (read.settings.console_profile, knobs::by_key("rt_local"), knobs::by_key("local_light_maps"))
+    if older
+        && let (Some(Profile::Ps5Pro), Some(lamps), Some(maps)) = (read.settings.console_profile, knobs::by_key("rt_local"), knobs::by_key("local_light_maps"))
         && (read.settings.title[lamps], read.settings.title[maps]) == (Some(2), Some(0))
     {
         (read.settings.title[lamps], read.settings.title[maps]) = (None, Some(2));
+        anew.extend([lamps, maps]);
     }
     // A profile set soft shadows as a choice until 31 December; a file without the row
     // for steady shadows is from before. One the player chose beside a profile stays.
-    if let (Some(profile), Some(soft)) = (read.settings.console_profile, knobs::by_key(knobs::SOFT_SHADOWS))
-        && !read.lines.contains_key(SpeedKnob::SteadySun.key())
+    if older
+        && let (Some(profile), Some(soft)) = (read.settings.console_profile, knobs::by_key(knobs::SOFT_SHADOWS))
         && read.settings.title[soft].is_some()
         && profile.choices().contains(&(soft, read.settings.title[soft]))
         && KNOBS[soft].kind.bits(read.settings.title[soft].unwrap_or(0)) == crate::profiles::shipped(soft)
     {
         read.settings.title[soft] = None;
+        anew.push(soft);
+    }
+    // Written with their new values, so that the next start does not find the old ones.
+    let settings = &read.settings;
+    for (key, item) in items::all() {
+        let changed = key.strip_prefix("title.").and_then(knobs::by_key).is_some_and(|index| anew.contains(&index)) || !anew.is_empty() && *key == "console_profile";
+        if changed && read.lines.contains_key(key) {
+            read.lines.insert(key.clone(), format!("{key} = {}", item.value(settings)));
+        }
     }
     // An older file can hold 5120x2880 without an upscaler.
     read.settings.keep_drawable();

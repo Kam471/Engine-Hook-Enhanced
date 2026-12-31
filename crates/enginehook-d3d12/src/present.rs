@@ -46,10 +46,11 @@ use windows::Win32::Graphics::Dxgi::{
     DXGI_PRESENT, DXGI_SCALING, DXGI_SWAP_CHAIN_DESC1,
     DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING, DXGI_SWAP_EFFECT,
     DXGI_SWAP_EFFECT_FLIP_DISCARD,
-    DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE, IDXGIFactory2, IDXGIOutput, IDXGISwapChain3,
+    DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE, IDXGIFactory2, IDXGIOutput, IDXGISwapChain3, IDXGISwapChain4,
+    DXGI_HDR_METADATA_HDR10, DXGI_HDR_METADATA_TYPE_HDR10,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_ALPHA_MODE, DXGI_COLOR_SPACE_TYPE, DXGI_FORMAT, DXGI_SAMPLE_DESC,
+    DXGI_ALPHA_MODE, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, DXGI_COLOR_SPACE_TYPE, DXGI_FORMAT, DXGI_SAMPLE_DESC,
 };
 use windows::core::Interface;
 
@@ -266,6 +267,38 @@ pub struct SwapChain {
     flags: u32,
 }
 
+/// Tells the screen how bright the picture gets: no brighter than the screen
+/// itself, which the title tone maps to. A screen that is told nothing may take the
+/// picture for one of up to 10,000 nits and darken or flatten all of it. A refusal
+/// changes nothing.
+fn tell_the_screen(chain: &IDXGISwapChain3, screen: &enginehook_contract::hdr::Screen) {
+    let metadata = metadata(screen);
+    // SAFETY: the structure's own bytes, plain integers, alive for the call.
+    let bytes = unsafe { std::slice::from_raw_parts((&raw const metadata).cast::<u8>(), size_of::<DXGI_HDR_METADATA_HDR10>()) };
+    // SAFETY: a live chain of ours, and the type of the bytes.
+    let told = chain.cast::<IDXGISwapChain4>().and_then(|chain| unsafe { chain.SetHDRMetaData(DXGI_HDR_METADATA_TYPE_HDR10, Some(bytes)) });
+    match told {
+        Ok(()) => tracing::info!(max_nits = screen.max_nits, max_full_nits = screen.max_full_nits, "present: the screen is told how bright the HDR picture gets"),
+        Err(error) => tracing::warn!(%error, "present: the screen was not told how bright the HDR picture gets"),
+    }
+}
+
+/// A picture in BT.2020 for `screen`, in the units of the structure.
+fn metadata(screen: &enginehook_contract::hdr::Screen) -> DXGI_HDR_METADATA_HDR10 {
+    let xy = |x: f64, y: f64| [(x * 50_000.0).round() as u16, (y * 50_000.0).round() as u16];
+    let whole = |nits: f32| nits.clamp(0.0, 10_000.0).round() as u16;
+    DXGI_HDR_METADATA_HDR10 {
+        RedPrimary: xy(0.708, 0.292),
+        GreenPrimary: xy(0.170, 0.797),
+        BluePrimary: xy(0.131, 0.046),
+        WhitePoint: xy(0.3127, 0.3290),
+        MaxMasteringLuminance: u32::from(whole(screen.max_nits)),
+        MinMasteringLuminance: (screen.min_nits.clamp(0.0, 1.0) * 10_000.0).round() as u32,
+        MaxContentLightLevel: whole(screen.max_nits),
+        MaxFrameAverageLightLevel: whole(screen.max_full_nits),
+    }
+}
+
 impl SwapChain {
     /// Creates the chain on `hwnd`, on `queue`, as `plan` describes it.
     ///
@@ -324,6 +357,9 @@ impl SwapChain {
                 step: Step::SwapChain,
                 shape: "present-colour-space-unported",
             });
+        }
+        if let Some(screen) = enginehook_contract::hdr::output().filter(|_| plan.color_space == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020) {
+            tell_the_screen(&chain, &screen);
         }
         Ok(SwapChain {
             chain,

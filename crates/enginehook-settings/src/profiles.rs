@@ -9,14 +9,16 @@ use crate::model::Settings;
 #[path = "profiles_table.rs"]
 mod table;
 
-/// A console the title has a preset for.
+/// A console the title has a preset for. Feroz's idea of one is no longer
+/// offered ([`Profile::OFFERED`]): its table stays for what older settings files
+/// hold ([`Settings::retire_profile`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Profile {
     SeriesS,
     SeriesX,
     Ps5,
     Ps5Pro,
-    /// The PS5 Pro Preset Loader's idea of that console, by Feroz.
+    /// The PS5 Pro Preset Loader's idea of that console, by Feroz (not offered).
     Ps5ProFeroz,
 }
 
@@ -25,6 +27,9 @@ pub const RUNNING: Profile = Profile::SeriesX;
 
 impl Profile {
     pub const ALL: [Profile; 5] = [Profile::SeriesS, Profile::SeriesX, Profile::Ps5, Profile::Ps5Pro, Profile::Ps5ProFeroz];
+
+    /// What the menus offer.
+    pub const OFFERED: [Profile; 4] = [Profile::SeriesS, Profile::SeriesX, Profile::Ps5, Profile::Ps5Pro];
 
     pub const fn label(self) -> &'static str {
         match self {
@@ -160,7 +165,23 @@ impl Settings {
     /// match, else the first that does. `None`: none of them.
     pub fn profile(&self) -> Option<Profile> {
         let chosen = self.console_profile.into_iter();
-        chosen.chain([RUNNING]).chain(Profile::ALL).find(|profile| self.is_like(*profile))
+        chosen.chain([RUNNING]).chain(Profile::OFFERED).find(|profile| self.is_like(*profile))
+    }
+
+    /// A settings file with a preset that is no longer offered: each row that is
+    /// still as the preset set it goes to what [`RUNNING`] has; what the player
+    /// changed by hand since stays. Answers the rows that changed.
+    pub(crate) fn retire_profile(&mut self) -> Vec<usize> {
+        let Some(old) = self.console_profile.filter(|profile| !Profile::OFFERED.contains(profile)) else { return Vec::new() };
+        let mut fresh = self.clone();
+        fresh.set_profile(RUNNING);
+        let as_set = |(index, set): &(usize, Option<u8>)| self.title[*index] == *set && self.title[*index] != fresh.title[*index];
+        let rows: Vec<usize> = old.choices().iter().filter(|row| as_set(row)).map(|(index, _)| *index).collect();
+        for index in &rows {
+            self.title[*index] = fresh.title[*index];
+        }
+        self.console_profile = Some(RUNNING);
+        rows
     }
 
     /// A row left to the title counts as what the title ships for it.
