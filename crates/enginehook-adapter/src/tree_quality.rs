@@ -15,6 +15,8 @@
 
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
+use enginehook_settings::fixes::{Fix, Fixes};
+
 use super::tequila_compat::{image, SavedPatch};
 use super::tree_keys;
 
@@ -747,7 +749,65 @@ unsafe fn install_at(base: usize, times: f32, detail: Option<f32>) -> Result<boo
     Ok(on)
 }
 
+/// The title fixes that go with this change, `on` where it is in the title: it sets
+/// the start of the stand-ins itself ([`HANDOFF`]), to where its own full trees end,
+/// which is what [`Fix::TreeGap`] is for. Both write that one place, and the second to
+/// come would find the other's bytes and stop the start.
+pub fn fixes_beside(mut fixes: Fixes, on: bool) -> Fixes {
+    if on {
+        fixes.set(Fix::TreeGap, false);
+    }
+    fixes
+}
+
 // Upstream retail-image test suite omitted (requires Tequila `program_tests::lay_out()` + retail binary).
 // #[cfg(test)]
 // #[path = "trees_tests.rs"]
 // mod tests;
+
+#[cfg(test)]
+mod tests {
+    use enginehook_seam::sitetable::SiteTable;
+
+    use super::*;
+
+    /// The rows of the title fixes that `fixes` has written, and lie where this
+    /// change writes.
+    fn both_write(fixes: Fixes) -> Vec<String> {
+        let table = SiteTable::parse(include_str!("../sites/title-fixes.toml")).unwrap();
+        let mut both = Vec::new();
+        for times in [1.0, 1.5, 2.0] {
+            for edit in edits(0x1_4000_0000, times, None) {
+                let (at, old) = edit.original();
+                for entry in &table.sites {
+                    let row = crate::title_fixes::install::decode(entry).unwrap();
+                    let lies = row.rva < at + old.len() && at < row.rva + row.bytes.len();
+                    if lies && row.fixes.iter().any(|fix| fixes.on(*fix)) {
+                        both.push(row.name.to_owned());
+                    }
+                }
+            }
+        }
+        both.dedup();
+        both
+    }
+
+    #[test]
+    fn smoother_changes_and_the_title_fixes_never_write_the_same_place() {
+        let all = Fix::ALL.into_iter().fold(Fixes::NONE, Fixes::with);
+        assert_eq!(both_write(all), ["tree_stand_in_factor"], "the one place both know");
+        assert!(Fixes::default().on(Fix::TreeGap), "it met every player who turned the smoother changes on");
+        assert_eq!(both_write(fixes_beside(all, true)), [""; 0]);
+        let left = Fix::ALL.into_iter().filter(|&fix| !fixes_beside(all, true).on(fix)).collect::<Vec<_>>();
+        assert_eq!(left, [Fix::TreeGap], "and no other fix goes");
+        assert!(fixes_beside(all, false).on(Fix::TreeGap), "without the change the fix does it");
+    }
+
+    #[test]
+    fn without_a_longer_reach_the_stand_ins_start_as_the_fix_has_it() {
+        // Times 1.0: what leaving the multiplication out gives.
+        assert_eq!(constant(1.0), ONE);
+        assert_eq!((initial_reach(None, None), initial_reach(Some(1.0), None)), (1.0, 1.0));
+        assert_eq!((initial_reach(Some(2.0), None), initial_reach(Some(3.0), None)), (1.5, 2.0));
+    }
+}

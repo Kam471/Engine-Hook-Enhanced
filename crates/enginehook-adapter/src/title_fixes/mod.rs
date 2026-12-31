@@ -50,7 +50,7 @@ mod fog;
 mod frame_pool;
 mod full_reflections;
 mod half_placed;
-mod install;
+pub(crate) mod install;
 mod lamp_maps;
 mod light_cache;
 mod missing_part;

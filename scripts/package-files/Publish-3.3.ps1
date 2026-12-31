@@ -5,10 +5,10 @@ $repo = 'codyrainy1/Engine-Hook-Enhanced'
 $tag = 'v3.3-enhanced-1'
 $branch = 'main'
 $sha = [ordered]@{
-    AVX2 = 'be365914c43bbd19b9c8cfaf56ed7aff61be27c6623759bb9b8137b9cb142655'
-    Zen3 = '533d0dfb92c594326d90d31080c022e7f834195b276707843404d60937843b5b'
-    Zen4 = '66f2d213a46af866c2699abeb2e96bab372290e031b2b243879389603b1dfe06'
-    Zen5 = '53ebdd0b8d9dd0d49674edc12738ffb8b777942e88a518a8ee6d0d0b3b65779e'
+    AVX2 = '911db8df2401ffbbd459694534b4dfac131fab5aca13f483d9cf636e7a250ade'
+    Zen3 = '3c263b1b7bc5b54a45e892014ab34704c91bb49d260d43a22490c1102da014ab'
+    Zen4 = 'a2934d24221773913ef666958029648ceecda25b57dabee3ea3f871a965a10bc'
+    Zen5 = 'ec09de2df37d15aae84282c4875194c14d59008fb0c1f281ff112c680ddbc71f'
 }
 $notes = Join-Path $PSScriptRoot 'release-notes-3.3.md'
 if (-not (Test-Path -LiteralPath $notes)) { throw 'release-notes-3.3.md is missing.' }

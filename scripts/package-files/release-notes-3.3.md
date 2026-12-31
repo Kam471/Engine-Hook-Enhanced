@@ -4,11 +4,13 @@
 
 **Zips replaced on 31 December, evening. Take the new one if you use DLSS, HDR, a PlayStation controller or a PS5 Pro preset, miss 4K, or your game did not start.**
 - **Fixed: the game stopped at its start** with `fsr4-patch-failed` (0xC0000409) on some PCs. It depended on where Windows put the game in memory, so with an older zip it can take several restarts of the PC until it works.
+- **Fixed: "Smoother LOD changes" stopped the game at its start** with `title-fixes-site-bytes` (0xC0000409), on every PC. It and the fix "Trees at every distance" changed the same place in the game. With an older zip, leave the setting off.
 - **Fixed: the RenoDX rows in HDR.** They put a second tone mapping over a picture the game had already finished: dark parts went black and bright parts lost half their light. Now nothing changes until you move a row.
 - **HDR looks washed out?** The game is now told a real black, and your screen is told how bright the picture gets. If it still looks flat: F10 > HDR > **Tone mapper** to RenoDX, then raise **Black depth (flare)**. Not confirmed by a player yet, so please write what you see and add your log.
 - **Fixed: ray traced sun and lamp shadows went back to the preset's** at the next start when you set them to High over Low with the PS5 Pro preset. Your choice now stays.
 - **Fixed: DualSense and DualShock 4 did nothing in the game** although the PlayStation buttons showed. It happened when Windows had another controller too, also a virtual one that a program left behind. If yours stays dead at first, press a few of its buttons: after three presses that no other controller follows, it is taken. Not confirmed by a player yet. With an older zip: launcher > Controls > **PlayStation controllers** > Always.
 - **DLSS preset "Auto" is lighter below 100 %:** Auto now picks the preset NVIDIA recommends for each quality: K from 57 % render scale up, M at 50 %, L below. Before, it took the heavier M everywhere under 100 %. It should cost less, most of all on RTX 20 and 30; how much was not measured. If you like M better, choose it under **DLSS preset**.
+- **New: Telemetry log**, Full, Basic or Off, in the launcher under Game. The log stays on your PC, nothing is sent. Basic leaves out the speed and memory figures, Off keeps warnings and errors alone. Set it to Full before you report a problem.
 - **3840 x 2160 is in the list on every monitor.** Before, only when the main monitor was 4K. On a smaller monitor it is sharper and slower.
 - **New: Third person field of view**, 90 to 120 degrees, on foot and in vehicles: F10 > Game, or the launcher.
 - **Gone: the PS5 Pro (Feroz) preset.** Who had it starts with Xbox Series X; what you changed by hand stays.
@@ -143,10 +145,10 @@ Six of the automatic tests fail on the build PC every time, and one more now and
 
 | Zip | SHA-256 |
 |---|---|
-| `Engine-Hook-Enhanced-AVX2.zip` | `be365914c43bbd19b9c8cfaf56ed7aff61be27c6623759bb9b8137b9cb142655` |
-| `Engine-Hook-Enhanced-Zen3.zip` | `533d0dfb92c594326d90d31080c022e7f834195b276707843404d60937843b5b` |
-| `Engine-Hook-Enhanced-Zen4.zip` | `66f2d213a46af866c2699abeb2e96bab372290e031b2b243879389603b1dfe06` |
-| `Engine-Hook-Enhanced-Zen5.zip` | `53ebdd0b8d9dd0d49674edc12738ffb8b777942e88a518a8ee6d0d0b3b65779e` |
+| `Engine-Hook-Enhanced-AVX2.zip` | `911db8df2401ffbbd459694534b4dfac131fab5aca13f483d9cf636e7a250ade` |
+| `Engine-Hook-Enhanced-Zen3.zip` | `3c263b1b7bc5b54a45e892014ab34704c91bb49d260d43a22490c1102da014ab` |
+| `Engine-Hook-Enhanced-Zen4.zip` | `a2934d24221773913ef666958029648ceecda25b57dabee3ea3f871a965a10bc` |
+| `Engine-Hook-Enhanced-Zen5.zip` | `ec09de2df37d15aae84282c4875194c14d59008fb0c1f281ff112c680ddbc71f` |
 
 NVIDIA's files and game files are not included. The mods folder holds programs of other people; `--no-mods` starts without them.
 

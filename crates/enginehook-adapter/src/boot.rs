@@ -234,6 +234,9 @@ pub fn install(image_base: usize, observed: &ImageIdentity, game_data: &std::pat
     crate::first_person::install(image_base, observed)?;
     // The title's light and trigger effects for a pad, to the pads of the PC.
     crate::pad_effects::install(image_base, observed)?;
+    // Without those another change of this start does itself.
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut fixes = settings.fixes;
     // DualSense haptics through the title's PadHaptics mixer group and the
     // controller's USB audio endpoint; off with ENGINEHOOK_DS_HAPTICS=0.
     #[cfg(windows)]
@@ -259,10 +262,11 @@ pub fn install(image_base: usize, observed: &ImageIdentity, game_data: &std::pat
         {
             tracing::error!("{why}");
         }
-        if wanted(&["TREE_REACH", "TREE_DISTANCE"])
-            && let Err(why) = crate::tree_quality::install(crate::tequila_compat::BUILD, image_base, tree_level)
-        {
-            tracing::error!("{why}");
+        if wanted(&["TREE_REACH", "TREE_DISTANCE"]) {
+            match crate::tree_quality::install(crate::tequila_compat::BUILD, image_base, tree_level) {
+                Ok(on) => fixes = crate::tree_quality::fixes_beside(fixes, on),
+                Err(why) => tracing::error!("{why}"),
+            }
         }
         if wanted(&["TREE_FADE", "TREE_FAR_FADE"]) {
             crate::tree_fade::install(image_base);
@@ -287,7 +291,7 @@ pub fn install(image_base: usize, observed: &ImageIdentity, game_data: &std::pat
     // effects are left out of the shaders, before this point).
     crate::screen_effects::install(image_base, observed, settings.effects)?;
     // Faults of the title itself, each behind its own settings key.
-    crate::title_fixes::install(image_base, observed, settings.fixes)?;
+    crate::title_fixes::install(image_base, observed, fixes)?;
     crate::script_fixes::install(image_base, observed, settings.fixes)?;
     // The mods' data files, when this start has some (`mod_files::plan`).
     crate::mod_files::install(image_base, observed)?;

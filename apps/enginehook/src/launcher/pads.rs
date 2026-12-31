@@ -57,8 +57,18 @@ pub(super) const TEXTURES: PadOption = option(
     &[("Automatic", None), ("Full copy, 190 GB", Some("all")), ("Save space, 8 GB", Some("8")), ("Save space, 32 GB", Some("32"))],
 );
 
+/// How much the game writes into its log: levels by category, read by
+/// `enginehook_host::logging`. A stop, a crash and a hang are written with each.
+pub(super) const LOG: PadOption = option(
+    "ENGINEHOOK_LOG",
+    "Telemetry log",
+    "What the game writes into its log on this PC. Nothing is sent. Basic: without speed and memory figures. \
+     Off: warnings and errors alone. Choose Full before you report a problem. Works from the next start",
+    &[("Off", Some("warn")), ("Basic", Some("info,perf=warn")), ("Full", None)],
+);
+
 /// The options of this file that are on other pages than Controls.
-const ELSEWHERE: [&PadOption; 2] = [&FULLSCREEN, &TEXTURES];
+const ELSEWHERE: [&PadOption; 3] = [&FULLSCREEN, &TEXTURES, &LOG];
 
 /// Read by `gameinput::controls` and `mouse_config`.
 const KEYBOARD: PadOption = option(
@@ -235,10 +245,11 @@ const FOR_TESTS: &[PadOption] = &[
 ];
 
 /// Every option of the file, under its heading.
-const GROUPS: [(&str, &[PadOption]); 4] = [
+const GROUPS: [(&str, &[PadOption]); 5] = [
     ("Start of the game", &[FULLSCREEN, INTRO]),
     ("Controllers and mouse", CONTROLS),
     ("Controllers, only in this file", BY_HAND),
+    ("Log", &[LOG]),
     ("For developers and testers", FOR_TESTS),
 ];
 
@@ -418,6 +429,25 @@ impl PadFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_log_row_reaches_the_game_and_leaves_out_what_its_words_say() {
+        use enginehook_contract::category::{CATEGORIES, Category, ERROR, INFO, Levels, WARN};
+        let levels = |name: &str| {
+            let value = LOG.choices.iter().find(|choice| choice.0 == name).unwrap().1;
+            let mut file = PadFile::default().completed();
+            assert!(file.for_the_game().is_empty(), "Full is the game's own");
+            file.set(LOG.key, value);
+            assert_eq!(file.for_the_game(), value.map(|v| (LOG.key.to_owned(), v.to_owned())).into_iter().collect::<Vec<_>>());
+            let (levels, bad) = Levels::parse(value.unwrap_or_default(), INFO);
+            assert!(bad.is_empty(), "{bad:?}");
+            levels
+        };
+        assert!(CATEGORIES.iter().all(|&c| levels("Full").of(c) == INFO));
+        assert!(CATEGORIES.iter().all(|&c| levels("Basic").of(c) == if c == Category::Perf { WARN } else { INFO }));
+        assert!(CATEGORIES.iter().all(|&c| levels("Off").of(c) == WARN));
+        assert!([Category::Stop, Category::Crash, Category::Hang].iter().all(|&c| levels("Off").of(c) >= ERROR));
+    }
 
     #[test]
     fn one_option_changes_and_the_other_lines_stay() {

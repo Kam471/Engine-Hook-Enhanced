@@ -292,7 +292,8 @@ expects. Two rules shape the code:
 ## Report a problem
 
 Open an issue in this repository and attach the log of that run. The logs are in
-`data/logs`. Write:
+`data/logs`. If you turned the launcher's **Telemetry log** down, set it to Full first and
+let it happen again. Write:
 
 - what you were doing, and what happened;
 - whether it happens every time;
