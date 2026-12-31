@@ -1229,12 +1229,12 @@ fn beer_rr_uses_real_settings_roundtrip() {
     assert!(file::parse("beer_raw_reflections = invalid").is_err());
 }
 
-/// On without a key, and only where DLSS makes the picture.
+/// Off without a key; on only where DLSS makes the picture.
 #[test]
 fn hair_is_drawn_finer_only_with_dlss() {
     let settings = Settings::default();
-    assert!(settings.fine_hair && file::parse("").unwrap().fine_hair);
-    let dlss = Settings { upscaler: Upscaler::Dlss, ..settings.clone() };
+    assert!(!settings.fine_hair && !file::parse("").unwrap().fine_hair, "off unless the player wants it");
+    let dlss = Settings { upscaler: Upscaler::Dlss, fine_hair: true, ..settings.clone() };
     assert!(dlss.draws_fine_hair());
     for other in Upscaler::ALL.into_iter().filter(|u| *u != Upscaler::Dlss) {
         assert!(!Settings { upscaler: other, ..dlss.clone() }.draws_fine_hair(), "{}", other.key());

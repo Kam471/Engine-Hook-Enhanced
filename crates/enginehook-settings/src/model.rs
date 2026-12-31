@@ -744,7 +744,7 @@ impl Default for Settings {
             neural_rendering: false,
             neural_look: crate::neural::NeuralLook::default(),
             speed: crate::speed::Speed::default(),
-            fine_hair: true,
+            fine_hair: false,
             reflex: Reflex::On,
             streamline: true,
             undecided: crate::first_start::Undecided::NONE,
