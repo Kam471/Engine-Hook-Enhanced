@@ -229,6 +229,23 @@ read. In that fork's words:
 - truekeys comes in again in the place of amd_fidelityfx_loader_xbox.dll
   (apps/enginehook/src/native_host/mod.rs).
 
+Taken into this copy on 2026-12-31 from the fork EH-Refined (larpiummaxima,
+GPL-3.0-or-later), a fork of this one, which has most of it from Tequila v1.0.0
+(recompdev, GPL-3.0-or-later; cardmem.rs, coldtargets.rs, texheap.rs). All of it
+for cards of 8 GB and less, but for the second try after a refused heap:
+
+- Large targets nobody uses leave a nearly full card, and own their memory for
+  that (crates/enginehook-d3d12/src/machine/memory/cold_targets.rs, rewritten;
+  target_use.rs, resource/alloc/heaps.rs)
+- The memory governor by itself, empty blocks given back, nothing kept for later
+  at the limit, less texture detail while the card is full, a smaller reserve
+  (memory_watch.rs, governor.rs, reserve_thread.rs, enginehook-core/src/budget.rs,
+  enginehook-adapter/src/texture_detail/mod.rs, dstorage/retention.rs)
+
+Its way of loading textures without the converted stores is not in this copy.
+The smaller margin and the reservation of the targets on such cards are after
+Visix (six6336, GPL-3.0-or-later); no code of it is used.
+
 The folder mods beside the program (apps/enginehook/src/vicehook.rs) follows
 ViceHook's own loader (0x000NULL, MIT). ViceHook itself is not part of the
 source repository.

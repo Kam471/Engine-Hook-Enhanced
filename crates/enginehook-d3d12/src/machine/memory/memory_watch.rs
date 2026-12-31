@@ -34,6 +34,7 @@ use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount
 use crate::resource::alloc::Allocator;
 use crate::machine::card::{card_clocks, card_tuning};
 use crate::machine::card::card_windows::{self, Card, Window};
+use super::cold_targets;
 use super::memory_line::gib;
 use super::os_memory::{self, Reading};
 use super::ray_tracing_memory;
@@ -54,6 +55,10 @@ const AGAIN_MS: u64 = 120_000;
 const GROOM_AFTER: u32 = 10;
 /// Not again sooner than this.
 const GROOM_RETRY_MS: u64 = 120_000;
+/// On a nearly full small card ([`cold_targets::NEARLY_FULL`]) sooner.
+const SMALL_RETRY_MS: u64 = 10_000;
+/// From this percent of the Windows budget its pools' spare blocks go too.
+const HARDLY_ANY: u64 = 96;
 
 const GIB: u64 = 1 << 30;
 /// Less commit left than this is close to the limit: the largest load burst
@@ -437,7 +442,29 @@ pub(crate) struct Watch {
     /// blocks may be asked back again.
     over: u32,
     next_groom: u64,
+    /// The same for a small card.
+    next_small: u64,
     governor: Option<super::governor::Governor>,
+}
+
+/// Whether the game has `percent` of what Windows gives it, or more.
+fn filled(video: &VideoMemory, percent: u64) -> bool {
+    video.local.budget != 0 && video.local.usage.saturating_mul(100) >= video.local.budget.saturating_mul(percent)
+}
+
+/// What the pools of a small card hold: the minute's line, one lock a pool.
+fn pools_text(allocator: &Allocator) -> String {
+    use super::memory_line::{category_name, class_name};
+    let (rows, own) = allocator.stats();
+    let mut text = String::from("card memory by pool, MiB held/used:");
+    for row in rows.iter().filter(|row| row.heap_bytes != 0) {
+        let (Some(class), Some(category)) = (row.class, row.category) else { continue };
+        let _ = write!(text, " {}.{} {}/{};", class_name(class), category_name(category), row.heap_bytes >> 20, row.used_bytes >> 20);
+    }
+    for (class, bytes) in own.iter().filter(|(_, bytes)| *bytes != 0) {
+        let _ = write!(text, " large.{} {};", class_name(*class), bytes >> 20);
+    }
+    text
 }
 
 impl Watch {
@@ -457,6 +484,7 @@ impl Watch {
             late: late::Reader::new(),
             over: 0,
             next_groom: 0,
+            next_small: 0,
         }
     }
 
@@ -464,6 +492,7 @@ impl Watch {
     /// or the governor's fifth of one.
     pub(crate) fn tick(&mut self) {
         let now = enginehook_contract::progress::now_ms();
+        cold_targets::tick(now);
         if let Some(governor) = &mut self.governor {
             let budget = &self.budget;
             let local = || budget.read_local().ok().map(|l| (l.budget, l.usage));
@@ -495,6 +524,30 @@ impl Watch {
                     "video memory over the Windows budget ({:.2} of {:.2} GiB): returning empty GPU-written heap blocks",
                     gib(video.local.usage),
                     gib(video.local.budget)
+                );
+            }
+        }
+        if now >= self.next_small && GAUGE.small_card() && filled(&video, cold_targets::NEARLY_FULL) {
+            self.next_small = now + SMALL_RETRY_MS;
+            // Not before there is hardly anything left: a pool in use makes its
+            // spare block again, which takes time too.
+            if filled(&video, HARDLY_ANY)
+                && let Some(allocator) = &allocator
+            {
+                allocator.give_back_empty();
+            }
+            let round = super::target_use::evict_cold();
+            if round.gone != 0 {
+                let after = self.budget.read_local().map_or(0, |local| local.usage);
+                enginehook_contract::elog!(
+                    perf,
+                    info,
+                    "cold targets: {} left the card, {} MiB (in use {} -> {} of {} MiB)",
+                    round.gone,
+                    round.bytes >> 20,
+                    video.local.usage >> 20,
+                    after >> 20,
+                    video.local.budget >> 20
                 );
             }
         }
@@ -543,6 +596,12 @@ impl Watch {
             }
             if let Some(holders) = HOLDERS.get() {
                 enginehook_contract::elog!(perf, info, "{}", holders_text(holders(), super::shared_ledger::pipelines()));
+            }
+            if cold_targets::on() {
+                enginehook_contract::elog!(perf, info, "{}", super::target_use::cold_line());
+            }
+            if GAUGE.small_card() && let Some(allocator) = &allocator {
+                enginehook_contract::elog!(perf, info, "{}", pools_text(allocator));
             }
             self.before = disk.map(|disk| (disk, now));
             (self.readings, self.without_room) = (0, 0);

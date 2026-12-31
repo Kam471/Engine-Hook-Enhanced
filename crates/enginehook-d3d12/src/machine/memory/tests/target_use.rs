@@ -37,9 +37,9 @@ fn places_are_found_replaced_and_forgotten() {
 #[cfg(feature = "telemetry")]
 fn a_view_leads_to_its_resource_until_it_is_gone() {
     let slot = |at: usize| KNOWN.get(at as u64);
-    made(0x5000_0000, LARGE - 1);
+    made(0x5000_0000, LARGE - 1, false);
     assert!(slot(0x5000_0000).is_none());
-    made(0x5000_0000, LARGE);
+    made(0x5000_0000, LARGE, false);
     viewed(0x6000_0000, 0x5000_0000, View::Unordered);
     copied(0x6000_0000, 0x6100_0000, 2, 32);
     let (index, view) = slot(0x6100_0000).unwrap();

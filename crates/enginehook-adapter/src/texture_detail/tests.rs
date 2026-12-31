@@ -48,3 +48,24 @@ fn a_lower_factor_takes_the_titles_place_and_nothing_else_is_written() {
     assert_eq!(lowered(pack(0.5, 0.25), 50), None);
     assert_eq!(lowered(pack(0.8, 0.64), 60), Some(pack(0.6, 0.6 * 0.6)));
 }
+
+/// 7.1 GiB, what Windows gives of an 8 GB card.
+#[test]
+fn a_full_small_card_gets_less_detail_until_there_is_room_again() {
+    use enginehook_core::budget::Gauge;
+    const MIB: u64 = 1 << 20;
+    let os = 7270 * MIB;
+    let (gauge, was) = (Gauge::new(), std::sync::atomic::AtomicBool::new(false));
+    let at = |used: u64, own: u8| {
+        gauge.publish_query(os, used * MIB, 0);
+        super::detail_now(own, &gauge, &was)
+    };
+    assert_eq!(at(7270, 100), 100, "a larger card keeps the player's");
+    gauge.set_small_card(true);
+    // At the title's own limit nothing changes.
+    assert_eq!([6502, 6880].map(|used| at(used, 100)), [100, 100]);
+    assert_eq!([7000, 7200].map(|used| at(used, 100)), [80, 50]);
+    // It stays lowered until 400 MiB are free.
+    assert_eq!([6900, 6870, 6900].map(|used| at(used, 100)), [80, 100, 100]);
+    assert_eq!([7000, 7200].map(|used| at(used, 50)), [50, 50], "never more than the player's own");
+}

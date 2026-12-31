@@ -390,6 +390,7 @@ crates/enginehook-d3d12/src/neural/files.rs	Darner	derived	41	native/crates/darn
 crates/enginehook-d3d12/src/neural/ngx.rs	Darner	derived	47	native/crates/darner-pc/src/render/dlss.rs	87efae05ddd92f58d4bc775ec840533999052207	Darner	native/crates/darner-pc/src/render/dlss.rs	87efae05ddd92f58d4bc775ec840533999052207
 crates/enginehook-d3d12/src/neural/passes.rs	Darner	derived	72	native/crates/darner-pc/src/render/passes.rs	87efae05ddd92f58d4bc775ec840533999052207	Darner	native/crates/darner-pc/src/render/passes.rs	87efae05ddd92f58d4bc775ec840533999052207
 crates/enginehook-d3d12/src/neural.rs	Darner	derived	62	native/crates/darner-pc/src/render/neural.rs	87efae05ddd92f58d4bc775ec840533999052207	Darner	native/crates/darner-pc/src/render/neural.rs	87efae05ddd92f58d4bc775ec840533999052207
+crates/enginehook-d3d12/src/machine/memory/cold_targets.rs	EH-Refined	derived		crates/enginehook-d3d12/src/machine/memory/target_use.rs	0980afc	Tequila	crates/larp-gpu/src/coldtargets.rs	v1.0.0
 crates/enginehook-d3d12/src/machine/memory/governor.rs	Tequila	derived		native/crates/tequila-pc/src/render/governor.rs	v1.0.0	Tequila	native/crates/tequila-pc/src/render/governor.rs	v1.0.0
 crates/enginehook-pads/src/playstation/bluetooth.rs	Tequila	derived		native/crates/tequila-input/src/playstation.rs	v1.0.0	Tequila	native/crates/tequila-input/src/playstation.rs	v1.0.0
 crates/enginehook-adapter/src/haptics/bluetooth.rs	Tequila	derived		native/crates/tequila-input/src/haptics.rs	v1.0.0	Tequila	native/crates/tequila-input/src/haptics.rs	v1.0.0

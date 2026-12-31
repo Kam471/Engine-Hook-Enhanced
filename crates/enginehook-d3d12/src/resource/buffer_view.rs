@@ -198,6 +198,10 @@ pub fn view_of(allocator: &Arc<Allocator>, source: &HostBuffer, plan: &BufferPla
         return Err(VIEW_SOURCE);
     }
     let allocation = source.allocation().ok_or(VIEW_SOURCE)?;
+    // A view is placed over the source's heap range: a committed source has
+    // no heap to place it in (only dedicated GPU-written textures are
+    // committed, never a buffer).
+    let heap = allocation.heap().ok_or(VIEW_SOURCE)?;
     let mut flags = resource_flags(plan.flags);
     if allocator.tight_buffers() {
         flags |= RESOURCE_FLAG_USE_TIGHT_ALIGNMENT;
@@ -223,17 +227,17 @@ pub fn view_of(allocator: &Arc<Allocator>, source: &HostBuffer, plan: &BufferPla
     // is a multiple of the alignment the device answered for `desc`; `desc`
     // and the out slot outlive the call.
     let made = unsafe {
-        device.CreatePlacedResource(allocation.heap(), start, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut resource as *mut Option<ID3D12Resource>)
+        device.CreatePlacedResource(heap, start, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut resource as *mut Option<ID3D12Resource>)
     };
     let resource = made.ok().and(resource).ok_or(VIEW_CREATE)?;
     #[cfg(feature = "diagnostics")]
     crate::measure::debug_name::set(&resource, format_args!("buffer view of a chunk"));
     #[cfg(feature = "shader-capture")]
-    crate::measure::capture::note_resource(&resource, Some((allocation.heap(), start)), Default::default(), 0);
+    crate::measure::capture::note_resource(&resource, Some((heap, start)), Default::default(), 0);
     count!(BUFFER_CHUNK_VIEWS, plan.size);
     if lead != 0 {
         store_lead(&resource, lead)?;
         count!(BUFFER_CHUNK_VIEW_LEADS, lead);
     }
-    Ok(HostBuffer::from_view(resource, allocation.heap().clone(), lead, allocator, plan))
+    Ok(HostBuffer::from_view(resource, heap.clone(), lead, allocator, plan))
 }

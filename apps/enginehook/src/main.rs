@@ -419,6 +419,7 @@ fn run_command() -> Result<()> {
         launcher::controls_from_file(&config);
         init_logging();
         say_data_folder(&config);
+        enginehook_d3d12::machine::memory::cold_targets::set_mark(&config.data_dir);
         mods::at_start(&config.data_dir, options.no_mods);
         vicehook::at_start(options.no_mods);
         vise::at_start(options.no_mods);

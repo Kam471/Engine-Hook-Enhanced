@@ -360,7 +360,7 @@ fn placed_resources_share_heaps_and_local_bytes_follows_them() {
     let p2 = a.create_placed_resource(HeapKind::Default, &desc, D3D12_RESOURCE_STATE_COMMON, None).unwrap();
     let block = super::heaps::pool_block_bytes(16 * MIB, (HeapKind::Default, super::HeapCategory::Buffers, super::heaps::SizeClass::Medium));
     assert_eq!(a.local_bytes(), block, "two 1 MiB buffers, one block");
-    assert_eq!(p1.allocation.heap().as_raw(), p2.allocation.heap().as_raw());
+    assert_eq!(p1.allocation.heap().expect("a heap").as_raw(), p2.allocation.heap().expect("a heap").as_raw());
     assert_ne!(p1.allocation.offset(), p2.allocation.offset());
     assert_eq!(p1.allocation.offset() % (64 * 1024), 0);
     a.free_placed(p1).unwrap();
@@ -374,11 +374,11 @@ fn with_no_memory_left_the_spare_blocks_go_and_nothing_in_use() {
     let a = allocator();
     let desc = buffer_desc(MIB, D3D12_RESOURCE_FLAG_NONE);
     let kept = a.create_placed_resource(HeapKind::Default, &desc, D3D12_RESOURCE_STATE_COMMON, None).unwrap();
-    assert_eq!(a.give_back_empty(), 0, "its block is in use");
+    assert_eq!(a.give_back_now(), 0, "its block is in use");
     let held = a.local_bytes();
     a.free_placed(kept).unwrap();
     assert_eq!(a.local_bytes(), held, "the pool's spare");
-    assert_eq!((a.give_back_empty(), a.local_bytes()), (held, 0));
+    assert_eq!((a.give_back_now(), a.local_bytes()), (held, 0));
     let again = a.create_placed_resource(HeapKind::Default, &desc, D3D12_RESOURCE_STATE_COMMON, None).unwrap();
     a.free_placed(again).unwrap();
 }
@@ -393,6 +393,88 @@ fn a_big_resource_gets_a_dedicated_heap_that_dies_with_it() {
     assert!(p.allocation.is_dedicated());
     assert_eq!(a.local_bytes(), 8 * MIB);
     a.free_placed(p).unwrap();
+    assert_eq!(a.local_bytes(), 0);
+}
+
+/// A render target of 1024x1024 RGBA8 (4 MiB) is over the 16 MiB test
+/// allocator's medium limit (1 MiB) for GPU-written memory: dedicated.
+fn big_written_texture() -> windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DESC {
+    use windows::Win32::Graphics::Direct3D12::{
+        D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+    };
+    use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC};
+    D3D12_RESOURCE_DESC {
+        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+        Width: 1024,
+        Height: 1024,
+        DepthOrArraySize: 1,
+        MipLevels: 1,
+        Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_dedicated_gpu_written_texture_is_a_committed_resource() {
+    use windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_STATE_RENDER_TARGET;
+    let a = allocator();
+    a.commit_targets(true);
+    let desc = big_written_texture();
+    let t = a.create_placed_resource(HeapKind::Default, &desc, D3D12_RESOURCE_STATE_RENDER_TARGET, None).unwrap();
+    assert!(t.allocation.is_dedicated());
+    assert!(t.allocation.is_committed(), "a dedicated written texture owns its memory");
+    assert!(t.allocation.heap().is_none());
+    assert_eq!(t.allocation.offset(), 0);
+    let size = t.allocation.size();
+    assert!(size >= 4 * MIB);
+    assert_eq!(a.local_bytes(), size, "committed bytes count as local memory");
+    let (_, dedicated) = a.stats();
+    assert_eq!(dedicated[0].1, size, "reported in the dedicated (Default) column");
+    a.free_placed(t).unwrap();
+    assert_eq!(a.local_bytes(), 0);
+    let (_, dedicated) = a.stats();
+    assert_eq!(dedicated[0].1, 0);
+}
+
+#[test]
+fn a_larger_card_keeps_a_heap_for_every_target() {
+    use windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_STATE_RENDER_TARGET;
+    let a = allocator();
+    let t = a.create_placed_resource(HeapKind::Default, &big_written_texture(), D3D12_RESOURCE_STATE_RENDER_TARGET, None).unwrap();
+    assert!(t.allocation.is_dedicated() && !t.allocation.is_committed() && t.allocation.heap().is_some());
+    a.free_placed(t).unwrap();
+    assert_eq!(a.local_bytes(), 0);
+}
+
+#[test]
+fn a_dedicated_gpu_written_texture_can_be_committed_in_an_enhanced_layout() {
+    use windows::Win32::Graphics::Direct3D12::D3D12_BARRIER_LAYOUT_RENDER_TARGET;
+    let a = allocator();
+    a.commit_targets(true);
+    let desc = big_written_texture();
+    let t = a.create_placed_texture(&desc, D3D12_BARRIER_LAYOUT_RENDER_TARGET, None, None).unwrap();
+    assert!(t.allocation.is_committed());
+    assert!(t.allocation.heap().is_none());
+    assert_eq!(a.local_bytes(), t.allocation.size());
+    a.free_placed(t).unwrap();
+    assert_eq!(a.local_bytes(), 0);
+}
+
+#[test]
+fn a_dedicated_gpu_written_buffer_keeps_its_placed_heap() {
+    // Buffers stay placed: a buffer view is placed over its source's heap
+    // range, which a committed resource has not got.
+    let a = allocator();
+    a.commit_targets(true);
+    let desc = buffer_desc(8 * MIB, windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    let b = a.create_placed_resource(HeapKind::Default, &desc, D3D12_RESOURCE_STATE_COMMON, None).unwrap();
+    assert!(b.allocation.is_dedicated());
+    assert!(!b.allocation.is_committed());
+    assert!(b.allocation.heap().is_some());
+    assert_eq!(a.local_bytes(), b.allocation.size());
+    a.free_placed(b).unwrap();
     assert_eq!(a.local_bytes(), 0);
 }
 
@@ -643,7 +725,7 @@ fn small_sampled_textures_are_placed_at_4_kib_when_the_device_grants_it() {
     let t1 = a.create_placed_resource(HeapKind::Default, &desc, D3D12_RESOURCE_STATE_COMMON, None).unwrap();
     let t2 = a.create_placed_resource(HeapKind::Default, &desc, D3D12_RESOURCE_STATE_COMMON, None).unwrap();
     assert_eq!(t1.allocation.category(), super::HeapCategory::Textures);
-    assert_eq!(t1.allocation.heap().as_raw(), t2.allocation.heap().as_raw(), "one small block");
+    assert_eq!(t1.allocation.heap().expect("a heap").as_raw(), t2.allocation.heap().expect("a heap").as_raw(), "one small block");
     // SAFETY: a live resource.
     let placed = unsafe { t1.resource.GetDesc() };
     if placed.Alignment == super::heaps::SMALL_PLACEMENT_ALIGN {
@@ -689,8 +771,8 @@ fn gpu_written_memory_gets_its_own_heaps_apart_from_sampled_textures() {
     } else {
         assert_eq!(rt.allocation.category(), super::HeapCategory::RtDs);
     }
-    assert_ne!(rt.allocation.heap().as_raw(), sampled.allocation.heap().as_raw());
-    assert_ne!(uav.allocation.heap().as_raw(), plain.allocation.heap().as_raw());
+    assert_ne!(rt.allocation.heap().expect("a heap").as_raw(), sampled.allocation.heap().expect("a heap").as_raw());
+    assert_ne!(uav.allocation.heap().expect("a heap").as_raw(), plain.allocation.heap().expect("a heap").as_raw());
     let (rows, _) = a.stats();
     assert!(rows.iter().all(|r| r.used_bytes <= r.heap_bytes));
     for p in [rt, sampled, uav, plain] {

@@ -20,7 +20,7 @@ fn figures_that_do_not_fit_together_say_nothing() {
 fn the_ceiling_leaves_what_others_hold_and_a_twentieth() {
     // A 10 GiB card, 1 GiB of it other programs': 9.5 - 1 GiB, under the budget.
     let card = 10 * GIB;
-    let at = |budget: u64, l: Local| ceiling(card, budget, l);
+    let at = |budget: u64, l: Local| ceiling(card, budget, l, BACK_MOST);
     let near = |a: Option<u64>, mib: u64| a.is_some_and(|a| a.abs_diff(mib * MIB) < MIB);
     assert!(near(at(9 * GIB, local(7000, 0, 8024)), 8704), "{:?}", at(9 * GIB, local(7000, 0, 8024)));
     // Windows' own budget is lower: that one.

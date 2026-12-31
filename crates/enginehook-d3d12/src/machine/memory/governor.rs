@@ -19,8 +19,10 @@
 //! renderer's own caches; here the title's gauge and the allocator's empty
 //! blocks take their place, and the reserve is the gauge's own margin.
 //!
-//! It is off unless `ENGINEHOOK_MEMORY_GOVERNOR=1` (or `LARP_MEMORY_GOVERNOR=1`)
-//! asks for it; without it the budget is Windows' own, as in EngineHook 3.2.
+//! It runs on cards of 8 GB and less (after EH-Refined), where it takes back at
+//! most [`BACK_MOST_SMALL`] for what Windows moved out. Elsewhere it is off
+//! unless `ENGINEHOOK_MEMORY_GOVERNOR=1` (or `LARP_MEMORY_GOVERNOR=1`)
+//! asks for it (`0` turns it off everywhere); without it the budget is Windows' own, as in EngineHook 3.2.
 //! What Windows moved out often stays out while nothing reads it, and so long
 //! the limit stays up to 1 GiB lower: players with 10 and 12 GB cards reported
 //! textures that never came back after a death or a change of scene. Nothing is
@@ -53,6 +55,9 @@ const CALM_MS: u64 = 750;
 const MOVED: u64 = 8 * MIB;
 /// The most the title's limit goes down for that.
 const BACK_MOST: u64 = 1 << 30;
+/// On a small card, where it runs unasked: what Windows moved out often stays
+/// out for good, and textures need the room more than that needs a place.
+const BACK_MOST_SMALL: u64 = 256 * MIB;
 /// Less room than this under the ceiling is pressure.
 const NEAR: u64 = 400 * MIB;
 /// Empty blocks are asked back at most this often.
@@ -114,13 +119,13 @@ fn read(adapter: LUID) -> Result<Option<Local>, i32> {
 
 /// What the game may hold of a card of `card` bytes, with Windows' own budget:
 /// never more than that, and never less than half of it, whatever others hold.
-fn ceiling(card: u64, budget: u64, local: Local) -> Option<u64> {
+fn ceiling(card: u64, budget: u64, local: Local, back_most: u64) -> Option<u64> {
     if budget == 0 || local.all > card {
         return None;
     }
     let others = local.all.checked_sub(local.here())?;
     let fits = (card / 20 * 19).saturating_sub(others);
-    let back = if local.moved >= MOVED { local.moved.min(BACK_MOST) } else { 0 };
+    let back = if local.moved >= MOVED { local.moved.min(back_most) } else { 0 };
     Some(budget.min(fits).saturating_sub(back).max(budget / 2))
 }
 
@@ -187,9 +192,10 @@ fn on(text: Option<&str>) -> bool {
     text.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
 }
 
+/// What the player said, else whether the card is a small one.
 fn wanted() -> bool {
     let said = std::env::var("ENGINEHOOK_MEMORY_GOVERNOR").or_else(|_| std::env::var("LARP_MEMORY_GOVERNOR")).ok();
-    on(said.as_deref())
+    said.map_or_else(|| enginehook_core::budget::GAUGE.small_card(), |said| on(Some(&said)))
 }
 
 /// The reader, on the heap reserve thread.
@@ -254,7 +260,8 @@ impl Governor {
         let Some(local) = local else { return false };
         let Some((budget, used)) = budget() else { return false };
         MOVED_OUT.store(local.moved, Relaxed);
-        let Some(wanted) = ceiling(self.card, budget, local) else {
+        let back_most = if enginehook_core::budget::GAUGE.small_card() { BACK_MOST_SMALL } else { BACK_MOST };
+        let Some(wanted) = ceiling(self.card, budget, local, back_most) else {
             self.release();
             return false;
         };

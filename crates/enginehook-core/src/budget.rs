@@ -42,6 +42,9 @@ pub struct Gauge {
     kept: AtomicU64,
     /// The card is a small one ([`Room::SMALL`]).
     small: AtomicBool,
+    /// What Windows itself gives, when a governor holds `os_budget` under it
+    /// ([`Gauge::publish_windows_budget`]); 0: not told.
+    windows: AtomicU64,
 }
 
 /// How often the OS is asked again without news of the budget
@@ -59,6 +62,10 @@ pub const MARGIN_MIN: u64 = 1536 << 20;
 /// The most free heap room the title is told of ([`Gauge::title_used`]); less
 /// beside much kept content ([`spare_beside`]).
 pub const SPARE_MOST: u64 = MARGIN_MIN / 2;
+
+/// Percent of the Windows budget from which a small card is
+/// [`Gauge::critical`].
+pub const CRITICAL: u64 = 90;
 
 /// What stays free under the OS budget when the title is over its limit and
 /// loads into free heap room ([`reuse_room`]): two 64 MiB texture blocks, one
@@ -114,7 +121,8 @@ impl Room {
     /// textures: the targets, the geometry and the ray tracing take what they
     /// need in any case. Visix, which is made on an 8 GB card, keeps 0.5 GiB
     /// free there; this keeps half as much again, and still more than a tenth.
-    pub const SMALL: Room = Room { margin: 768 << 20, keep: 512 << 20 };
+    /// EH-Refined, measured on another, keeps 384 MiB of dropped content.
+    pub const SMALL: Room = Room { margin: 768 << 20, keep: 384 << 20 };
 
     /// The most free heap room the title is told of: half the margin.
     const fn spare(self) -> u64 {
@@ -204,6 +212,7 @@ impl Gauge {
             used_at_spare: AtomicU64::new(0),
             kept: AtomicU64::new(0),
             small: AtomicBool::new(false),
+            windows: AtomicU64::new(0),
         }
     }
 
@@ -249,6 +258,36 @@ impl Gauge {
         self.used.store(os_usage, Ordering::Relaxed);
         self.os_budget.store(os_budget, Ordering::Relaxed);
         self.budget.store(self.engine_budget(os_budget), Ordering::Relaxed);
+    }
+
+    /// Publish the Windows budget itself, before a governor's ceiling.
+    pub fn publish_windows_budget(&self, bytes: u64) {
+        self.windows.store(bytes, Ordering::Relaxed);
+    }
+
+    /// What Windows gives the process, whatever a governor says.
+    fn windows_budget(&self) -> u64 {
+        match self.windows.load(Ordering::Relaxed) {
+            0 => self.os_budget.load(Ordering::Relaxed),
+            bytes => bytes,
+        }
+    }
+
+    /// Whether the process holds `percent` or more of what Windows gives it.
+    pub fn filled(&self, percent: u64) -> bool {
+        let budget = self.windows_budget();
+        budget != 0 && self.used().saturating_mul(100) >= budget.saturating_mul(percent)
+    }
+
+    /// Whether at least `bytes` are free under what Windows gives.
+    pub fn has_free(&self, bytes: u64) -> bool {
+        self.used().saturating_add(bytes) <= self.windows_budget()
+    }
+
+    /// A small card so full that only what is needed now may be on it: at the
+    /// title's limit and past it.
+    pub fn critical(&self) -> bool {
+        self.small_card() && self.filled(CRITICAL)
     }
 
     /// Publish the frames between two OS readings: `used` moves with the
@@ -330,7 +369,15 @@ impl Gauge {
         let held = all.saturating_sub(kept).saturating_sub(spare);
         // Heaps made since the room was read took what no hole could.
         let grown = all.saturating_sub(self.used_at_spare.load(Ordering::Relaxed));
-        let room = reuse_room(self.os_budget.load(Ordering::Relaxed), all, spare.saturating_sub(grown));
+        let spare = spare.saturating_sub(grown);
+        let mut room = reuse_room(self.os_budget.load(Ordering::Relaxed), all, spare);
+        // A governor's ceiling under what Windows gives can leave the title of
+        // a small card without any room for good. What loads into a hole takes
+        // no more memory: a little of that is still told, under the Windows
+        // budget (after EH-Refined).
+        if room == 0 && self.small_card() {
+            room = reuse_room(self.windows_budget(), all, spare).min(REUSE_KEEP);
+        }
         held.min(self.budget().saturating_sub(room))
     }
 }
@@ -622,6 +669,47 @@ mod tests {
                         }
                         used += 50 * MIB;
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_small_card_at_its_limit_is_critical_and_no_other_one() {
+        let os = 7 * GIB + 100 * MIB;
+        let g = Gauge::new();
+        g.publish_query(os, os, os);
+        assert!(!g.critical() && g.filled(100) && !g.filled(101), "a larger one never is");
+        g.set_small_card(true);
+        assert!(g.critical());
+        g.publish_query(os, os / 100 * 85, 0);
+        assert!(!g.critical() && g.has_free(GIB) && !g.has_free(2 * GIB));
+        // A governor's ceiling is not what Windows gives.
+        g.publish_query(5 * GIB, 5 * GIB, 0);
+        g.publish_windows_budget(os);
+        assert!(!g.critical() && g.has_free(2 * GIB));
+        assert!(!Gauge::new().filled(0), "nothing read yet");
+    }
+
+    /// Under a governor's ceiling the title keeps a little of its holes, and
+    /// never more than Windows gives.
+    #[test]
+    fn a_ceiling_leaves_a_small_card_its_holes() {
+        let os = 7 * GIB;
+        for under in [220 * MIB, 512 * MIB, GIB] {
+            for spare in [0, 5 * MIB, 100 * MIB, 384 * MIB, 3 * GIB] {
+                let mut used = os - under;
+                while used <= os + GIB {
+                    let g = Gauge::new();
+                    g.set_small_card(true);
+                    g.publish_query(os - under, used, used);
+                    g.publish_spare(spare);
+                    let ceiling = room(&g);
+                    g.publish_windows_budget(os);
+                    let now = room(&g);
+                    assert!(now >= ceiling && now <= REUSE_KEEP.max(ceiling) && now <= spare, "under {under} used {used} spare {spare}");
+                    assert!(now == 0 || used + now + REUSE_KEEP <= os, "under {under} used {used} spare {spare}");
+                    used += 20 * MIB;
                 }
             }
         }

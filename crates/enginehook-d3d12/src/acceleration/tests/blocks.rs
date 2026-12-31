@@ -210,7 +210,7 @@ fn a_block_packs_its_structures_and_a_big_one_has_its_own() {
     let rig = Rig::new(ray_device());
     let (a, b) = (rig.structure(300_000), rig.structure(300_000));
     assert_eq!(b.gpu_va() - a.gpu_va(), 300_000u64.next_multiple_of(STRUCTURE_ALIGN));
-    let heap = |s: &Acceleration| s.allocation().expect("a range").heap().as_raw();
+    let heap = |s: &Acceleration| s.allocation().expect("a range").heap().expect("a heap").as_raw();
     assert_eq!(heap(&a), heap(&b));
     drop(a);
     assert_eq!(rig.structure(300_000).resource().as_raw(), b.resource().as_raw());

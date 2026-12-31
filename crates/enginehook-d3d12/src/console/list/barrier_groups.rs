@@ -361,6 +361,21 @@ unsafe fn shapes(groups: &[ConsoleGroup]) -> impl Iterator<Item = crate::measure
     })
 }
 
+/// The resources the checked call names, a texture with the layout before it.
+///
+/// # Safety
+/// [`check`] accepted `groups`.
+unsafe fn named(groups: &[ConsoleGroup]) -> impl Iterator<Item = (usize, u32)> + '_ {
+    let of = |group: &ConsoleGroup, kind: u32| if group.kind == kind { group.count } else { 0 };
+    groups.iter().flat_map(move |group| {
+        // SAFETY: the caller's contract; a group of another kind reads nothing.
+        let textures = unsafe { items(group.barriers.cast::<ConsoleTexture>(), of(group, GROUP_TEXTURE)) };
+        // SAFETY: as above.
+        let buffers = unsafe { items(group.barriers.cast::<ConsoleBuffer>(), of(group, GROUP_BUFFER)) };
+        textures.iter().map(|b| (b.resource as usize, b.layout[0])).chain(buffers.iter().map(|b| (b.resource as usize, 0)))
+    })
+}
+
 /// `D3D12_BARRIER_SYNC_ALL`.
 const SYNC_ALL: u32 = 0x1;
 
@@ -705,9 +720,10 @@ pub(super) extern "system" fn barrier_groups(this: This, count: u32, groups: *co
             #[cfg(all(feature = "telemetry", not(feature = "telemetry-full")))]
             // SAFETY: `check` accepted the call.
             list.sort_barriers(unsafe { shapes(groups) });
-            #[cfg(feature = "telemetry")]
-            // SAFETY: as above.
-            unsafe { shapes(groups) }.for_each(|b| crate::machine::memory::target_use::barrier(b.resource, b.layout[0]));
+            if crate::machine::memory::target_use::on() {
+                // SAFETY: as above.
+                unsafe { named(groups) }.for_each(|(resource, before)| crate::machine::memory::target_use::barrier(resource, before));
+            }
             list.note_unsynced(split.unsynced);
             if split.depth_read {
                 // SAFETY: `check` accepted the call, and the same records with a sync added.

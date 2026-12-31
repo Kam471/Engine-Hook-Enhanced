@@ -44,6 +44,9 @@ pub(crate) struct ReserveWake {
     /// The title's frame reset ended: the round first gives the written
     /// pools' empty blocks back ([`Allocator::give_back_written`]).
     give_back: AtomicBool,
+    /// The card is nearly full: the round first gives every pool's empty
+    /// blocks back ([`Allocator::give_back_empty`]).
+    give_all: AtomicBool,
     stop: AtomicBool,
     thread: OnceLock<std::thread::Thread>,
 }
@@ -201,6 +204,9 @@ fn run(weak: &Weak<Allocator>, states: Vec<PoolReserve>, tend_staging: &mut dyn 
             if a.reserve_wake().give_back.swap(false, Ordering::SeqCst) {
                 a.trim_written(&mut tending.states);
             }
+            if a.reserve_wake().give_all.swap(false, Ordering::SeqCst) {
+                a.trim_all(&mut tending.states);
+            }
             timed!(super::RESERVE_PLANS, a.tend(&mut tending));
             due = Instant::now() + tick;
         }
@@ -221,11 +227,29 @@ impl Allocator {
         self.reserve_wake().plan();
     }
 
+    /// Asks the thread to give back the empty blocks of every pool: a small
+    /// card is nearly full. Returns at once.
+    pub fn give_back_empty(&self) {
+        self.reserve_wake().give_all.store(true, Ordering::SeqCst);
+        self.reserve_wake().plan();
+    }
+
     /// The thread's side of [`Allocator::give_back_written`].
     fn trim_written(&self, states: &mut [PoolReserve]) {
+        self.trim_where(states, written);
+    }
+
+    /// The thread's side of [`Allocator::give_back_empty`].
+    fn trim_all(&self, states: &mut [PoolReserve]) {
+        self.trim_where(states, |_, _| true);
+    }
+
+    /// Gives back the empty blocks of the pools `which` names and forgets the
+    /// demand that filled them.
+    fn trim_where(&self, states: &mut [PoolReserve], which: impl Fn(HeapKind, HeapCategory) -> bool) {
         for (i, state) in states.iter_mut().enumerate() {
             let key @ (class, category, _) = pool_key(i);
-            if !written(class, category) {
+            if !which(class, category) {
                 continue;
             }
             let sample = {
@@ -250,7 +274,13 @@ impl Allocator {
             }
             t.views.push(PoolView { block_bytes: pool_block_bytes(self.block_bytes(), pool_key(i)), sample });
         }
-        let allowance = reserve::allowance(GAUGE.budget(), GAUGE.used());
+        // Nearly full, a small card grows no reserve at all; else half of what
+        // a larger one may.
+        let allowance = match (GAUGE.small_card(), GAUGE.critical()) {
+            (_, true) => 0,
+            (true, false) => reserve::allowance(GAUGE.budget(), GAUGE.used()) / 2,
+            (false, false) => reserve::allowance(GAUGE.budget(), GAUGE.used()),
+        };
         reserve::plan(&mut t.states, &t.views, allowance, &mut t.steps);
         for (i, step) in t.steps.iter().enumerate() {
             let (class, category, _) = pool_key(i);
@@ -312,7 +342,7 @@ impl Allocator {
 
     /// Gives every pool's empty blocks back, the spares too, and answers their
     /// bytes: a heap could not be made. For any thread that holds no pool.
-    pub(super) fn give_back_empty(&self) -> u64 {
+    pub(super) fn give_back_now(&self) -> u64 {
         self.free_retired();
         let mut given = 0;
         for i in 0..self.pool_count() {

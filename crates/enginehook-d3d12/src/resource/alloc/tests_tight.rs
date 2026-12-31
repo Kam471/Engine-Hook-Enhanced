@@ -63,10 +63,10 @@ fn small_buffers_are_placed_tight_one_resource_each() {
     let placed: Vec<_> = (0..8)
         .map(|_| a.create_placed_resource(HeapKind::Default, &desc, D3D12_RESOURCE_STATE_COMMON, None).unwrap())
         .collect();
-    let heap = placed[0].allocation.heap().as_raw();
+    let heap = placed[0].allocation.heap().expect("a heap").as_raw();
     let mut offsets = Vec::new();
     for p in &placed {
-        assert_eq!(p.allocation.heap().as_raw(), heap, "all in one pool block");
+        assert_eq!(p.allocation.heap().expect("a heap").as_raw(), heap, "all in one pool block");
         assert_eq!(p.allocation.size(), 20_000u64.next_multiple_of(TIGHT_BUFFER_ALIGN));
         assert_eq!(p.allocation.offset() % TIGHT_BUFFER_ALIGN, 0);
         // SAFETY: a live resource.

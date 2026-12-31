@@ -54,6 +54,7 @@ use windows::Win32::Graphics::Direct3D12::{
 use super::barrier_groups::{ConsoleBuffer, ConsoleGroup, ConsoleTexture, GROUP_BUFFER, emit, emit_textures};
 use super::barrier_readback::copy_locations;
 use super::{ConsoleList, ListKind};
+use crate::machine::memory::target_use::{self, Use};
 use crate::texture::readback;
 
 /// The pointer is not one of this layer's console lists.
@@ -177,6 +178,7 @@ pub(super) fn emit_clear_copy(
     child: &readback::Child,
 ) {
     let _event = own::scope(host, &own::READBACK);
+    target_use::used(texture as usize, Use::CopyFrom);
     let [to_copy, back] = clear_barriers(texture);
     emit_textures(host, std::slice::from_ref(&to_copy));
     let [dst, src] = copy_locations(texture, child);
@@ -255,6 +257,7 @@ pub(super) fn emit_requested_copy(
     child: &readback::Child,
 ) {
     let _event = own::scope(host, &own::READBACK);
+    target_use::used(texture as usize, Use::CopyFrom);
     let [dst, src] = copy_locations(texture, child);
     // SAFETY: live booked resources; the texture is in COPY_SOURCE, the
     // readback buffer is a copy destination by its heap.
@@ -305,6 +308,7 @@ pub(super) fn emit_copy(
     child: &readback::Child,
 ) {
     let _event = own::scope(host, &own::READBACK);
+    target_use::used(texture as usize, Use::CopyFrom);
     let [to_copy, back] = barriers(texture);
     emit_textures(host, std::slice::from_ref(&to_copy));
     let [dst, src] = copy_locations(texture, child);

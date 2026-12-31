@@ -246,6 +246,7 @@ pub fn report(device: &ID3D12Device, at: &'static str) -> i32 {
     let reason = reason(device);
     if reason != 0 && !REPORTED.swap(true, Ordering::AcqRel) {
         log(reason, at);
+        crate::machine::memory::cold_targets::device_lost();
     }
     reason
 }

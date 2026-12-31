@@ -11,6 +11,9 @@
 //! index, a buffer bound by GPU address, and ray tracing builds. A resource
 //! without uses here is a question, not proof that nobody uses it.
 //!
+//! On a nearly full small card the same knowledge says which targets nobody uses
+//! ([`super::cold_targets`]): there every build follows them, without the counts.
+//!
 //! # Cost
 //! Everything else pays one bit test for each descriptor, target or barrier
 //! (an 8 KiB filter). A followed resource costs a short probe of a fixed table
@@ -19,8 +22,10 @@
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::{Relaxed, SeqCst}};
 use std::sync::{Mutex, OnceLock, PoisonError};
+
+use super::cold_targets::{self, Cold};
 
 /// The smallest resource followed.
 pub const LARGE: u64 = 4 << 20;
@@ -72,6 +77,7 @@ struct Slot {
     first: AtomicU32,
     /// How often each kind was the first one recorded in a frame.
     opened: [AtomicU32; KINDS],
+    cold: Cold,
 }
 
 impl Slot {
@@ -85,6 +91,7 @@ impl Slot {
             last: AtomicU32::new(0),
             first: AtomicU32::new(0),
             opened: [const { AtomicU32::new(0) }; KINDS],
+            cold: Cold::new(),
         }
     }
 
@@ -109,6 +116,17 @@ impl Slot {
             self.any.fetch_add(1, Relaxed);
             self.opened[kind].fetch_add(1, Relaxed);
             let _ = self.first.compare_exchange(0, frame, Relaxed, Relaxed);
+        }
+    }
+
+    /// One use, now; `tabled` through a descriptor table.
+    #[inline]
+    fn note(&self, what: Use, tabled: bool) {
+        if enginehook_telemetry::enabled() {
+            self.used(what, frame() as u32);
+        }
+        if cold_targets::on() {
+            self.cold.used(self.resource.load(Relaxed), self.bytes.load(Relaxed), tabled);
         }
     }
 
@@ -210,6 +228,28 @@ static CHANGES: Mutex<String> = Mutex::new(String::new());
 static MISSED: AtomicU64 = AtomicU64::new(0);
 static FILE: OnceLock<PathBuf> = OnceLock::new();
 
+/// Whether large resources are followed: in the measuring build, and where
+/// [`cold_targets`] runs.
+#[inline(always)]
+pub fn on() -> bool {
+    enginehook_telemetry::enabled() || cold_targets::on()
+}
+
+/// Whoever is followed: what is kept for [`cold_targets`], the resource, its bytes.
+fn followed() -> impl Iterator<Item = (&'static Cold, u64, u64)> {
+    TABLE.iter().map(|slot| (&slot.cold, slot.resource.load(SeqCst), slot.bytes.load(Relaxed))).filter(|(_, resource, _)| *resource != 0)
+}
+
+/// One round of [`cold_targets`]. The reserve thread.
+pub(crate) fn evict_cold() -> cold_targets::Round {
+    cold_targets::round(followed())
+}
+
+/// The minute's line of [`cold_targets`].
+pub(crate) fn cold_line() -> String {
+    cold_targets::line(followed())
+}
+
 /// Names the file; once. It is truncated, so it holds this run only.
 pub fn set_file(path: PathBuf) {
     let mut head = "t_ms\tevent\tresource\tbytes\tframe\tused\tfirst\tlast".to_owned();
@@ -233,17 +273,20 @@ fn frame() -> u64 {
     0
 }
 
-/// The book made `resource` of `bytes` on the card.
-pub fn made(resource: usize, bytes: u64) {
-    if !enginehook_telemetry::enabled() || bytes < LARGE || resource == 0 {
+/// The book made `resource` of `bytes` on the card; `own`: it owns its memory
+/// (a committed resource).
+pub fn made(resource: usize, bytes: u64, own: bool) {
+    if !on() || bytes < LARGE || resource == 0 {
         return;
     }
     let _changes = CHANGES.lock().unwrap_or_else(PoisonError::into_inner);
     let free = TABLE.iter().position(|slot| slot.resource.load(Relaxed) == 0);
     match free {
         Some(slot) => {
+            TABLE[slot].cold.start(own);
             TABLE[slot].start(resource as u64, bytes);
             if !KNOWN.put(resource as u64, View::Object, slot) {
+                TABLE[slot].cold.hide();
                 MISSED.fetch_add(1, Relaxed);
             }
         }
@@ -255,14 +298,17 @@ pub fn made(resource: usize, bytes: u64) {
 
 /// The book gives `resource` up: its last row is kept for the next writing.
 pub fn gone(resource: usize) {
-    if !enginehook_telemetry::enabled() || !KNOWN.maybe(resource as u64) {
+    if !on() || !KNOWN.maybe(resource as u64) {
         return;
     }
     let mut changes = CHANGES.lock().unwrap_or_else(PoisonError::into_inner);
     let Some((slot, view)) = KNOWN.get(resource as u64) else { return };
     if view == View::Object as u64 {
+        TABLE[slot].cold.gone(TABLE[slot].bytes.load(Relaxed));
         KNOWN.clear(slot);
-        TABLE[slot].row("gone", frame(), &mut changes);
+        if enginehook_telemetry::enabled() {
+            TABLE[slot].row("gone", frame(), &mut changes);
+        }
         TABLE[slot].resource.store(0, Relaxed);
     }
 }
@@ -270,7 +316,7 @@ pub fn gone(resource: usize) {
 /// The descriptor at `at` is now a view of `resource` (0: of nothing).
 #[inline]
 pub fn viewed(at: usize, resource: usize, view: View) {
-    if !enginehook_telemetry::enabled() {
+    if !on() {
         return;
     }
     if resource != 0
@@ -278,7 +324,9 @@ pub fn viewed(at: usize, resource: usize, view: View) {
         && let Some((slot, kind)) = KNOWN.get(resource as u64)
         && kind == View::Object as u64
     {
+        TABLE[slot].cold.viewed();
         if !KNOWN.put(at as u64, view, slot) {
+            TABLE[slot].cold.hide();
             MISSED.fetch_add(1, Relaxed);
         }
     } else if KNOWN.maybe(at as u64) {
@@ -289,7 +337,7 @@ pub fn viewed(at: usize, resource: usize, view: View) {
 /// `count` descriptors of `step` bytes were copied from `from` to `to`.
 #[inline]
 pub fn copied(from: usize, to: usize, count: u32, step: usize) {
-    if !enginehook_telemetry::enabled() {
+    if !on() {
         return;
     }
     for offset in (0..count as usize).map(|i| i * step) {
@@ -297,7 +345,10 @@ pub fn copied(from: usize, to: usize, count: u32, step: usize) {
         if KNOWN.maybe(source)
             && let Some((slot, view)) = KNOWN.get(source)
         {
-            KNOWN.put(target, if view == View::Unordered as u64 { View::Unordered } else { View::Read }, slot);
+            TABLE[slot].cold.viewed();
+            if !KNOWN.put(target, if view == View::Unordered as u64 { View::Unordered } else { View::Read }, slot) {
+                TABLE[slot].cold.hide();
+            }
         } else if KNOWN.maybe(target) {
             KNOWN.remove(target);
         }
@@ -307,7 +358,7 @@ pub fn copied(from: usize, to: usize, count: u32, step: usize) {
 /// The object or target view at `at` is used so.
 #[inline(always)]
 pub fn used(at: usize, what: Use) {
-    if enginehook_telemetry::enabled() && KNOWN.maybe(at as u64) {
+    if on() && KNOWN.maybe(at as u64) {
         found(at as u64, what);
     }
 }
@@ -316,7 +367,7 @@ pub fn used(at: usize, what: Use) {
 #[inline(never)]
 fn found(at: u64, what: Use) {
     if let Some((slot, _)) = KNOWN.get(at) {
-        TABLE[slot].used(what, frame() as u32);
+        TABLE[slot].note(what, false);
     }
 }
 
@@ -330,6 +381,12 @@ pub fn copy(to: usize, from: usize) {
 /// `D3D12_BARRIER_LAYOUT_UNDEFINED`.
 const UNDEFINED: u32 = u32::MAX;
 
+/// Our own work reads or writes `resource`: an upload, a readback, the screen.
+#[inline]
+pub fn ours(resource: &windows::Win32::Graphics::Direct3D12::ID3D12Resource, what: Use) {
+    used(windows::core::Interface::as_raw(resource) as usize, what);
+}
+
 /// A barrier of the title on `resource` from the layout `before`.
 #[inline]
 pub fn barrier(resource: usize, before: u32) {
@@ -339,7 +396,7 @@ pub fn barrier(resource: usize, before: u32) {
 /// The descriptor at `at` goes into a table a draw or dispatch reads.
 #[inline(always)]
 pub fn tabled(at: usize) {
-    if enginehook_telemetry::enabled() && KNOWN.maybe(at as u64) {
+    if on() && KNOWN.maybe(at as u64) {
         filled(at as u64);
     }
 }
@@ -348,7 +405,7 @@ pub fn tabled(at: usize) {
 #[inline(never)]
 fn filled(at: u64) {
     if let Some((slot, view)) = KNOWN.get(at) {
-        TABLE[slot].used(if view == View::Unordered as u64 { Use::Unordered } else { Use::Read }, frame() as u32);
+        TABLE[slot].note(if view == View::Unordered as u64 { Use::Unordered } else { Use::Read }, true);
     }
 }
 

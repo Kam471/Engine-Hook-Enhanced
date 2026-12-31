@@ -74,6 +74,7 @@ use super::{transition, PresentAnswer};
 use crate::device::DeviceOpen;
 use crate::error::{hr, Error, Result, Step};
 use crate::fence::{self, FenceTimeline, STALL_MS};
+use crate::machine::memory::target_use;
 use crate::queue::DirectQueue;
 use crate::streamline::generation::Showing;
 
@@ -498,6 +499,10 @@ impl PresentLane {
         overlay: Option<LanePlane<'_>>,
         submit: &mut dyn FnMut(&ID3D12CommandList) -> Result<u64>,
     ) -> Result<Presented> {
+        // A picture that stands still is not drawn again, only shown.
+        for plane in [Some(&base), overlay.as_ref()].into_iter().flatten() {
+            target_use::ours(plane.resource, target_use::Use::Read);
+        }
         // SAFETY: live resources the book published.
         let base_desc = unsafe { base.resource.GetDesc() };
         checked_extent(&base_desc, base.extent, self.colour)?;

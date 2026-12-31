@@ -143,6 +143,11 @@ impl HostResource {
 }
 
 impl HostResource {
+    /// Whether it is a texture that owns its memory (`Kind::Committed`).
+    fn owns_its_memory(&self) -> bool {
+        matches!(self, HostResource::Texture(t) if t.allocation().is_some_and(Allocation::is_committed))
+    }
+
     /// Where the object's memory lives, from its own fields (the measuring
     /// build's breakdown reads this; nothing else does).
     pub fn placement(&self, plan: &Plan) -> Placement {
@@ -250,6 +255,7 @@ impl D3d12Backend {
             crate::error::Error::Unsupported { step: crate::error::Step::Heap, shape: RELEASE_THREAD.name() }
         })?;
         crate::machine::card::small_card::look(&device, budget.card_bytes());
+        allocator.commit_targets(crate::machine::memory::cold_targets::start(&device, GAUGE.small_card()));
         // The gauge is published before the reserve starts: the boot
         // pre-reserve is sized from its budget. The engine may also ask its
         // streaming budget before the first frame.
@@ -545,12 +551,12 @@ impl Backend for D3d12Backend {
         if let Ok((host, _)) = &made {
             crate::measure::va_check::host_created(host);
         }
-        if enginehook_telemetry::enabled()
+        if crate::machine::memory::target_use::on()
             && let Ok((host, published)) = &made
         {
             let placed = host.placement(plan);
             if crate::machine::memory::target_log::follows(&placed) {
-                crate::machine::memory::target_use::made(published.resource, placed.gpu_bytes);
+                crate::machine::memory::target_use::made(published.resource, placed.gpu_bytes, host.owns_its_memory());
             }
         }
         made
@@ -671,6 +677,7 @@ fn publish_gauge(budget: &Budget, allocator: &Allocator, news: bool) -> Result<(
     }
     // Under what the governor finds on the card, when it runs.
     GAUGE.publish_query(crate::machine::memory::governor::budget(local.budget), local.usage, heap_now);
+    GAUGE.publish_windows_budget(local.budget);
     // On a small card Windows moves something out of it sooner or later: not
     // what every frame draws into.
     if enginehook_telemetry::ab_on!("memory-reservation", false) || GAUGE.small_card() {

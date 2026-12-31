@@ -219,6 +219,15 @@ pub(super) extern "system" fn resource_barrier(this: This, count: u32, barriers:
             return 0;
         }
     }
+    if crate::machine::memory::target_use::on() {
+        use crate::machine::memory::target_use::{Use, used};
+        for record in records {
+            used(record.first as usize, Use::Barrier);
+            if record.kind == 1 {
+                used(record.second as usize, Use::Barrier);
+            }
+        }
+    }
     let mut pending = Pending::new();
     for record in records {
         match route(record, list7.is_some()) {

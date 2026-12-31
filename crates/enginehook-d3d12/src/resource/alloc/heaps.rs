@@ -1,12 +1,12 @@
 //! The D3D12 side: heaps, dedicated heaps and placed resources.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use enginehook_contract::refusal::Refusal;
 use enginehook_core::budget::MemoryUsage;
 use enginehook_telemetry::count;
-use windows::Win32::Foundation::E_OUTOFMEMORY;
+use windows::Win32::Foundation::{ERROR_COMMITMENT_LIMIT, ERROR_NOT_ENOUGH_MEMORY, E_OUTOFMEMORY};
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_CLEAR_VALUE, D3D12_CPU_PAGE_PROPERTY_UNKNOWN, D3D12_HEAP_DESC, D3D12_HEAP_FLAG_CREATE_NOT_ZEROED,
     D3D12_HEAP_FLAG_NONE, D3D12_HEAP_FLAGS, D3D12_HEAP_PROPERTIES,
@@ -177,6 +177,11 @@ impl Default for AllocatorConfig {
 enum Kind {
     Pooled(PoolAlloc, SizeClass),
     Dedicated,
+    /// A dedicated GPU-written texture made with `CreateCommittedResource`
+    /// (or `CreateCommittedResource3`): the resource owns its memory, there is
+    /// no heap. `Evict` on it returns its pages to the OS, unlike a range of
+    /// an `ID3D12Heap`, whose heap stays counted.
+    Committed,
 }
 
 /// A range of GPU memory. Not `Clone`: free it exactly once, after the GPU
@@ -186,7 +191,9 @@ pub struct Allocation {
     class: HeapKind,
     category: HeapCategory,
     kind: Kind,
-    heap: ID3D12Heap,
+    /// The heap of a pooled or dedicated allocation; `None` for a committed
+    /// one (its resource owns the memory and is released before `free`).
+    heap: Option<ID3D12Heap>,
     offset: u64,
     size: u64,
     /// Bytes of the heap this allocation charges when it is dedicated.
@@ -194,8 +201,13 @@ pub struct Allocation {
 }
 
 impl Allocation {
-    pub fn heap(&self) -> &ID3D12Heap {
-        &self.heap
+    /// The heap the range lies in; `None` for a committed resource.
+    pub fn heap(&self) -> Option<&ID3D12Heap> {
+        self.heap.as_ref()
+    }
+    /// Whether the resource owns its memory as a committed resource.
+    pub fn is_committed(&self) -> bool {
+        matches!(self.kind, Kind::Committed)
     }
     /// Byte offset in [`Allocation::heap`], a multiple of the requested alignment.
     pub fn offset(&self) -> u64 {
@@ -211,7 +223,7 @@ impl Allocation {
         self.category
     }
     pub fn is_dedicated(&self) -> bool {
-        matches!(self.kind, Kind::Dedicated)
+        matches!(self.kind, Kind::Dedicated | Kind::Committed)
     }
 }
 
@@ -261,6 +273,8 @@ pub struct Allocator {
     retired: Mutex<Vec<PlacedResource>>,
     /// The build outputs' blocks no console allocator has.
     build_blocks: super::build_blocks::BuildBlocks,
+    /// Dedicated GPU-written textures own their memory ([`Kind::Committed`]).
+    commits: AtomicBool,
 }
 
 fn local(class: HeapKind) -> bool {
@@ -450,6 +464,12 @@ fn zero_site(class: HeapKind, category: HeapCategory, backing: Backing) -> engin
     }
 }
 
+/// Whether a create failed for want of memory: the card's, the PC's or what
+/// Windows may promise.
+fn out_of_memory(error: &windows::core::Error) -> bool {
+    [E_OUTOFMEMORY, ERROR_NOT_ENOUGH_MEMORY.to_hresult(), ERROR_COMMITMENT_LIMIT.to_hresult()].contains(&error.code())
+}
+
 /// Creates and accounts the blocks of one (class, category, size) pool.
 struct HeapMaker<'a> {
     a: &'a Allocator,
@@ -537,7 +557,14 @@ impl Allocator {
             wake: Default::default(),
             retired: Mutex::new(Vec::new()),
             build_blocks: Default::default(),
+            commits: AtomicBool::new(false),
         })
+    }
+
+    /// From now on a dedicated GPU-written texture owns its memory, so that it
+    /// can leave the card on its own ([`Kind::Committed`]).
+    pub fn commit_targets(&self, on: bool) {
+        self.commits.store(on, Ordering::Relaxed);
     }
 
     /// Pools in [`pool_index`] order.
@@ -637,6 +664,24 @@ impl Allocator {
         Ok(())
     }
 
+    /// The heap properties of `class` memory, for a heap or a committed
+    /// resource (the same type, flags and node).
+    fn heap_properties(&self, class: HeapKind) -> D3D12_HEAP_PROPERTIES {
+        D3D12_HEAP_PROPERTIES {
+            Type: class.heap_type(),
+            CPUPageProperty: D3D12_CPU_PAGE_PROPERTY_UNKNOWN,
+            MemoryPoolPreference: D3D12_MEMORY_POOL_UNKNOWN,
+            CreationNodeMask: 1,
+            VisibleNodeMask: 1,
+        }
+    }
+
+    /// The heap flags of a committed resource of `class`/`category`: the same
+    /// heap-kind and not-zeroed flags its dedicated heap had.
+    fn committed_flags(&self, class: HeapKind, category: HeapCategory) -> D3D12_HEAP_FLAGS {
+        heap_flags(self.contents(class, category)) | not_zeroed(class, category, Backing::Dedicated)
+    }
+
     pub(super) fn create_heap(
         &self,
         class: HeapKind,
@@ -646,13 +691,7 @@ impl Allocator {
     ) -> Result<ID3D12Heap, Refusal> {
         let desc = D3D12_HEAP_DESC {
             SizeInBytes: bytes,
-            Properties: D3D12_HEAP_PROPERTIES {
-                Type: class.heap_type(),
-                CPUPageProperty: D3D12_CPU_PAGE_PROPERTY_UNKNOWN,
-                MemoryPoolPreference: D3D12_MEMORY_POOL_UNKNOWN,
-                CreationNodeMask: 1,
-                VisibleNodeMask: 1,
-            },
+            Properties: self.heap_properties(class),
             Alignment: heap_alignment(category),
             Flags: heap_flags(self.contents(class, category)) | not_zeroed(class, category, backing),
         };
@@ -669,10 +708,10 @@ impl Allocator {
         make()
             .or_else(|error| {
                 // No memory left: what lies empty goes, and it is tried once more.
-                if error.code() != E_OUTOFMEMORY {
+                if !out_of_memory(&error) {
                     return Err(error);
                 }
-                let given = self.give_back_empty();
+                let given = self.give_back_now();
                 tracing::warn!(target: "enginehook::resource", ?class, bytes, given, "[alloc] no memory for a heap: the empty blocks were given back, tried again");
                 make()
             })
@@ -737,6 +776,20 @@ impl Allocator {
         size: u64,
         align: u64,
     ) -> Result<(Allocation, Option<Whole>), Refusal> {
+        self.allocate_for_place(class, category, size, align, false)
+    }
+
+    /// [`Allocator::allocate_in_block`], with `committed` allowing a dedicated
+    /// GPU-written texture to be a committed resource instead of a heap of its
+    /// own (see [`Kind::Committed`]).
+    fn allocate_for_place(
+        &self,
+        class: HeapKind,
+        category: HeapCategory,
+        size: u64,
+        align: u64,
+        committed: bool,
+    ) -> Result<(Allocation, Option<Whole>), Refusal> {
         if size == 0 {
             return Err(RANGE_ZERO_SIZE);
         }
@@ -754,10 +807,30 @@ impl Allocator {
             super::trace::record(pool_index(class, category, sc) as u8, true, rounded, align, range_place(&a));
             count!(super::ALLOC, a.size);
             let kind = Kind::Pooled(a, sc);
-            let range = Allocation { class, category, kind, heap: block.heap, offset: a.offset, size: a.size, heap_bytes: 0 };
+            let range = Allocation { class, category, kind, heap: Some(block.heap), offset: a.offset, size: a.size, heap_bytes: 0 };
             return Ok((range, block.whole));
         }
         let rounded = rounded.checked_next_multiple_of(PLACEMENT_ALIGN).ok_or(RANGE_BAD_ALIGNMENT)?;
+        if committed {
+            // The resource's own memory (CreateCommittedResource), so Evict
+            // gives its pages back; accounted like a dedicated heap.
+            self.local_bytes.fetch_add(rounded, Ordering::Relaxed);
+            crate::machine::memory::held::made(category, rounded);
+            count!(super::HEAP_CREATE, rounded);
+            self.dedicated_bytes[class_index(class)].fetch_add(rounded, Ordering::Relaxed);
+            count!(super::DEDICATED, rounded);
+            count!(super::ALLOC, rounded);
+            let range = Allocation {
+                class,
+                category,
+                kind: Kind::Committed,
+                heap: None,
+                offset: 0,
+                size: rounded,
+                heap_bytes: rounded,
+            };
+            return Ok((range, None));
+        }
         let heap_bytes =
             rounded.checked_next_multiple_of(heap_alignment(category)).ok_or(RANGE_BAD_ALIGNMENT)?;
         let block = enginehook_telemetry::timed!(
@@ -766,14 +839,12 @@ impl Allocator {
                 self.create_block(class, category, heap_bytes, Backing::Dedicated)
             })
         )?;
-        if enginehook_telemetry::enabled() {
-            self.dedicated_bytes[class_index(class)].fetch_add(heap_bytes, Ordering::Relaxed);
-        }
+        self.dedicated_bytes[class_index(class)].fetch_add(heap_bytes, Ordering::Relaxed);
         super::trace::record(own_heap(class, category), true, rounded, align, block.heap.as_raw() as u64);
         count!(super::DEDICATED, heap_bytes);
         count!(super::ALLOC, rounded);
         let kind = Kind::Dedicated;
-        Ok((Allocation { class, category, kind, heap: block.heap, offset: 0, size: rounded, heap_bytes }, block.whole))
+        Ok((Allocation { class, category, kind, heap: Some(block.heap), offset: 0, size: rounded, heap_bytes }, block.whole))
     }
 
     /// Returns the range now. The caller guarantees the GPU is done with it
@@ -790,12 +861,17 @@ impl Allocator {
                 pool::free(pool, &src, &p)
             }
             Kind::Dedicated => {
-                super::trace::record(own_heap(a.class, a.category), false, a.size, 1, a.heap.as_raw() as u64);
+                super::trace::record(own_heap(a.class, a.category), false, a.size, 1, a.heap.as_ref().map_or(0, |h| h.as_raw() as u64));
                 self.account_destroy(a.class, a.category, a.heap_bytes);
-                if enginehook_telemetry::enabled() {
-                    self.dedicated_bytes[class_index(a.class)].fetch_sub(a.heap_bytes, Ordering::Relaxed);
-                }
+                self.dedicated_bytes[class_index(a.class)].fetch_sub(a.heap_bytes, Ordering::Relaxed);
                 drop(a.heap);
+                Ok(())
+            }
+            Kind::Committed => {
+                // The resource was released by the caller before this (its
+                // pages are the OS's again). Accounted like a dedicated heap.
+                self.account_destroy(a.class, a.category, a.heap_bytes);
+                self.dedicated_bytes[class_index(a.class)].fetch_sub(a.heap_bytes, Ordering::Relaxed);
                 Ok(())
             }
         }
@@ -928,21 +1004,36 @@ impl Allocator {
         clear: Option<&D3D12_CLEAR_VALUE>,
     ) -> Result<PlacedResource, Refusal> {
         let placed = self.place(class, category, desc, Placement::State(state), |heap, offset, desc, out| {
-            // SAFETY: `place` hands a heap range of at least the resource's
-            // size, aligned as the device asked; `desc`, `clear` and the out
-            // slot outlive the call.
             enginehook_telemetry::timed!(super::PLACED_CREATE_TIME);
             let _inside = Inside::enter();
             let _doing = enginehook_telemetry::doing::enter(enginehook_telemetry::doing::Doing::Resource);
-            unsafe {
-                self.device.CreatePlacedResource(
-                    heap,
-                    offset,
-                    desc,
-                    state,
-                    clear.map(|c| c as *const D3D12_CLEAR_VALUE),
-                    out as *mut Option<ID3D12Resource>,
-                )
+            match heap {
+                // SAFETY: `place` hands a heap range of at least the resource's
+                // size, aligned as the device asked; `desc`, `clear` and the out
+                // slot outlive the call.
+                Some(heap) => unsafe {
+                    self.device.CreatePlacedResource(
+                        heap,
+                        offset,
+                        desc,
+                        state,
+                        clear.map(|c| c as *const D3D12_CLEAR_VALUE),
+                        out as *mut Option<ID3D12Resource>,
+                    )
+                },
+                // A committed GPU-written texture chosen by `place` (dedicated,
+                // alignment 0, not a buffer). SAFETY: `desc` and the out slot
+                // outlive the call.
+                None => unsafe {
+                    self.device.CreateCommittedResource(
+                        &self.heap_properties(class),
+                        self.committed_flags(class, category),
+                        desc,
+                        state,
+                        clear.map(|c| c as *const D3D12_CLEAR_VALUE),
+                        out as *mut Option<ID3D12Resource>,
+                    )
+                },
             }
         })?;
         // A placed buffer is named for the address report until it is freed;
@@ -985,21 +1076,37 @@ impl Allocator {
         self.place(HeapKind::Default, category, desc, Placement::Layout(layout, cast), |heap, offset, desc, out| {
             // The placed desc: its alignment is the one the range was sized for.
             let desc1 = desc1(desc);
-            // SAFETY: as in `create_placed_resource`; `desc1`, `clear` and
-            // `casts` outlive the call.
             enginehook_telemetry::timed!(super::PLACED_CREATE_TIME);
             let _inside = Inside::enter();
             let _doing = enginehook_telemetry::doing::enter(enginehook_telemetry::doing::Doing::Resource);
-            unsafe {
-                device.CreatePlacedResource2(
-                    heap,
-                    offset,
-                    &desc1,
-                    layout,
-                    clear.map(|c| c as *const D3D12_CLEAR_VALUE),
-                    (!casts.is_empty()).then_some(casts),
-                    out,
-                )
+            match heap {
+                // SAFETY: as in `create_placed_resource`; `desc1`, `clear` and
+                // `casts` outlive the call.
+                Some(heap) => unsafe {
+                    device.CreatePlacedResource2(
+                        heap,
+                        offset,
+                        &desc1,
+                        layout,
+                        clear.map(|c| c as *const D3D12_CLEAR_VALUE),
+                        (!casts.is_empty()).then_some(casts),
+                        out,
+                    )
+                },
+                // SAFETY: a committed GPU-written texture (`place` chose it);
+                // `desc1`, `clear` and `casts` outlive the call.
+                None => unsafe {
+                    device.CreateCommittedResource3(
+                        &self.heap_properties(HeapKind::Default),
+                        self.committed_flags(HeapKind::Default, category),
+                        &desc1,
+                        layout,
+                        clear.map(|c| c as *const D3D12_CLEAR_VALUE),
+                        None,
+                        (!casts.is_empty()).then_some(casts),
+                        out,
+                    )
+                },
             }
         })
     }
@@ -1014,7 +1121,7 @@ impl Allocator {
         category: HeapCategory,
         desc: &D3D12_RESOURCE_DESC,
         placement: Placement,
-        create: impl FnOnce(&ID3D12Heap, u64, &D3D12_RESOURCE_DESC, &mut Option<ID3D12Resource>) -> windows::core::Result<()>,
+        create: impl Fn(Option<&ID3D12Heap>, u64, &D3D12_RESOURCE_DESC, &mut Option<ID3D12Resource>) -> windows::core::Result<()>,
     ) -> Result<PlacedResource, Refusal> {
         self.check_class(class)?;
         let (desc, info) = enginehook_telemetry::timed!(super::ALLOCATION_INFO_TIME, self.allocation_info(category, desc, placement.cast()));
@@ -1026,18 +1133,64 @@ impl Allocator {
             return Err(why);
         }
         let align = info.Alignment.max(min_align(class, category, self.tight_buffers));
-        let allocation = enginehook_telemetry::timed!(super::RANGE_TIME, self.allocate(class, category, info.SizeInBytes, align))?;
+        // A dedicated GPU-written texture is a committed resource: Evict on it
+        // returns its pages to the OS, where a heap of its own stays counted
+        // (`Kind::Committed`). Buffers keep their heaps (a buffer view is placed
+        // over the source's heap range) and pooled ranges stay in their blocks.
+        // On a small card alone, where unused ones leave the card
+        // (`target_use::evict_cold`).
+        let committed = self.commits.load(Ordering::Relaxed)
+            && class == HeapKind::Default
+            && category == HeapCategory::Written
+            && desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER
+            && desc.Alignment == 0;
+        let (allocation, _) = enginehook_telemetry::timed!(
+            super::RANGE_TIME,
+            self.allocate_for_place(class, category, info.SizeInBytes, align, committed)
+        )?;
         let mut resource: Option<ID3D12Resource> = None;
-        let made = create(allocation.heap(), allocation.offset(), &desc, &mut resource);
+        let mut made = create(allocation.heap(), allocation.offset(), &desc, &mut resource);
+        // As in `create_heap`: a placed resource takes no memory of its own.
+        if allocation.is_committed()
+            && let Err(error) = &made
+            && out_of_memory(error)
+        {
+            let given = self.give_back_now();
+            tracing::warn!(target: "enginehook::resource", bytes = info.SizeInBytes, given, "[alloc] no memory for a target: the empty blocks were given back, tried again");
+            resource = None;
+            made = create(allocation.heap(), allocation.offset(), &desc, &mut resource);
+        }
         match (made, resource) {
             (Ok(()), Some(resource)) => {
+                if allocation.is_committed() {
+                    // The priority of a placed allocation is set on its heap
+                    // (`create_heap`); a committed resource is its own pageable.
+                    let pageable: ID3D12Pageable = match resource.cast() {
+                        Ok(pageable) => pageable,
+                        Err(_) => {
+                            drop(resource);
+                            let _ = self.free(allocation);
+                            return Err(ALLOC_PRIORITY);
+                        }
+                    };
+                    if crate::residency::set_priority(&self.device, &pageable, D3D12_RESIDENCY_PRIORITY_HIGH).is_err() {
+                        drop(resource);
+                        let _ = self.free(allocation);
+                        return Err(ALLOC_PRIORITY);
+                    }
+                }
                 #[cfg(feature = "shader-capture")]
                 {
                     let (layout, cast) = match placement {
                         Placement::Layout(layout, cast) => (layout, cast.map_or(0, |f| f.0)),
                         Placement::State(_) => (Default::default(), 0),
                     };
-                    crate::measure::capture::note_resource(&resource, Some((allocation.heap(), allocation.offset())), layout, cast);
+                    crate::measure::capture::note_resource(
+                        &resource,
+                        allocation.heap().map(|heap| (heap, allocation.offset())),
+                        layout,
+                        cast,
+                    );
                 }
                 #[cfg(feature = "diagnostics")]
                 crate::measure::debug_name::set(
@@ -1051,7 +1204,7 @@ impl Allocator {
                         desc.MipLevels,
                         desc.Format.0,
                         desc.Flags.0,
-                        allocation.heap().as_raw(),
+                        allocation.heap().map_or(std::ptr::null_mut(), |heap| heap.as_raw()),
                         allocation.offset()
                     ),
                 );

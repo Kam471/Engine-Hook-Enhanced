@@ -226,6 +226,7 @@ pub fn upload_texture_from_buffer(
         }
         let start = host.upload_start()?;
         let destination = host.resource();
+        crate::machine::memory::target_use::ours(destination, crate::machine::memory::target_use::Use::CopyTo);
         let (to_copy, to_read) = upload_barriers(destination, true, 0, count, start, host.layout());
         let raw = list.raw();
         let _event = crate::measure::gpu_events::own::scope(raw, &crate::measure::gpu_events::own::DETILE);

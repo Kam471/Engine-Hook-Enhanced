@@ -989,6 +989,7 @@ fn record_copies(
     footprints: &[D3D12_PLACED_SUBRESOURCE_FOOTPRINT],
 ) -> Result<Option<crate::resource::upload::Scratch>, Refusal> {
     let destination = host.resource();
+    crate::machine::memory::target_use::ours(destination, crate::machine::memory::target_use::Use::CopyTo);
     let base = stage.offset();
     // Read and set in the texture's upload order section: uploads to one
     // texture execute in record order, so each starts from the state the
