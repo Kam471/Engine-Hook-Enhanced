@@ -20,11 +20,26 @@ fn the_rows_are_the_entry_of_the_lookup_and_the_calls_of_the_text() {
     assert_eq!(
         found,
         [
-            (0x58f_2b90, 14, Form::Lookup),
+            (0x58f_2b90, 7, Form::Lookup),
             (0x2a5_2fbc, 5, Form::Text(0x59_ab40)),
             (0x1be_3e06, 5, Form::Mark(0x5b6_c900)),
         ]
     );
+}
+
+#[test]
+fn a_change_inside_a_written_site_is_ours_and_one_outside_is_not() {
+    let saved = std::mem::take(&mut *SITES.lock().unwrap());
+    note_site(0x1000, 7);
+    note_site(0x2000, 5);
+    assert!(is_site(0x1000, 0x1000));
+    assert!(is_site(0x1000, 0x1006));
+    assert!(!is_site(0x1000, 0x1007));
+    assert!(!is_site(0x1000, 0x0fff));
+    assert!(is_site(0x2000, 0x2004));
+    assert!(!is_site(0x1001, 0x1001));
+    assert!(!is_site(0x3000, 0x3000));
+    *SITES.lock().unwrap() = saved;
 }
 
 #[test]

@@ -38,6 +38,38 @@ fn a_change_over_a_place_of_ours_is_found_and_one_beside_it_is_not() {
 }
 
 #[test]
+fn a_changed_place_can_be_released_and_the_others_stay_guarded() {
+    let page = Page::new().expect("a code page");
+    let before = noted();
+    let old = [0x55u8, 0x48, 0x89, 0xe5, 0xc3];
+    page.write(0x100, &old);
+    page.write(0x200, &old);
+    // SAFETY: synthetic code that nothing runs.
+    unsafe { patch(page.at(0x100), &old, &[0x90; 5]) }.expect("a patch");
+    // SAFETY: as above.
+    unsafe { replace(page.at(0x200), &old, seven as *const () as usize) }.expect("a replacement");
+    let mut ours = Placed::of(&places_of(&page, before));
+    assert!(ours.changed_places().is_empty());
+    page.write(0x102, &[0x77]);
+    page.write(0x203, &[0x77]);
+    assert_eq!(
+        ours.changed_places(),
+        [
+            Changed { place: page.at(0x100), at: page.at(0x102) },
+            Changed { place: page.at(0x200), at: page.at(0x203) },
+        ]
+    );
+    ours.release(page.at(0x100));
+    assert_eq!(ours.count(), 1);
+    assert_eq!(
+        ours.changed_places(),
+        [Changed { place: page.at(0x200), at: page.at(0x203) }]
+    );
+    page.write(0x102, &[0x78]);
+    assert_eq!(ours.changed(), Some(page.at(0x203)), "the released place is no longer looked at");
+}
+
+#[test]
 fn a_write_that_was_refused_is_no_place_of_ours() {
     let page = Page::new().expect("a code page");
     let before = noted();

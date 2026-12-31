@@ -79,6 +79,9 @@ pub fn install_table(table: &SiteTable, image_base: usize, observed: &ImageIdent
     shape(&rows)?;
     // SAFETY: a caller-supplied loaded image; the window is the row's bytes.
     unsafe { install::live(image_base, rows.iter().map(|row| (row.rva, row.bytes)), REFUSALS) }?;
+    for row in &rows {
+        super::note_site(image_base + row.rva, row.bytes.len());
+    }
     let redirect = |row: &Row<'_>, target: usize, original: &AtomicUsize, hook: usize| {
         // Before the patch: the hook never finds it unset.
         original.store(image_base + target, Ordering::Release);

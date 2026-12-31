@@ -18,6 +18,21 @@ pub(super) const UI_PHASE_MIN_US: u64 = 12_000;
 pub(super) const UI_PHASE_FALLBACK_US: u64 = 80_000;
 pub(super) const HALF_F32_BITS: u32 = 0x3f00_0000;
 
+/// A code mod brought its own keyboard and mouse and took over the title's
+/// look before EngineHook's hooks went in: EngineHook's own keyboard and mouse
+/// then stand down, as with `ENGINEHOOK_MNK=0`.
+static CODE_MOD_OWNS_INPUT: AtomicBool = AtomicBool::new(false);
+
+/// Hands keyboard and mouse to the code mod that owns the title's look.
+pub fn yield_input_to_code_mod() {
+    CODE_MOD_OWNS_INPUT.store(true, Ordering::Release);
+}
+
+/// Whether a code mod owns keyboard and mouse now.
+pub(super) fn code_mod_owns_input() -> bool {
+    CODE_MOD_OWNS_INPUT.load(Ordering::Acquire)
+}
+
 pub(super) static NATIVE_MOUSE_ON: LazyLock<bool> = LazyLock::new(|| {
     std::env::var_os("ENGINEHOOK_MNK").is_none_or(|v| v != "0")
         && std::env::var_os("ENGINEHOOK_NATIVE_MOUSE").is_none_or(|v| v != "0")

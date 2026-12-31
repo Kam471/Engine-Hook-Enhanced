@@ -325,7 +325,6 @@ pub fn run(
     #[cfg(windows)]
     enginehook_hle::modules::lifecycle::before_end(crate::measure::counters_dump::ended);
     enginehook_hle::runtime::use_console_timers();
-    unsafe { enginehook_hle::mousehook::install(image.base()) };
     #[cfg(feature = "diagnostics")]
     diagnostics(&image, &cfg);
     #[cfg(all(windows, feature = "telemetry"))]
@@ -418,7 +417,13 @@ pub fn run(
     crate::vise::hand_over(image.base(), image.info().size_of_image, exe, title_dir);
     // Code that is not ours comes last: our checks saw the title as it is.
     #[cfg(windows)]
-    crate::code_mods::load();
+    let code_mods = crate::code_mods::load();
+    // EngineHook's own keyboard and mouse go in after code mods: a mod that
+    // brings its own finds the title's functions free and hooks them, and the
+    // prologue checks here then leave EngineHook's hooks out and its own
+    // keyboard and mouse stand down.
+    #[cfg(windows)]
+    unsafe { enginehook_hle::mousehook::install(image.base(), code_mods > 0) };
     let main = unsafe { Arc::new(image).spawn_main(dlls)? };
     let code = main
         .join()
