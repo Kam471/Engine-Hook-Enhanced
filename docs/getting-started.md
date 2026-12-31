@@ -162,8 +162,9 @@ DLSS, XeSS and other upscalers are not part of EngineHook. You can add them with
 OptiScaler: [the guide on upscalers](upscaler.md) explains why and how. The launcher opens the
 same guide from the last entry of the list under **Upscaler**, in grey.
 
-The launcher's settings are kept in `data/`. **Start in full screen** and **Skip
-intro** hold only for a game started from the launcher.
+The launcher's settings are kept in `data/`. The game starts in full
+screen unless **Start in full screen** is off. **Skip intro** holds only for a game
+started from the launcher.
 
 **Benchmark** in the launcher, beside Play, measures how fast the game runs on your
 PC. The game starts by itself in the city, a camera flies one street for a minute
