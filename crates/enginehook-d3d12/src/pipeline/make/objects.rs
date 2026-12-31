@@ -171,6 +171,8 @@ pub struct PipelineObject {
     pub(crate) masked_named: std::sync::atomic::AtomicBool,
     /// The stages as the hang report names them ([`crate::measure::gpu_trail`]).
     pub(crate) programs: crate::measure::gpu_trail::Programs,
+    /// Which pass the player can leave out it belongs to ([`crate::leave_out`]).
+    pub(crate) part: u8,
     /// The root parameters the stages read ([`super::super::measure::reads`]).
     #[cfg(any(feature = "telemetry", feature = "diagnostics"))]
     pub(crate) reads: super::super::Reads,
@@ -240,6 +242,7 @@ impl PipelineObject {
             #[cfg(feature = "telemetry")]
             masked_named: std::sync::atomic::AtomicBool::new(false),
             programs: crate::measure::gpu_trail::Programs::default(),
+            part: 0,
             #[cfg(any(feature = "telemetry", feature = "diagnostics"))]
             reads: super::super::Reads::default(),
             #[cfg(feature = "telemetry")]
@@ -274,6 +277,12 @@ impl PipelineObject {
     #[inline]
     pub fn limited(&self) -> Option<&super::super::LimitedVariant> {
         self.limited.as_ref()
+    }
+
+    /// The same object, of a pass the player can leave out (0: of none).
+    pub fn with_part(mut self, part: u8) -> Self {
+        self.part = part;
+        self
     }
 
     /// The same object naming its stages for the hang report.

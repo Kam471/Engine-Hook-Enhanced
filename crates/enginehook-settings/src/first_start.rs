@@ -1,6 +1,6 @@
 //! What a new player starts with.
 
-use crate::model::{Field, Fsr4Model, InternalResolution, Settings, Upscaler};
+use crate::model::{Field, Fsr4Model, InternalResolution, Settings, TextureDetail, Upscaler};
 
 /// The F10 status line of a first start on a card without FSR 4 INT8 Lite.
 pub const NO_FSR4: enginehook_text::Text = enginehook_text::t::F10_NO_FSR4;
@@ -82,6 +82,12 @@ impl Undecided {
     }
 }
 
+/// Cards with less than this get a smaller picture and less texture detail at a first
+/// start: those sold with 8 GB and less.
+const ROOMY: u64 = 9 << 30;
+/// Those sold with 6 GB and less.
+const SCARCE: u64 = 7 << 30;
+
 impl Settings {
     /// A new player's, until the first start has decided them.
     pub fn before_first_start() -> Settings {
@@ -137,6 +143,26 @@ impl Settings {
         if due.has(Field::Fsr4Model) {
             // The user's own upscaler chooses its model by itself.
             self.fsr4_model = if found == Some(Found::Lite) { Fsr4Model::Int8Lite } else { Fsr4Model::Auto };
+        }
+        self.keep_drawable();
+    }
+
+    /// Fits what a first start decided of the picture (`due`: what was open before it)
+    /// to a card of `memory` bytes: 1080p, 67 % and less texture detail on one of 8 GB
+    /// and less. The larger outputs hold several GiB of targets before the first
+    /// texture, and such a card needs that room for the world. On a larger card nothing
+    /// changes, nor does what the player chose. After EngineHook Revamped
+    /// (GPL-3.0-or-later), which goes to 1440p.
+    pub fn fit(&mut self, due: Undecided, memory: Option<u64>) {
+        let Some(memory) = memory.filter(|&bytes| bytes != 0 && bytes < ROOMY) else { return };
+        if due.has(Field::Internal) {
+            self.internal = self.internal.min(InternalResolution::P1080);
+            if self.texture_detail == TextureDetail::Full {
+                self.texture_detail = if memory < SCARCE { TextureDetail::P70 } else { TextureDetail::P80 };
+            }
+        }
+        if due.has(Field::RenderScale) && self.upscaler.uses_render_scale() {
+            self.render_scale = self.render_scale.min(67);
         }
         self.keep_drawable();
     }

@@ -15,13 +15,15 @@ struct Files {
     lacking: bool,
     /// The prepared log names records of this build.
     linked: bool,
+    /// Many pipelines were compiled in play since.
+    played: bool,
 }
 
 impl Files {
     /// What a finished preparation leaves.
     fn prepared() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let files = Self { dir, lacking: false, linked: true };
+        let files = Self { dir, lacking: false, linked: true, played: false };
         files.mark(TAG, KEY, Effects::NONE).finish().unwrap();
         files
     }
@@ -31,7 +33,7 @@ impl Files {
     }
 
     fn look(&self, tag: u64, key: &str, left_out: Effects) -> Option<Unprepared> {
-        look(&self.mark(tag, key, left_out), Some(self.lacking), || self.linked).unwrap()
+        look(&self.mark(tag, key, left_out), Some(self.lacking), || Log { linked: self.linked, played: self.played }).unwrap()
     }
 
     fn now(&self) -> Option<Unprepared> {
@@ -52,7 +54,7 @@ fn each_missing_thing_is_named() {
     assert_eq!(files.look(TAG + 1, KEY, Effects::NONE), Some(Unprepared::OtherDriver));
     assert_eq!(files.look(TAG, "bbbbbbbbbbbbbbbb", Effects::NONE), Some(Unprepared::NotWalked), "another shader set");
     assert_eq!(files.look(TAG, KEY, DOF), Some(Unprepared::OtherInputs), "an effect switched off");
-    assert_eq!(look(&files.mark(TAG, KEY, Effects::NONE), None, || true).unwrap(), Some(Unprepared::NoShaders));
+    assert_eq!(look(&files.mark(TAG, KEY, Effects::NONE), None, || Log { linked: true, played: false }).unwrap(), Some(Unprepared::NoShaders));
     files.lacking = true;
     assert_eq!(files.now(), Some(Unprepared::StagesMissing));
     files.lacking = false;
@@ -121,4 +123,13 @@ fn an_earlier_versions_preparation_is_asked_to_say_what_it_made() {
     files.mark(TAG, KEY, Effects::NONE).finish().unwrap();
     files.linked = true;
     assert_eq!(files.now(), None, "the walk ended and wrote it down");
+}
+
+#[test]
+fn what_was_compiled_in_play_is_prepared_before_the_next_start() {
+    let mut files = Files::prepared();
+    files.played = true;
+    assert_eq!(files.now(), Some(Unprepared::Played));
+    files.linked = false;
+    assert_eq!(files.now(), Some(Unprepared::Unlinked), "that walk takes them over too");
 }

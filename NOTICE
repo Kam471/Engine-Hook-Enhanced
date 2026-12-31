@@ -256,6 +256,22 @@ crates/enginehook-adapter/src/dstorage/textures/compact.rs,
 crates/enginehook-d3d12/src/resource/alloc/streamed.rs,
 crates/enginehook-d3d12/src/machine/memory/by_kind.rs and the files they touch).
 
+Taken into this copy on 2026-12-31 from the fork EngineHook Revamped 0.1.3
+(Volteone and contributors, GPL-3.0-or-later), which has several of them from
+Darner v2026.12.28.01 (GPL-3.0-or-later):
+
+- Reflex holds frames only while the graphics card is the limit
+  (crates/enginehook-d3d12/src/streamline/holds.rs, the judge of its reflex.rs)
+- What was compiled while playing is prepared before the next start
+  (crates/enginehook-d3d12/src/pipeline/prepare/played.rs)
+- The rows for crowds, traffic, car detail, texture sharpness, water light and
+  distant ray traced shadows (crates/enginehook-adapter/src/streets/,
+  crates/enginehook-adapter/sites/streets.toml,
+  crates/enginehook-d3d12/src/leave_out.rs, descriptor/sampler.rs,
+  crates/enginehook-settings/src/speed.rs), from Darner
+- The smaller first start on a card with little memory, here 1080p on 8 GB
+  (crates/enginehook-settings/src/first_start.rs), and the start in full screen
+
 The folder mods beside the program (apps/enginehook/src/vicehook.rs) follows
 ViceHook's own loader (0x000NULL, MIT). ViceHook itself is not part of the
 source repository.

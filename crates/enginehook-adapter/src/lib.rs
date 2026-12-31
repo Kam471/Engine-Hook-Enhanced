@@ -145,6 +145,8 @@ pub mod fade_in;
 #[cfg(windows)]
 pub mod at_speed;
 #[cfg(windows)]
+pub mod streets;
+#[cfg(windows)]
 pub mod pad_effects;
 #[cfg(windows)]
 pub mod photo_delete;

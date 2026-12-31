@@ -178,7 +178,7 @@ because "DLSS, Reflex and frame generation run on NVIDIA's cards only";
 fn dlss_and_generated_frames_on_the_card() {
     let _ = tracing_to_stderr();
     set_choice(Choice { generated: || 2, cover: || true, reflex: || 2, rays: || None });
-    start(true, if std::env::var("ENGINEHOOK_TEST_MAKER").is_ok_and(|v| v == "xemfg") { Maker::XeMfg } else { Maker::Sm86 }, true);
+    start(true, if std::env::var("ENGINEHOOK_TEST_MAKER").is_ok_and(|v| v == "xemfg") { Maker::XeMfg } else { Maker::Sm86 }, true, true);
     let open = crate::device::open(AdapterRequest::Default, DeviceRequirements::NATIVE).expect("the card");
     attach(open.device());
     eprintln!("missing: dlss {:?}, generation {:?}, reflex {:?}", no_dlss(), no_generation(), no_reflex());
@@ -348,7 +348,7 @@ fn a_still_prompt_over_a_moving_scene_on_the_card() {
     } else {
         Choice { generated: || 1, cover: || false, reflex: || 2, rays: || None }
     });
-    start(true, Maker::Sm86, apart);
+    start(true, Maker::Sm86, apart, true);
     let open = crate::device::open(AdapterRequest::Default, DeviceRequirements::NATIVE).expect("the card");
     attach(open.device());
     assert_eq!(no_generation(), None, "frames can be made here");

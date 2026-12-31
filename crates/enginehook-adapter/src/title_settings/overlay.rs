@@ -67,7 +67,7 @@ pub fn streamline_start() {
         enginehook_settings::model::FrameMaker::Sm86 => Maker::Sm86,
         enginehook_settings::model::FrameMaker::XeMfg => Maker::XeMfg,
     };
-    start(settings.streamline, maker, settings.sharp_hud);
+    start(settings.streamline, maker, settings.sharp_hud, settings.starts_with_generated_frames());
 }
 
 /// Gives it the device the boot opened, and tells the settings what of it
@@ -86,6 +86,7 @@ pub fn streamline_attach(open: &enginehook_d3d12::device::DeviceOpen) {
         dlss: streamline::no_dlss(),
         rays: streamline::rays::missing(),
         generation: streamline::no_generation(),
+        generation_later: streamline::generation_later(),
         reflex: streamline::no_reflex(),
         neural: enginehook_d3d12::neural::missing(),
         max_rays: crate::max_ray_tracing::no_room(open.device()),
@@ -123,13 +124,14 @@ pub fn first_start(open: &enginehook_d3d12::device::DeviceOpen) -> Result<(), Re
     }
     let monitor = enginehook_settings::monitor::pixels();
     let found = if hub::settings().asks_the_card() { Some(ask(open, monitor)?) } else { None };
-    let Some((settings, unsaved)) = hub::first_start(monitor, found) else { return Ok(()) };
+    let memory = enginehook_d3d12::residency::Budget::for_device(open.device()).ok().and_then(|budget| budget.card_bytes());
+    let Some((settings, unsaved)) = hub::first_start_on(monitor, found, memory) else { return Ok(()) };
     let card = match found {
         None => "the player's upscaler asks nothing of the card",
         Some(Found::Own) => "the user's own upscaler starts on this card",
         Some(found) => found.note().map_or("FSR 4 INT8 Lite runs on this card", enginehook_text::Text::english),
     };
-    tracing::info!(?monitor, chosen = %settings.scaling_summary(), values = %file::summary(&settings), "settings: first start: {card}");
+    tracing::info!(?monitor, card_mib = memory.map(|bytes| bytes >> 20), chosen = %settings.scaling_summary(), values = %file::summary(&settings), "settings: first start: {card}");
     if let Some(why) = unsaved {
         tracing::warn!(%why, "settings: first start not saved, the next start decides again");
     }

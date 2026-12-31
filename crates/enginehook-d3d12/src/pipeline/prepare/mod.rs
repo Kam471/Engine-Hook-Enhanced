@@ -13,6 +13,7 @@ pub(super) mod epoch;
 pub(super) mod marks;
 pub(super) mod old_places;
 pub(super) mod old_sets;
+mod played;
 pub(super) mod precompile;
 pub(super) mod precreate;
 pub(super) mod preparation;

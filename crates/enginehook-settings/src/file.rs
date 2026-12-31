@@ -20,6 +20,7 @@ use crate::first_start::Undecided;
 use crate::fixes::Fix;
 use crate::hdr::HdrKnob;
 use crate::neural::NeuralKnob;
+use crate::speed::SpeedKnob;
 use crate::trigger_rumble::TriggerRumble;
 use crate::knobs::{self, KNOBS};
 use crate::profiles::Profile;
@@ -322,6 +323,11 @@ pub fn parse_all(text: &str) -> Result<(Settings, Vec<Unknown>), FileError> {
             }
             DEFAULTS_KEY => marked = true,
             _ if let Some(knob) = HdrKnob::by_key(key) => settings.hdr_look.set(knob, knob.parse(value).ok_or_else(bad)?),
+            _ if let Some(knob) = SpeedKnob::by_key(key) => {
+                if !settings.speed.read(knob, value) {
+                    return Err(bad());
+                }
+            }
             _ if let Some(knob) = NeuralKnob::by_key(key) => settings.neural_look.set(knob, knob.parse(value).ok_or_else(bad)?),
             _ if let Some(effect) = Effect::by_key(key) => match value {
                 "on" if !effect.default_on() && !marked => {}
@@ -448,6 +454,11 @@ pub fn render(settings: &Settings) -> String {
     out.push_str(&format!("xbox_trigger_rumble = {}\n", settings.trigger_rumble.key()));
     out.push_str("# Detail of all streamed textures, in percent of the game's own (at once): 100/90/80/70/60/50. Lower takes less VRAM\n");
     out.push_str(&format!("texture_detail = {}\n", settings.texture_detail.key()));
+    out.push_str("# What trades a little of the picture or the world for frames; the first value is the game's own\n");
+    for knob in SpeedKnob::ALL {
+        let all: Vec<&str> = knob.choices().iter().map(|choice| choice.0).collect();
+        out.push_str(&format!("# {}: {}\n{} = {}\n", knob.label(), all.join("/"), knob.key(), settings.speed.choice(knob).0));
+    }
     out.push_str("# HDR: on/off (next launch). On: the game's own HDR10 picture, only while the main screen has HDR on in Windows\n");
     out.push_str(&format!("hdr = {}\n", if settings.hdr { "on" } else { "off" }));
     out.push_str("# RenoDX controls over that HDR picture (at once): hdr_tone_mapper game/renodx, hdr_gamut bt2020/p3,\n");

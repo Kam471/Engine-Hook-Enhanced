@@ -119,7 +119,7 @@ pub fn install(image_base: usize, observed: &ImageIdentity, cache: &std::path::P
     enginehook_d3d12::present::monitor::read_main();
     let period_ns = enginehook_settings::hub::frame_period_ns();
     tracing::info!(setting = %settings.fps_cap.key(), ?period_ns, "frame-cap: at the start");
-    enginehook_d3d12::present::pacer::set_period_source(enginehook_settings::hub::frame_period_ns);
+    enginehook_d3d12::present::pacer::set_period_source(crate::streets::frame_period_ns);
     crate::pacing::install(image_base, observed)?;
     crate::frame_start::install(image_base, observed)?;
     crate::frame_marks::install(image_base, observed)?;
@@ -207,6 +207,12 @@ pub fn install(image_base: usize, observed: &ImageIdentity, cache: &std::path::P
     crate::title_settings::install(image_base, observed)?;
     // The detail of every streamed texture; its setting is read live.
     crate::texture_detail::install(image_base, observed)?;
+    // How many people and cars there are; the rows are read live. A place that is
+    // not as expected leaves the game's own numbers.
+    crate::streets::choose_sharpness();
+    if let Err(refusal) = crate::streets::install(image_base, observed) {
+        tracing::warn!(refusal = refusal.name(), "streets: left as the game has them");
+    }
     crate::profile_override::install(image_base, observed)?;
     crate::title_controls::install(image_base, observed)?;
     crate::title_graphics_tab::install(image_base, observed)?;

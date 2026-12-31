@@ -30,7 +30,7 @@ pub(super) const FULLSCREEN: PadOption = option(
     "ENGINEHOOK_FULLSCREEN",
     "Start in full screen",
     "Borderless, over the whole screen. F11 switches it in game",
-    &[("Off", None), ("On", Some("1"))],
+    &[("Off", Some("0")), ("On", None)],
 );
 
 /// Read by `gameinput::controls` and `mouse_config`.

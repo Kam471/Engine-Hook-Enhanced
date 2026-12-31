@@ -378,7 +378,9 @@ pub(super) extern "system" fn dispatch(this: This, x: u32, y: u32, z: u32) -> HR
                 }
             }
             enginehook_telemetry::count_hot!(super::DISPATCHES);
-            count_dispatch(this);
+            if !count_dispatch(this) {
+                return S_OK;
+            }
             #[cfg(feature = "telemetry")]
             super::unset_args::check(this, true);
             #[cfg(feature = "diagnostics")]
@@ -422,9 +424,11 @@ fn tall_column(
         return Err("auxiliary pass".into());
     }
     let source = object.tall.as_ref().ok_or("no compute source")?;
+    if !count_dispatch(this) {
+        return Ok(());
+    }
     source.record(native, pso, y)?;
     enginehook_telemetry::count_hot!(super::DISPATCHES);
-    count_dispatch(this);
     static FIRST: std::sync::Once = std::sync::Once::new();
     FIRST.call_once(|| {
         tracing::info!(

@@ -117,6 +117,9 @@ fn in_child(progress: &Progress, logs: &Path, cache: &Path, exe: &Path) {
         }
     });
     pipeline::reread_driver_cache(cache).unwrap_or_else(|e| e.stop_at(device::SEAM));
+    if matches!(ended, Ok(End::Prepared)) {
+        preparation.settled();
+    }
     match ended {
         Ok(End::Left(Asked::Skip)) => told!("pipelines      skipped: the title's creates compile what they ask for, the next launch goes on"),
         // The stop itself is the caller's next line.

@@ -1,0 +1,97 @@
+# Site table of the seam policy/streets, from EngineHook Revamped: the places of Darner's
+# v2026.12.28.01 (darner-game/src/hooks.rs, darner-pc/src/engine/effects.rs).
+
+format = 1
+
+[image]
+blake3 = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93"
+sha256 = "e95020b2fa4a721db3df59fdecf75621730ac559d8835252f6c3b658d5a08993"
+size = 120181760
+
+[[site]]
+seam = "policy/streets"
+name = "people_at_once"
+rva = 0x40580
+bytes = "4883ec48c5f8297c2430"
+blake3 = "92629aa6e9a94e057dc0cd815bebac682d3e9538b77e26027b1c5915f5bc7066"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "detour"
+
+[[site]]
+seam = "policy/streets"
+name = "people"
+rva = 0x4ed4f00
+bytes = "c5fa10057809f001"
+blake3 = "0a4951db9f1c78821e326e33f35d2504829cdf8a10e379595934de53081a5786"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "detour"
+relative = 4
+
+[[site]]
+seam = "policy/streets"
+name = "people_busy"
+rva = 0xe9f40
+bytes = "c5fa10053cb9ce06"
+blake3 = "cedf508af32d56d9b4965521aa7b1e1e886f73d3a067041266856939a282fcc3"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "detour"
+relative = 4
+
+[[site]]
+seam = "policy/streets"
+name = "cars"
+rva = 0x513f300
+bytes = "c5fa10050c8a3605"
+blake3 = "2f03b9818417f4a9ccc92eb0d1fcc05986480e301846ac0db0482d68d9f0721e"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "detour"
+relative = 4
+
+[[site]]
+seam = "policy/streets"
+name = "cars_parked"
+rva = 0x4f566a0
+bytes = "c5fa100578165505"
+blake3 = "8a3ed7969b9a8ddbaea0b776ac21282195c5166883d08723a1ff1918d00d65fd"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "detour"
+relative = 4
+
+[[site]]
+seam = "policy/streets"
+name = "car_detail"
+rva = 0x4e6fb30
+bytes = "564883ec30c5f829742420"
+blake3 = "14df1636a0e22afb0d2b7a8de667ee372ad35f26ae595e9c5c249b7c2760239b"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "detour"

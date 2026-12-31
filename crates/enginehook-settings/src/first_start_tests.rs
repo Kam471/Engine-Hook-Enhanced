@@ -1,5 +1,5 @@
 use super::{Found, NO_FSR4, OWN_REFUSED, Undecided};
-use crate::model::{Field, FpsCap, Fsr4Model, InternalResolution, Settings, Upscaler, fsr4_render};
+use crate::model::{Field, FpsCap, Fsr4Model, InternalResolution, Settings, TextureDetail, Upscaler, fsr4_render};
 use crate::{file, hub};
 
 use InternalResolution::{P1080, P1440, P2160, P2880};
@@ -197,4 +197,26 @@ fn a_choice_closes_its_row_and_an_open_upscaler_opens_its_scale_and_model() {
     let read = file::parse("internal_resolution = 2880p\nupscaler = first_start\n").unwrap();
     assert_eq!((read.internal, read.undecided.has(Field::Upscaler)), (P2880, true));
     assert!(file::parse("fps_cap = first_start\n").is_err());
+}
+
+/// 8 GB and less: 1080p, 67 % and less texture detail; what the player chose stays.
+#[test]
+fn a_card_with_little_memory_starts_at_1080p() {
+    const GIB: u64 = 1 << 30;
+    let on = |bytes: Option<u64>| {
+        let mut first = Settings::first_start(Some((3840, 2160)), Found::Lite);
+        first.fit(Undecided::ALL, bytes);
+        (first.internal, first.render_scale, first.texture_detail)
+    };
+    let whole = (P2160, 67, TextureDetail::Full);
+    assert_eq!([on(None), on(Some(0)), on(Some(10 * GIB)), on(Some(16 * GIB))], [whole; 4]);
+    // What an 8 GB card says of itself is a little less.
+    assert_eq!([on(Some(8 * GIB)), on(Some(8 * GIB - (200 << 20)))], [(P1080, 67, TextureDetail::P80); 2]);
+    assert_eq!(on(Some(6 * GIB)), (P1080, 67, TextureDetail::P70));
+    let mut small = Settings::first_start(Some((3840, 2160)), Found::Lite);
+    small.fit(Undecided::ALL, Some(8 * GIB));
+    assert_eq!((small.output_size(), small.render_size()), ((1920, 1080), (1280, 720)));
+    let mut chosen = Settings { internal: P2160, ..Settings::default() };
+    chosen.fit(Undecided::NONE, Some(6 * GIB));
+    assert_eq!((chosen.internal, chosen.texture_detail), (P2160, TextureDetail::Full), "the player's own choice stays");
 }

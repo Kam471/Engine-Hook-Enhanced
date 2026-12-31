@@ -460,7 +460,7 @@ fn hooked_windows_still_reach_the_title_procedure() {
     assert!(!hwnd.is_null());
     let mut text = [0u16; 16];
     unsafe {
-        assert_eq!(wm::GetWindowLongW(hwnd, wm::GWL_STYLE) as u32 & wm::WS_POPUP != 0, enabled("ENGINEHOOK_FULLSCREEN"));
+        assert_eq!(wm::GetWindowLongW(hwnd, wm::GWL_STYLE) as u32 & wm::WS_POPUP != 0, starts_fullscreen());
         wm::SetWindowTextW(hwnd, w!("after"));
         let n = wm::GetWindowTextW(hwnd, text.as_mut_ptr(), 16);
         assert_eq!(String::from_utf16_lossy(&text[..n as usize]), "after");

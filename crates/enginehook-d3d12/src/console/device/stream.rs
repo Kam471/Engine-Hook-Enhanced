@@ -426,6 +426,7 @@ pub(super) extern "system" fn create_pipeline_stream(
     let object = PipelineObject::graphics(pipeline, force_z_order, masked)
         .with_limited(limited)
         .with_bias(bias)
+        .with_part(crate::leave_out::of(plan.stages.iter().map(|stage| stage.bytes)))
         .with_programs(pipeline_probe::programs(plan.stages));
     if let Some(pixel) = plan.stages.iter().find(|stage| stage.stage == ShaderStage::Pixel) {
         crate::streamline::raw::note_pipeline(device.device(), pixel.bytes, root_object.host(), object.host());
@@ -613,6 +614,7 @@ pub(super) extern "system" fn create_compute_pipeline_x(
     #[cfg(feature = "telemetry")]
     let inputs = pipeline.inputs();
     let mut object = PipelineObject::new(pipeline)
+        .with_part(crate::leave_out::of(std::iter::once(plan.stage.bytes)))
         .with_programs(crate::measure::gpu_trail::Programs::compute(pipeline_probe::stage_name(plan.stage.bytes)));
     if plan.stage.needs_translation() {
         object.tall = Some(Box::new(crate::pipeline::tall::Source::new(device.device(), &plan)));

@@ -17,8 +17,8 @@
 //! record of this build is an earlier version's, or was written anew by one: the
 //! walk is asked for once more ([`Unprepared::Unlinked`]). It rebuilds every
 //! record for its driver key and asks the driver only for what the log does not
-//! say it made, so it is short. Records listed in play after a walk ask for no
-//! preparation.
+//! say it made, so it is short. Pipelines the driver compiled in play after a walk
+//! ask for the next one ([`super::played`], [`Unprepared::Played`]).
 //!
 //! A mark stands for what the driver has in its own cache. When that was emptied
 //! ([`super::driver_held`]) the mark goes, and the preparation is done as for a new
@@ -63,6 +63,9 @@ pub enum Unprepared {
     /// The last walk did not write down which listed pipelines it made: an earlier
     /// version's did not.
     Unlinked,
+    /// The driver compiled many pipelines while the title played, after the last walk
+    /// ([`super::played`]).
+    Played,
 }
 
 impl Unprepared {
@@ -77,6 +80,7 @@ impl Unprepared {
             Unprepared::DriverEmptied => "the driver's shader cache was emptied since the last one",
             Unprepared::Unmade => "the driver had no memory left for some pipelines",
             Unprepared::Unlinked => "the last one did not say which pipelines it made; what the driver has is not compiled again",
+            Unprepared::Played => "pipelines were compiled while the game ran since the last one",
         }
     }
 }
@@ -147,13 +151,32 @@ impl Preparation {
         // Without its lock: another process may have the store open.
         let set = sets::read(&stage_store::folder(&self.root), stage_set()).map_err(io)?;
         let lacking = set.map(|set| set.note(missing::NOTE).is_some_and(missing::says_due));
-        let linked = || {
-            let log = pipeline_logs::Prepared::read(&stage_store::folder(&self.root), &driver_of(&self.adapter));
-            // One that cannot be read is found out by the walk, which opens it to write.
-            log.is_ok_and(|log| log.walked(super::disk::walk_tag()))
+        let mark = mark(&self.dir, &self.adapter, left_out);
+        // One that cannot be read is found out by the walk, which opens it to write.
+        let log = || {
+            let Ok(log) = self.log() else { return Log { linked: false, played: false } };
+            let played = super::played::due(mark.path(), &log);
+            if let Some(pipelines) = played {
+                tracing::info!(pipelines, "pipeline: compiled while the game ran since the last preparation");
+            }
+            Log { linked: log.walked(super::disk::walk_tag()), played: played.is_some() }
         };
-        let missing = look(&mark(&self.dir, &self.adapter, left_out), lacking, linked).map_err(io)?;
+        let missing = look(&mark, lacking, log).map_err(io)?;
         Ok(missing.map(|why| if self.emptied && why == Unprepared::NotWalked { Unprepared::DriverEmptied } else { why }))
+    }
+
+    /// What the driver was asked to compile, by its log.
+    fn log(&self) -> std::io::Result<pipeline_logs::Prepared> {
+        pipeline_logs::Prepared::read(&stage_store::folder(&self.root), &driver_of(&self.adapter))
+    }
+
+    /// A preparation ended whole: the pipelines compiled in play that it could not
+    /// take over ask for no other ([`super::played`]).
+    pub fn settled(&self) {
+        let settled = self.log().and_then(|log| super::played::settle(self.mark().path(), &log));
+        if let Err(error) = settled {
+            tracing::warn!(%error, "pipeline: what the preparation left is not written down; the next start prepares again");
+        }
     }
 
     /// The bytes the walk of a child has written about its attempts: they grow
@@ -222,11 +245,19 @@ pub(in crate::pipeline) fn mark(dir: &Path, adapter: &AdapterId, left_out: Effec
     Mark::of(dir, &adapter.stem(), adapter.tag(), &walk_key(), &inputs(left_out))
 }
 
+/// What [`look`] asks of the prepared log.
+struct Log {
+    /// It names records of this build.
+    linked: bool,
+    /// Many pipelines were compiled in play since the last walk.
+    played: bool,
+}
+
 /// The answer of [`Preparation::unprepared`] from its files alone. `lacking`:
 /// whether this build's shader set notes stages nobody has looked for; `None`
-/// without such a set. `linked`: whether the prepared log names records of this
-/// build, asked only when nothing else is missing.
-fn look(mark: &Mark, lacking: Option<bool>, linked: impl FnOnce() -> bool) -> std::result::Result<Option<Unprepared>, enginehook_contract::refusal::Refusal> {
+/// without such a set. `log`: what the prepared log says, asked only when nothing
+/// else is missing.
+fn look(mark: &Mark, lacking: Option<bool>, log: impl FnOnce() -> Log) -> std::result::Result<Option<Unprepared>, enginehook_contract::refusal::Refusal> {
     Ok(match mark.state()? {
         State::None => Some(Unprepared::NotWalked),
         State::OtherDriver => Some(Unprepared::OtherDriver),
@@ -235,8 +266,11 @@ fn look(mark: &Mark, lacking: Option<bool>, linked: impl FnOnce() -> bool) -> st
             None => Some(Unprepared::NoShaders),
             Some(true) => Some(Unprepared::StagesMissing),
             Some(false) if unmade::due(mark.path()).is_some() => Some(Unprepared::Unmade),
-            Some(false) if !linked() => Some(Unprepared::Unlinked),
-            Some(false) => None,
+            Some(false) => match log() {
+                Log { linked: false, .. } => Some(Unprepared::Unlinked),
+                Log { played: true, .. } => Some(Unprepared::Played),
+                Log { .. } => None,
+            },
         },
     })
 }

@@ -9,7 +9,8 @@
 //! screen effects left out). So two builds used in turn both find theirs, and a
 //! mark of another driver, build or choice is none. Beside it, by the same
 //! name: what the driver refused (`.refused`), what a walk has in the making
-//! (`.attempts`), what it had no room for (`.unmade`).
+//! (`.attempts`), what it had no room for (`.unmade`), how many pipelines compiled
+//! in play it could not take over (`.played`).
 //!
 //! `<adapter>.driver` says which driver an adapter had when its cache was last
 //! used: another one now, and the cache starts afresh ([`other_driver`]).
@@ -25,6 +26,7 @@ use std::path::{Path, PathBuf};
 use enginehook_cache::{Sealed, read_sealed, sealed_tag, write_sealed};
 use enginehook_contract::refusal::Refusal;
 
+use super::played::PLAYED;
 use super::precreate::unmade::UNMADE;
 
 const WALKED: &str = "walked";
@@ -34,7 +36,7 @@ pub(in crate::pipeline) const REFUSED: &str = "refused";
 pub(in crate::pipeline) const ATTEMPTS: &str = "attempts";
 const DRIVER: &str = "driver";
 /// What this version writes for a build.
-const OURS: [&str; 4] = [WALKED, REFUSED, ATTEMPTS, UNMADE];
+const OURS: [&str; 5] = [WALKED, REFUSED, ATTEMPTS, UNMADE, PLAYED];
 /// What earlier versions wrote beside those.
 const LIBRARY: &str = "psolib";
 const EARLIER: [&str; 3] = [LIBRARY, "held", "prepared"];

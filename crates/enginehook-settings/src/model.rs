@@ -11,6 +11,7 @@ pub use crate::cap::FpsCap;
 use crate::effects::Effect;
 use crate::hdr::HdrKnob;
 use crate::neural::NeuralKnob;
+use crate::speed::SpeedKnob;
 use crate::trigger_rumble::TriggerRumble;
 pub use crate::first_person::FirstPersonFov;
 pub use crate::nvidia::{DlssModel, FrameGeneration, FrameMaker, RayReconstruction, Reflex};
@@ -626,6 +627,8 @@ pub struct Settings {
     pub neural_rendering: bool,
     /// How strongly it works (at once).
     pub neural_look: crate::neural::NeuralLook,
+    /// What trades a little of the picture or the world for frames ([`crate::speed`]).
+    pub speed: crate::speed::Speed,
     /// Hair with thinner strands and no blur near by (next launch, only under
     /// DLSS): [`Settings::draws_fine_hair`].
     pub fine_hair: bool,
@@ -740,6 +743,7 @@ impl Default for Settings {
             sharp_hud: true,
             neural_rendering: false,
             neural_look: crate::neural::NeuralLook::default(),
+            speed: crate::speed::Speed::default(),
             fine_hair: true,
             reflex: Reflex::On,
             streamline: true,
@@ -835,6 +839,8 @@ pub enum Field {
     Hdr(HdrKnob),
     /// How strongly DLSS 5 works, one part of it ([`NeuralKnob`]).
     Neural(NeuralKnob),
+    /// A row of [`crate::speed`].
+    Speed(SpeedKnob),
 }
 
 impl Field {
@@ -850,6 +856,9 @@ impl Field {
             // One choice, taken inside the title's reset (`upscale/choice`).
             Field::Internal | Field::Upscaler | Field::RenderScale | Field::Fsr4Model | Field::DlssModel => Applies::TitleReset,
             Field::Title(index) => KNOBS.get(index).map_or(Applies::Now, |k| k.applies),
+            Field::Speed(knob) => knob.applies(),
+            // Its library is loaded only for a start that begins with it on.
+            Field::FrameGeneration if crate::nvidia::missing().generation_later => Applies::NextLaunch,
             // The limiter asks for the cap every frame, the present lane for the
             // present mode every present.
             Field::FpsCap | Field::Present | Field::RayReconstruction | Field::FrameGeneration | Field::SharpHud | Field::Reflex | Field::PerfOverlay | Field::OverlayCorner | Field::CounterSize | Field::OverlayScale | Field::InterfaceLanguage | Field::FirstPerson | Field::FirstPersonFov | Field::TextureDetail | Field::SpeedLimiter | Field::Rumble | Field::TriggerRumble | Field::NeuralRendering | Field::Neural(_) | Field::Hdr(_) => {
@@ -981,6 +990,7 @@ impl Settings {
             Field::HdrOutput => self.hdr = !self.hdr,
             Field::Hdr(knob) => self.hdr_look.step(knob, forward),
             Field::Neural(knob) => self.neural_look.step(knob, forward),
+            Field::Speed(knob) => self.speed.step(knob, forward),
             Field::Effect(effect) => { let on = self.effects.on(effect); self.effects.set(effect, !on); }
             Field::Title(index) => {
                 let Some(knob) = KNOBS.get(index).filter(|k| k.state.adjustable()) else { return };
@@ -1049,6 +1059,7 @@ impl Settings {
             Field::HdrOutput => [false, true].iter().map(|&v| with(&|s| s.hdr = v)).collect(),
             Field::Hdr(knob) => knob.choices().iter().map(|&v| with(&|s| s.hdr_look.set(knob, v))).collect(),
             Field::Neural(knob) => knob.choices().iter().map(|&v| with(&|s| s.neural_look.set(knob, v))).collect(),
+            Field::Speed(knob) => knob.in_order().into_iter().map(|at| with(&|s| s.speed.set(knob, at))).collect(),
             Field::Effect(effect) => [false, true].iter().map(|&v| with(&|s| s.effects.set(effect, v))).collect(),
             Field::Title(index) => {
                 let Some(knob) = KNOBS.get(index).filter(|k| k.state.adjustable()) else { return Vec::new() };
@@ -1100,6 +1111,7 @@ impl Settings {
         self.give_back();
         self.effects = crate::effects::Effects::default();
         self.texture_detail = TextureDetail::default();
+        self.speed = crate::speed::Speed::default();
     }
 
     /// Whether `field` is not at its default; a setting of the title's, whether
@@ -1155,6 +1167,7 @@ impl Settings {
             Field::HdrOutput => self.hdr = default.hdr,
             Field::Hdr(knob) => self.hdr_look.set(knob, knob.default()),
             Field::Neural(knob) => self.neural_look.set(knob, 100),
+            Field::Speed(knob) => self.speed.set(knob, 0),
             Field::Effect(effect) => self.effects.set(effect, default.effects.on(effect)),
             Field::Title(index) => {
                 if let Some(slot) = self.title.get_mut(index) {
@@ -1165,6 +1178,12 @@ impl Settings {
             Field::Profile => self.give_back(),
         }
         self.keep_drawable();
+    }
+
+    /// Whether a start with these settings makes frames between the game's: the
+    /// library for it is loaded only then.
+    pub fn starts_with_generated_frames(&self) -> bool {
+        self.frame_generation.generated() > 0
     }
 
     /// The F10 menu's text size against the medium one.

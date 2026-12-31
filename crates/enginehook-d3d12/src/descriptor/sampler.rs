@@ -131,6 +131,40 @@ pub fn secondary_bias(value: f32) -> Result<f32, &'static str> {
     Ok(fixed.copysign(value) / SECONDARY_FRACTION)
 }
 
+/// What the player wants in place of the title's secondary bias, for the
+/// samplers of surfaces. From Darner's `render/samplers.rs` (GPL-3.0-or-later),
+/// where the title's own made surfaces take a card twice the time under an
+/// upscaler (9.6 and 18.2 ms at 3440x1440). By way of EngineHook Revamped.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum LodBias {
+    #[default]
+    Titles,
+    /// One level less than the title's, which is `log2(render / display) - 1`.
+    Softer,
+    Levels(f32),
+}
+
+static LOD_BIAS: std::sync::OnceLock<LodBias> = std::sync::OnceLock::new();
+
+/// Before the title makes its samplers; the first word counts.
+pub fn set_lod_bias(bias: LodBias) {
+    let _ = LOD_BIAS.set(bias);
+}
+
+/// `desc` with the player's choice. Samplers that compare, take the least or
+/// greatest, read one level alone or mix no texels are for calculations, and
+/// stay.
+fn with_the_players_bias(mut desc: ConsoleSamplerDesc, bias: LodBias) -> ConsoleSamplerDesc {
+    let mixes = desc.filter_mag != 0 || desc.filter_min != 0 || desc.filter_mip == 2;
+    let looks = desc.filter_mode == 0 && desc.comparison_func <= NEVER && desc.filter_mip != 0 && desc.min_lod < desc.max_lod && mixes;
+    match bias {
+        LodBias::Softer if looks && desc.mip_lod_bias_secondary < 0.0 => desc.mip_lod_bias_secondary = (desc.mip_lod_bias_secondary + 1.0).min(0.0),
+        LodBias::Levels(levels) if looks => (desc.mip_lod_bias, desc.mip_lod_bias_secondary) = (desc.mip_lod_bias + levels, 0.0),
+        _ => {}
+    }
+    desc
+}
+
 /// The console filter fields of the console desc, decoded once into the shared
 /// table's enums (`enginehook_contract::sampler`).
 fn filter(desc: &ConsoleSamplerDesc) -> Result<table::HostFilter, &'static str> {
@@ -232,7 +266,8 @@ pub fn create_sampler(
         }
         // SAFETY: the engine's desc on its stack (0x6C bytes), valid for the
         // call.
-        let native = sampler_desc(&unsafe { desc.read_unaligned() }, aniso_point_mip(device))?;
+        let desc = with_the_players_bias(unsafe { desc.read_unaligned() }, LOD_BIAS.get().copied().unwrap_or_default());
+        let native = sampler_desc(&desc, aniso_point_mip(device))?;
         let at = destination(targets::range(TargetKind::Sampler), dst)?;
         // SAFETY: a checked desc and a descriptor handle of a live sampler
         // heap slot `0x70` created.
@@ -246,4 +281,28 @@ pub fn create_sampler(
         Err(_) => count!(SAMPLER_REFUSED),
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_samplers_of_surfaces_follow_the_players_bias() {
+        let surface = ConsoleSamplerDesc { filter_mag: 3, filter_min: 3, filter_mip: 2, max_lod: 13.0, comparison_func: NEVER, mip_lod_bias_secondary: -1.5, ..Default::default() };
+        let of = |desc, bias| {
+            let desc = with_the_players_bias(desc, bias);
+            (desc.mip_lod_bias, desc.mip_lod_bias_secondary)
+        };
+        assert_eq!(of(surface, LodBias::Titles), (0.0, -1.5));
+        assert_eq!(of(surface, LodBias::Softer), (0.0, -0.5));
+        assert_eq!([of(surface, LodBias::Levels(0.0)), of(surface, LodBias::Levels(-1.0))], [(0.0, 0.0), (-1.0, 0.0)]);
+        let others = [
+            ConsoleSamplerDesc { comparison_func: 4, ..surface },
+            ConsoleSamplerDesc { filter_mode: 1, ..surface },
+            ConsoleSamplerDesc { max_lod: 0.0, ..surface },
+            ConsoleSamplerDesc { filter_mag: 0, filter_min: 0, filter_mip: 1, ..surface },
+        ];
+        assert!(others.into_iter().all(|desc| of(desc, LodBias::Levels(-1.0)) == (0.0, -1.5)));
+    }
 }

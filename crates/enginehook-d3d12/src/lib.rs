@@ -84,6 +84,7 @@ pub mod frame;
 pub mod locks;
 pub mod machine;
 pub mod heap;
+pub mod leave_out;
 /// The object base a native device or list wrapper answers with: the COM
 /// prefix, the refcount, `QueryInterface`/`AddRef`/`Release`, and the table of
 /// `E_NOTIMPL` slots behind an unported method.

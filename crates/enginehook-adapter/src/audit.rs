@@ -198,6 +198,7 @@ pub fn audit_all(image: &[u8], observed: &ImageIdentity) -> Vec<Audit> {
         crate::sound_flags::audit(image, observed),
         crate::title_settings::audit(image, observed),
         crate::texture_detail::audit(image, observed),
+        crate::streets::audit(image, observed),
         crate::profile_override::audit(image, observed),
         crate::title_controls::audit(image, observed),
         crate::title_graphics_tab::audit(image, observed),

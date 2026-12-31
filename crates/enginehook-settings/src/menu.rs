@@ -5,6 +5,7 @@
 use crate::group::{Group, Page, State};
 use crate::hdr::HdrKnob;
 use crate::neural::NeuralKnob;
+use crate::speed::SpeedKnob;
 use crate::input::Key;
 use crate::knobs::KNOBS;
 use crate::menu_view::{self, Hit};
@@ -48,7 +49,18 @@ impl Tab {
     /// here plus its model, file and layout arms.
     pub const fn own_rows(self) -> &'static [Field] {
         match self {
-            Tab::Graphics => &[Field::Profile, Field::Preset, Field::TextureDetail],
+            Tab::Graphics => &[
+                Field::Profile,
+                Field::Preset,
+                Field::TextureDetail,
+                Field::Speed(SpeedKnob::TextureSharpness),
+                Field::Speed(SpeedKnob::DrivingTextures),
+                Field::Speed(SpeedKnob::People),
+                Field::Speed(SpeedKnob::Cars),
+                Field::Speed(SpeedKnob::CarDetail),
+                Field::Speed(SpeedKnob::WaterLight),
+                Field::Speed(SpeedKnob::FarShadows),
+            ],
             Tab::Advanced => &[],
             Tab::Display => &[
                 Field::FpsCap,

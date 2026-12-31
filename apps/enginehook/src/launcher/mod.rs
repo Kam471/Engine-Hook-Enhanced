@@ -90,7 +90,7 @@ pub(crate) fn run() -> Result<()> {
 pub(crate) fn controls_from_file(config: &enginehook_host::Config) {
     let file = config.data_dir.join(enginehook_host::layout::LAUNCHER_SETTINGS);
     let options = pads::PadFile::load(&file).map(|f| f.for_the_game()).unwrap_or_default();
-    for (key, value) in options.into_iter().filter(|(key, _)| key != pads::FULLSCREEN.key) {
+    for (key, value) in options {
         // SAFETY: the start of the program, before its threads.
         unsafe { std::env::set_var(key, value) };
     }

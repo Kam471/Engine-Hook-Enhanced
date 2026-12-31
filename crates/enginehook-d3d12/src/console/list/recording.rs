@@ -3,11 +3,15 @@ use super::*;
 /// Counts one draw about to be recorded on the list (see
 /// `ConsoleList::draws`): a plain load and store, no read-modify-write, on the
 /// list's recording thread. `false`: its masked pipeline is not there yet, and
-/// the slot returns without recording it ([`super::quad_mask::settle`]).
+/// the slot returns without recording it ([`super::quad_mask::settle`]); or
+/// the player leaves its pass out ([`crate::leave_out`]).
 #[inline]
 #[must_use]
 pub(super) fn count_draw(this: This) -> bool {
     if let Some(list) = this_ref(this) {
+        if crate::leave_out::any() && list.draw.left_out() {
+            return false;
+        }
         // A limited pipeline left bound, or a masked one not bound yet.
         if list.draw.unsettled() && !super::quad_mask::settle(this, list) {
             #[cfg(feature = "shader-capture")]
@@ -33,13 +37,18 @@ pub(super) fn count_limited_draw(this: This) {
 }
 
 /// Counts one recorded dispatch on the list (`ConsoleList::dispatches`),
-/// like [`count_draw`].
+/// like [`count_draw`]. `false`: the player leaves its pass out.
 #[inline]
-pub(super) fn count_dispatch(this: This) {
+#[must_use]
+pub(super) fn count_dispatch(this: This) -> bool {
     if let Some(list) = this_ref(this) {
+        if crate::leave_out::any() && list.draw.left_out() {
+            return false;
+        }
         let n = list.dispatches.load(std::sync::atomic::Ordering::Relaxed);
         list.dispatches.store(n.wrapping_add(1), std::sync::atomic::Ordering::Relaxed);
     }
+    true
 }
 
 /// The copy slots [`count_copy`] counts (index into `ConsoleList::copies`).

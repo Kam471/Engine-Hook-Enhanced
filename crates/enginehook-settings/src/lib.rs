@@ -32,6 +32,7 @@ pub mod model;
 pub mod nvidia;
 pub mod monitor;
 pub mod profiles;
+pub mod speed;
 pub mod texture_detail;
 pub mod untested;
 pub mod upscaling;

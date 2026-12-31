@@ -447,6 +447,12 @@ impl Prepared {
         self.answers.get(&key)
     }
 
+    /// How many pipelines the driver compiled while the title played and no walk has
+    /// asked it for since ([`Answer::MadeInPlay`]).
+    pub fn made_in_play(&self) -> usize {
+        self.answers.values().filter(|answer| **answer == Answer::MadeInPlay).count()
+    }
+
     pub fn len(&self) -> usize {
         self.answers.len()
     }

@@ -212,6 +212,9 @@ pub struct Missing {
     pub dlss: Option<&'static str>,
     pub rays: Option<&'static str>,
     pub generation: Option<&'static str>,
+    /// This start began without frame generation: its library is not loaded, and the
+    /// row counts from the next one.
+    pub generation_later: bool,
     pub reflex: Option<&'static str>,
     pub neural: Option<&'static str>,
     pub max_rays: Option<&'static str>,
@@ -225,6 +228,7 @@ pub fn set_missing(missing: Missing) {
 }
 
 /// What cannot run; nothing before the device is made.
+#[inline]
 pub fn missing() -> Missing {
     MISSING.get().copied().unwrap_or_default()
 }

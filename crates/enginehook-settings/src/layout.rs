@@ -58,6 +58,7 @@ pub fn value_text(settings: &Settings, field: Field) -> &'static str {
         Field::HdrOutput => switch(settings.hdr),
         Field::Hdr(knob) => knob.shown(settings.hdr_look.get(knob)),
         Field::Neural(knob) => knob.shown(settings.neural_look.get(knob)),
+        Field::Speed(knob) => settings.speed.choice(knob).1,
         Field::PerfOverlay => settings.perf_overlay.label(),
         Field::OverlayCorner => settings.overlay_corner.label(),
         Field::CounterSize => settings.counter_size.label(),
@@ -125,6 +126,7 @@ pub fn label_text(field: Field) -> &'static str {
         Field::HdrOutput => "HDR output",
         Field::Hdr(knob) => knob.label(),
         Field::Neural(knob) => knob.label(),
+        Field::Speed(knob) => knob.label(),
     }
 }
 
@@ -144,6 +146,7 @@ pub fn about_text(settings: &Settings, field: Field) -> &'static str {
         Field::Fsr4Model => t::F10_FSR4_MODEL_ABOUT.get(),
         Field::DlssModel => t::F10_DLSS_MODEL_ABOUT.get(),
         Field::RayReconstruction => t::F10_RAY_RECONSTRUCTION_ABOUT.get(),
+        Field::FrameGeneration if crate::nvidia::missing().generation_later => "The game was started with it off: begins at the next start.",
         Field::FrameGeneration => t::F10_FRAME_GENERATION_ABOUT.get(),
         Field::SharpHud => "Keeps prompts and HUD sharp in the extra frames.",
         Field::FrameMaker => t::F10_FRAME_MAKER_ABOUT.get(),
@@ -169,6 +172,7 @@ pub fn about_text(settings: &Settings, field: Field) -> &'static str {
         Field::HdrOutput => "HDR10 picture. Turn on HDR in Windows first, then restart.",
         Field::Hdr(knob) => knob.about(),
         Field::Neural(knob) => knob.about(),
+        Field::Speed(knob) => knob.about(),
     }
 }
 

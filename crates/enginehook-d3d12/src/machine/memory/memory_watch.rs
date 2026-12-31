@@ -635,6 +635,9 @@ impl Watch {
             if let Some(late) = self.late.line(now, LINE_MS) {
                 enginehook_contract::elog!(perf, info, "{late}");
             }
+            if let Some(held) = crate::streamline::holds::line() {
+                enginehook_contract::elog!(perf, info, "{held}");
+            }
             if let Some(holders) = HOLDERS.get() {
                 enginehook_contract::elog!(perf, info, "{}", holders_text(holders(), super::shared_ledger::pipelines()));
             }

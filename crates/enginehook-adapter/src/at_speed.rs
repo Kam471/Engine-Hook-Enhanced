@@ -7,7 +7,9 @@
 //! constrained, while still allowing real eviction requests through unchanged.
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+
+use enginehook_settings::hub;
+use enginehook_settings::speed::SpeedKnob;
 
 // cmp cl, dl; ja +3; mov eax, ecx; ret; cmp byte ptr [driving], 1
 const MAY: usize = 0x4FC_AB50;
@@ -24,18 +26,15 @@ const GAME: u8 = 0;
 const SOFT: u8 = 1;
 const FINE: u8 = 2;
 const FOLLOW: u8 = 3;
-static MENU: AtomicU8 = AtomicU8::new(SOFT);
 static HOOK: OnceLock<(usize, u8)> = OnceLock::new();
 
-pub fn sharper(value: Option<f64>) {
-    MENU.store(
-        match value {
-            Some(0.0) => GAME,
-            Some(_) => FINE,
-            None => SOFT,
-        },
-        Relaxed,
-    );
+/// The player's row; the title's own unless they chose another.
+fn chosen() -> u8 {
+    match hub::speed(SpeedKnob::DrivingTextures) {
+        2.0 => FINE,
+        1.0 => SOFT,
+        _ => GAME,
+    }
 }
 
 fn configured(value: Option<&str>) -> Option<u8> {
@@ -106,7 +105,7 @@ unsafe fn grade(state: usize, mode: u8, wanted: u8, now: u8, thing: usize, tight
 
 extern "system" fn becomes(wanted: u8, now: u8, thing: usize) -> u32 {
     let Some(&(state, mode)) = HOOK.get() else { return wanted.into() };
-    let mode = if mode == FOLLOW { MENU.load(Relaxed) } else { mode };
+    let mode = if mode == FOLLOW { chosen() } else { mode };
     // SAFETY: title calls the replacement with its own object and installed snapshot.
     unsafe { grade(state, mode, wanted, now, thing, || false) }.into()
 }
@@ -124,7 +123,7 @@ pub unsafe fn install(base: usize) {
         return;
     }
     let _ = HOOK.set((base + SPEED, mode));
-    tracing::info!("textures at speed: installed (ENGINEHOOK_TEXTURES_AT_SPEED=0 for stock)");
+    tracing::info!("textures at speed: installed, the F10 row says how (ENGINEHOOK_TEXTURES_AT_SPEED=0 for stock)");
 }
 
 #[cfg(test)]

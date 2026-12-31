@@ -29,6 +29,7 @@ use crate::file::{self, FileError, Unknown};
 use crate::first_start::Found;
 use crate::hdr::HDR_KNOBS;
 use crate::neural::NEURAL_KNOBS;
+use crate::speed::{SPEED_KNOBS, SpeedKnob};
 use crate::input::{self, Key};
 use crate::knobs::{self, KNOB_COUNT, KNOBS, Store, TitleRequest};
 use crate::menu::{Effect, Menu};
@@ -67,6 +68,9 @@ static NEURAL_RENDERING: AtomicBool = AtomicBool::new(false);
 static HDR_LOOK: [AtomicU16; HDR_KNOBS] = [const { AtomicU16::new(0) }; HDR_KNOBS];
 /// How strongly DLSS 5 works, by [`crate::neural::NeuralKnob`], in percent.
 static NEURAL_LOOK: [AtomicU16; NEURAL_KNOBS] = [const { AtomicU16::new(100) }; NEURAL_KNOBS];
+/// The numbers of [`crate::speed`], their bits; [`UNREAD`] until a file was read.
+static SPEED: [AtomicU32; SPEED_KNOBS] = [const { AtomicU32::new(UNREAD) }; SPEED_KNOBS];
+const UNREAD: u32 = u32::MAX;
 /// The first person view may be used (one relaxed load per view update).
 static FIRST_PERSON: AtomicBool = AtomicBool::new(false);
 /// The degrees the first person view sees across, 0 the title's own (one
@@ -172,6 +176,9 @@ impl Hub {
         let fov = if self.settings.first_person { self.settings.first_person_fov.degrees() } else { 0 };
         FIRST_PERSON_FOV.store(fov, Ordering::Release);
         TEXTURE_DETAIL.store(self.settings.texture_detail.percent(), Ordering::Release);
+        for knob in SpeedKnob::ALL {
+            SPEED[knob as usize].store(self.settings.speed.value(knob).to_bits(), Ordering::Release);
+        }
         WANTS_LEVELS.store(self.menu.open && self.menu.tab.has_groups(), Ordering::Release);
         let key = self.settings.frame_log_key.filter(|_| FRAME_LOG.get().is_some());
         FRAME_LOG_KEY.store(key.map_or(0, |number| input::vk::F1 - 1 + u32::from(number)), Ordering::Release);
@@ -270,12 +277,18 @@ pub fn first_start_due() -> bool {
 /// With a failed write the choice holds for this run and the next start
 /// decides again.
 pub fn first_start(monitor: Option<(u32, u32)>, found: Option<Found>) -> Option<(Settings, Option<FileError>)> {
+    first_start_on(monitor, found, None)
+}
+
+/// [`first_start`] for a card of `memory` bytes ([`Settings::fit`]).
+pub fn first_start_on(monitor: Option<(u32, u32)>, found: Option<Found>, memory: Option<u64>) -> Option<(Settings, Option<FileError>)> {
     with(|hub| {
         let due = hub.settings.undecided;
         if !due.any() {
             return None;
         }
         hub.settings.decide(monitor, found);
+        hub.settings.fit(due, memory);
         hub.told = hub.settings.clone();
         // Of no use to a player who chose the upscaler.
         hub.note = found.and_then(Found::note).filter(|_| due.has(Field::Upscaler));
@@ -368,10 +381,20 @@ pub fn frame_period_ns() -> Option<i64> {
     Some(period * shown)
 }
 
-/// Frames to generate to each of the title's, 0 for none.
+/// Frames to generate to each of the title's, 0 for none; also 0 in a start that
+/// began without them ([`crate::nvidia::Missing::generation_later`]).
 #[inline]
 pub fn generated_frames() -> u32 {
-    u32::from(GENERATED.load(Ordering::Relaxed))
+    if crate::nvidia::missing().generation_later { 0 } else { u32::from(GENERATED.load(Ordering::Relaxed)) }
+}
+
+/// The number of a row of [`crate::speed`] as it is now: one relaxed load.
+#[inline]
+pub fn speed(knob: SpeedKnob) -> f32 {
+    match SPEED[knob as usize].load(Ordering::Relaxed) {
+        UNREAD => knob.choices()[0].2,
+        bits => f32::from_bits(bits),
+    }
 }
 
 /// Whether the generated frames are told where the interface is.

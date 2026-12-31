@@ -136,6 +136,12 @@ impl PixelDraw {
         self.bound().map(|object| object.change_key).unwrap_or_default()
     }
 
+    /// Whether the player leaves out the pass the bound pipeline is of.
+    #[inline]
+    pub(super) fn left_out(&self) -> bool {
+        self.bound().is_some_and(|object| crate::leave_out::now(object.part))
+    }
+
     /// The bound pipeline's programs, for the hang report's trail.
     pub(super) fn programs(&self) -> crate::measure::gpu_trail::Programs {
         self.bound().map(|object| object.programs).unwrap_or_default()

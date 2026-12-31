@@ -131,15 +131,30 @@ pub fn begins(id: u64) {
     }
     if !host && !super::adaptive::before_input(number) && super::reflex_mode() != 0
         && crate::present::pacer::in_play()
+        && may_hold()
         && let (Some(reflex), Some(token)) = (REFLEX.get(), token(number))
     {
         enginehook_telemetry::timed!(REFLEX_SLEEPS);
         let since = Instant::now();
         // SAFETY: a live frame token.
         unsafe { (reflex.sleep)(token) };
-        crate::present::record::held(since.elapsed().as_micros() as u64);
+        let us = since.elapsed().as_micros() as u64;
+        super::holds::held(us);
+        crate::present::record::held(us);
     }
     mark(abi::SIMULATION_START, number);
+}
+
+/// Whether Reflex may hold this frame ([`super::holds`]); the driver hears of a
+/// change at once.
+fn may_hold() -> bool {
+    // (Frames are generated only with it.)
+    if super::wanted() > 0 {
+        return true;
+    }
+    let holds = super::holds::frame(crate::present::late::gpu_was_behind());
+    tell_reflex();
+    holds
 }
 
 /// Its simulation is over.

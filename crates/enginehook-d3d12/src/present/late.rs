@@ -105,6 +105,12 @@ pub(super) fn gpu_behind(behind: bool) {
     GPU_BEHIND.store(behind, Relaxed);
 }
 
+/// What the last present said of it.
+#[inline]
+pub(crate) fn gpu_was_behind() -> bool {
+    GPU_BEHIND.load(Relaxed)
+}
+
 /// Notes one presented frame of the title. The title presents from one thread.
 #[inline]
 pub(super) fn presented() {

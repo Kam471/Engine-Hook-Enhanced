@@ -28,6 +28,7 @@ pub(crate) mod adaptive;
 pub mod camera;
 pub mod dlss;
 pub mod generation;
+pub(crate) mod holds;
 pub mod inputs;
 mod ngx;
 pub mod numbers;
@@ -75,6 +76,7 @@ pub enum Maker {
     XeMfg,
 }
 const INTERPOSER: &str = "sl.interposer.dll";
+const GENERATOR: &str = "sl.dlss_g.dll";
 const PROJECT_ID: &CStr = c"6e0c1f52-5b0a-4c1e-9d63-2f1a7c9b4d10";
 const ENGINE_VERSION: &CStr = c"3.2";
 
@@ -139,6 +141,11 @@ static QUEUE: Mutex<Option<ID3D12CommandQueue>> = Mutex::new(None);
 /// The game's swap chain is Streamline's proxy.
 static CHAIN: AtomicBool = AtomicBool::new(false);
 
+/// This start is to generate frames ([`start`]).
+static GENERATE: AtomicBool = AtomicBool::new(false);
+/// It is not, and another one could.
+static LATER: AtomicBool = AtomicBool::new(false);
+
 /// Why each is not there, for its menu row; set once.
 static NO_REFLEX: OnceLock<&'static str> = OnceLock::new();
 static NO_DLSS: OnceLock<&'static str> = OnceLock::new();
@@ -152,6 +159,12 @@ pub fn no_dlss() -> Option<&'static str> {
 /// Why no frames can be generated ([`no_dlss`]).
 pub fn no_generation() -> Option<&'static str> {
     NO_GENERATION.get().copied()
+}
+
+/// Whether this start began without frame generation on a PC that has its files:
+/// the row counts from the next start.
+pub fn generation_later() -> bool {
+    LATER.load(Acquire)
 }
 
 /// Why Reflex cannot run ([`no_dlss`]).
@@ -257,7 +270,14 @@ fn lacks(dir: &Path, wanted: &[&str]) -> bool {
 /// Loads Streamline, before the title's device is made; `asked`: the settings
 /// file does not switch it off. What is not there is logged and left out. With
 /// `apart` the tool is told to make the interface apart from the scene.
-pub fn start(asked: bool, maker: Maker, apart: bool) {
+///
+/// `generate`: this start is to generate frames. Without it their library is not
+/// loaded at all: it takes the window's images over as soon as it is there, also
+/// while it makes none, and every frame goes that way
+/// (`ProgrammingGuideDLSS_G.md`). Streamline's own part still sees the presents,
+/// which it needs. The menu's row then counts from the next start
+/// ([`generation_later`]).
+pub fn start(asked: bool, maker: Maker, apart: bool, generate: bool) {
     if !crate::gpu_build::NVIDIA {
         return none(OTHER_CARD);
     }
@@ -268,7 +288,8 @@ pub fn start(asked: bool, maker: Maker, apart: bool) {
         tracing::info!("streamline: no {INTERPOSER} in the folder {FOLDER} beside the program: no DLSS, no frame generation, no Reflex");
         return none(NO_FILES);
     };
-    let tool = tool(&dir, maker);
+    GENERATE.store(generate, Release);
+    let tool = if generate { tool(&dir, maker) } else { None };
     let alone = tool.is_none_or(|tool| !dir.join(tool).exists());
     tracing::info!(chosen = ?maker, nvidia_alone = alone, "streamline: what makes the generated frames");
     adaptive::native(alone && std::env::var_os("EH_TEST_REFLEX_US").is_none());
@@ -375,7 +396,8 @@ fn load_and_init(dir: &Path) -> Result<(), String> {
     signature::verify(&path)?;
     let loaded = load(&path)?;
     let sl = SL.get_or_init(|| loaded);
-    let features = [abi::FEATURE_DLSS, abi::FEATURE_DLSS_G, abi::FEATURE_REFLEX, abi::FEATURE_PCL];
+    let all = [abi::FEATURE_DLSS, abi::FEATURE_REFLEX, abi::FEATURE_PCL, abi::FEATURE_DLSS_G];
+    let features = if GENERATE.load(Acquire) { &all[..] } else { &all[..3] };
     let dir = wide(dir);
     let paths = [dir.as_ptr()];
     let preferences = abi::Preferences {
@@ -554,9 +576,10 @@ pub fn attach(device: &ID3D12Device) {
         tracing::warn!(requirements = requirements(sl, feature), "streamline: {name} is not supported here: {} ({code}){hint}", abi::result_name(code));
         false
     };
+    let generate = GENERATE.load(Acquire);
     let [dlss, generation, reflex] = [
         supported(abi::FEATURE_DLSS, "DLSS"),
-        supported(abi::FEATURE_DLSS_G, "DLSS frame generation"),
+        generate && supported(abi::FEATURE_DLSS_G, "DLSS frame generation"),
         supported(abi::FEATURE_REFLEX, "Reflex"),
     ];
     // SAFETY: the native device.
@@ -595,6 +618,15 @@ pub fn attach(device: &ID3D12Device) {
     if dlss_ready() {
         rays::attach(device, folder().as_deref());
     }
+    if !generate {
+        tracing::info!("streamline: frame generation is off in this start: its library is not loaded, and the game's frames go to the screen without it");
+        if reflex_ready() && !lacks_generation() {
+            LATER.store(true, Release);
+        } else {
+            let _ = NO_GENERATION.set(NOT_HERE);
+        }
+        return versions(sl);
+    }
     // Frames are generated only with Reflex.
     fetch(&NO_GENERATION, generation && REFLEX.get().is_some(), "DLSS frame generation", || {
         let made = Generation {
@@ -609,6 +641,16 @@ pub fn attach(device: &ID3D12Device) {
         let _ = GENERATION.set(made);
         Ok(())
     });
+    versions(sl);
+}
+
+/// Whether NVIDIA's library that generates frames is not in the folder.
+fn lacks_generation() -> bool {
+    folder().is_none_or(|dir| !dir.join(GENERATOR).is_file())
+}
+
+/// Says what is ready, with its version.
+fn versions(sl: &Sl) {
     for (feature, name, there) in [
         (abi::FEATURE_DLSS, "DLSS", dlss_ready()),
         (abi::FEATURE_DLSS_G, "DLSS frame generation", GENERATION.get().is_some()),
@@ -751,7 +793,14 @@ fn token(number: u64) -> Option<*mut abi::FrameToken> {
 /// The driver's low latency mode; heard once per change.
 fn tell_reflex() {
     static TOLD: AtomicU32 = AtomicU32::new(u32::MAX);
-    let mode = reflex_mode();
+    static CHOSEN: AtomicU32 = AtomicU32::new(u32::MAX);
+    let chosen = reflex_mode();
+    // Frames are generated only with it: then it does not rest.
+    if CHOSEN.swap(chosen, Relaxed) != chosen || holds::rests() && wanted() > 0 {
+        holds::anew();
+    }
+    // It rests while the card is not the limit.
+    let mode = if holds::rests() { 0 } else { chosen };
     let Some(reflex) = REFLEX.get().filter(|_| TOLD.load(Relaxed) != mode) else { return };
     let options = abi::ReflexOptions {
         base: abi::BaseStructure::new(abi::REFLEX_OPTIONS, 1),
