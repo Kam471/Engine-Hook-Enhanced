@@ -1,4 +1,4 @@
-# Engine Hook Enhanced 3.4
+# Engine Hook Enhanced 3.3
 
 **This is a test version.** It moves the whole fork onto the newest original EngineHook (3.4.0) and keeps our own features. About 6,000 automatic tests pass, but when this was written nobody had played it yet. If 3.2 runs well for you, copy your saves before you try this one.
 
@@ -38,11 +38,11 @@ The first start prepares the shaders. That takes a while and happens once.
 
 ## Update from 3.2
 
-**Read this first: 3.4 gives the folders inside `data` new names. After its first start, 3.2 and older versions no longer start on that `data` folder.**
+**Read this first: 3.3 gives the folders inside `data` new names. After its first start, 3.2 and older versions no longer start on that `data` folder.**
 
 **To keep 3.2 as well (recommended):**
 
-1. Unpack 3.4 into a **new folder on the same drive** as the old one.
+1. Unpack 3.3 into a **new folder on the same drive** as the old one.
 2. Make a text file named `start-from.txt` beside the new `enginehook.exe`. Write the path of your old folder in it, for example `D:\Games\Engine-Hook-Enhanced-AVX2`.
 3. Close the old version, then start the new one. It copies your settings, keys and saves, and uses the converted game files without taking up the 190 GB again. The old folder is not changed. You choose the folder of your game once more, and the launcher gets NVIDIA's files again.
 
@@ -109,7 +109,7 @@ Each of these has its own switch under **Fixes**.
 
 **Also different**
 - One program for every graphics card. It accepts AMD cards too, but **we have not tested this fork on AMD**.
-- F9, the log and the README in the zip still say **Enhanced 3.3**. That is this version: it got the name 3.4 after it was built.
+- F9 and the log show **Enhanced 3.3**
 
 ### Still here from 3.2
 

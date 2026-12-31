@@ -295,7 +295,7 @@ injection does.
 
 ## On EngineHook 3.4.0 (31 December)
 
-Since 3.4 (31 December) the main branch is this fork on EngineHook's source of 3.4.0. Everything of ours is
+Since 3.3 (31 December) the main branch is this fork on EngineHook's source of 3.4.0. Everything of ours is
 kept but for what that version now has itself:
 
 - **One program for every card.** The build features `nvidia` and `amd` are gone. What is
