@@ -109,7 +109,7 @@ pub(super) const MAX_GROUPS_PER_DIMENSION: u32 = 65_535;
 /// 7680x4320, over the 65,535 D3D12 names. That the card runs them as the
 /// console does is what `the_card_runs_every_group_of_a_wide_dispatch` tests,
 /// to this count and on both queue kinds.
-pub(super) const MAX_WIDE_GROUPS: u32 = 1 << 20;
+pub(super) const MAX_WIDE_GROUPS: u32 = enginehook_decompiler::range::MAX_COMPUTE_GROUPS_XY;
 
 /// The D3D12 limit on `x * y * z` of a `DispatchMesh`.
 pub(super) const MAX_MESH_GROUPS: u64 = 1 << 22;

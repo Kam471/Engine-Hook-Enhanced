@@ -15,7 +15,7 @@ use windows::Win32::Graphics::Direct3D12::{
 
 // Same upper bound on total groups as the existing one-dimensional X path.
 pub(crate) const LIMIT: u32 = 65_535;
-pub(crate) const MAX: u32 = 1 << 20;
+pub(crate) const MAX: u32 = enginehook_decompiler::range::MAX_COMPUTE_GROUPS_XY;
 pub(crate) fn supports([x, y, z]: [u32; 3]) -> bool {
     x == 1 && z == 1 && (LIMIT + 1..=MAX).contains(&y)
 }
@@ -179,6 +179,12 @@ pub(crate) fn record_parts(
 }
 
 #[cfg(test)]
+#[path = "tall_address_tests.rs"]
+mod address;
+#[cfg(test)]
+pub(crate) use address::overlapping_y_program;
+
+#[cfg(test)]
 pub(crate) fn test_column(base: u32) -> Vec<u8> {
     use enginehook_decompiler::clean::{Sampler, check, text};
     use enginehook_decompiler::engine::{self, Samplers};
@@ -220,7 +226,7 @@ do Access({ on: { resource: r0 }, at: Bytes(at %6), what: Store { mask: 1, data:
 
 #[test]
 fn tall_dispatch_covers_the_last_group_at_each_boundary() {
-    for n in [65_536, 130_777, 131_070, 131_071, MAX] {
+    for n in [65_536, 130_777, 131_070, 131_071, 136_724, 140_559, 140_950, 327_676, MAX] {
         assert!(supports([1, n, 1]));
         let mut at = 0;
         for base in (0..n).step_by(LIMIT as usize) {

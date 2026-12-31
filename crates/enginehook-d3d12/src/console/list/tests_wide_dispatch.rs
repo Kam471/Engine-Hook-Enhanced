@@ -47,6 +47,7 @@ enum How {
     Direct,
     Indirect,
     Tall,
+    TwoRows,
 }
 
 struct Rig {
@@ -143,6 +144,7 @@ impl Rig {
             list.SetComputeRootSignature(&self.root);
             list.SetComputeRootUnorderedAccessView(0, seen.GetGPUVirtualAddress());
             match how {
+                How::TwoRows => list.Dispatch(1, 2, 1),
                 How::Tall => {
                     // The rig allocates by group count. Only the Y test uses four
                     // separate word stores per group instead of the X atomics.
@@ -205,6 +207,26 @@ fn tall_dispatch_preserves_the_truck_mission_ids() {
     check_column(crate::texture::gpu_detile::tests::warp_device());
 }
 
+#[test]
+fn tall_dispatch_reads_the_original_address_before_applying_the_y_offset() {
+    let device = crate::texture::gpu_detile::tests::warp_device();
+    let code = crate::pipeline::tall::overlapping_y_program();
+    let rig = Rig::with_program(device, &code, 1);
+    for kind in [D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_LIST_TYPE_COMPUTE] {
+        // Allocate the full legal range plus guard words. The erroneous add
+        // would write word 131072, also safely inside our test allocation.
+        let seen = rig.run(131_072 / 4, How::TwoRows, kind);
+        for (word, &value) in seen.iter().flatten().enumerate() {
+            let expected = match word {
+                131_071 => 65_535,
+                65_536 => 65_536,
+                _ => 0,
+            };
+            assert_eq!(value, expected, "word {word} on queue {}", kind.0);
+        }
+    }
+}
+
 enginehook_contract::test_card::card_test! {
     because "Confirm that the native driver preserves rebased group and global thread IDs";
     fn tall_dispatch_5070ti() {
@@ -215,7 +237,11 @@ enginehook_contract::test_card::card_test! {
 fn check_column(device: ID3D12Device) {
     use crate::pipeline::tall::{LIMIT, test_column};
     let mut rig = Rig::with_program(device, &test_column(0), 1);
-    for base in [LIMIT, 2 * LIMIT] {
+    // Include the reported heights from the player and the other airport report.
+    let heights = [
+        LIMIT, LIMIT + 1, 130_777, 2 * LIMIT, 2 * LIMIT + 1, 136_724, 140_559, 140_950, 5 * LIMIT + 1,
+    ];
+    for base in (LIMIT..*heights.iter().max().unwrap()).step_by(LIMIT as usize) {
         let code = test_column(base);
         // SAFETY: the root is held by the rig; the bytecode outlives the call.
         let state = unsafe {
@@ -236,7 +262,7 @@ fn check_column(device: ID3D12Device) {
         D3D12_COMMAND_LIST_TYPE_DIRECT,
         D3D12_COMMAND_LIST_TYPE_COMPUTE,
     ] {
-        for height in [LIMIT, LIMIT + 1, 130_777, 2 * LIMIT, 2 * LIMIT + 1] {
+        for height in heights {
             let result = rig.run(height, How::Tall, kind);
             for (i, word) in result.iter().flatten().enumerate() {
                 let expected = if i < (4 * height) as usize {

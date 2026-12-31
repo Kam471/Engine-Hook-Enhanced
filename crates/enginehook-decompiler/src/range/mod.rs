@@ -22,6 +22,10 @@ pub(crate) use number::Range;
 use crate::clean::{Clean, Op, Value};
 use made::{Ask, Ends};
 
+/// Logical limit for X and Y of a compute dispatch. The runtime may split
+/// the work into smaller physical dispatches after the program is read.
+pub const MAX_COMPUTE_GROUPS_XY: u32 = 1 << 20;
+
 /// How many operations in a row are followed back for a common step.
 const DEPTH: u32 = 8;
 
@@ -193,8 +197,28 @@ mod tests {
         let probe = b.make(Op::ShiftRight, Ty::U32, &[first, seven]);
         let low = b.make(Op::And, Ty::U32, &[group[0], half]);
         let p = b.finish();
-        assert_eq!(group.map(|v| top(&p, v)), [(1 << 20) - 1, 65_534, 65_534]);
+        assert_eq!(group.map(|v| top(&p, v)), [(1 << 20) - 1, (1 << 20) - 1, 65_534]);
         assert_eq!([ray, probe, low].map(|v| top(&p, v)), [(1 << 25) - 1, ((1 << 20) - 1) >> 2, 0xFFFF]);
+    }
+
+    #[test]
+    fn tall_column_bounds_preserve_global_y_but_keep_group_local_and_mesh_limits() {
+        let mut b = Build::new([1, 4, 1]);
+        let group = b.input(Input::GroupId(1), Ty::U32);
+        let global = b.input(Input::DispatchThread(1), Ty::U32);
+        let lane = b.input(Input::ThreadInGroup(1), Ty::U32);
+        let z = b.input(Input::DispatchThread(2), Ty::U32);
+        let bit = b.u32(16);
+        let upper = b.make(Op::ShiftRight, Ty::U32, &[group, bit]);
+        let mut p = b.finish();
+        assert_eq!(top(&p, upper), 15);
+        assert_eq!(top(&p, global), (1 << 22) - 1);
+        assert_eq!(top(&p, lane), 3);
+        assert_eq!(top(&p, z), 65_534);
+        p.stage = crate::clean::Stage::Mesh { threads: [1, 4, 1], vertices: 3, primitives: 1 };
+        assert_eq!(top(&p, group), 65_534);
+        assert_eq!(top(&p, global), 4 * 65_535 - 1);
+        assert_eq!(top(&p, upper), 0);
     }
 
     /// `x * 8 + x * 4` and its like are one product, and every number is one of
