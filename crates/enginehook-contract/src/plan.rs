@@ -106,6 +106,10 @@ pub struct TextureFlags {
     /// are made in on a card that refuses it (decoded at the create seam): the texels have
     /// another size, so no console bytes go in and none are read out.
     pub stand_in: bool,
+    /// The texture of a streamed slot (stated where the slot's plan is made):
+    /// only its slot's record and view name it, so it can be exchanged for a
+    /// copy elsewhere in the card's memory. It is placed among its own kind.
+    pub streamed: bool,
 }
 
 /// The UAV companions of a depth-stencil target the engine writes through

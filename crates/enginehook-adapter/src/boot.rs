@@ -80,6 +80,7 @@ pub fn install_memory(image_base: usize, observed: &ImageIdentity) -> Result<(),
         ]
     });
     enginehook_d3d12::machine::memory::ray_tracing_memory::name_waiting(crate::bvh_memory::waiting);
+    enginehook_d3d12::machine::memory::ray_tracing_memory::name_sizes(crate::bvh_memory::sizes_line);
     crate::no_pool::install(image_base, observed)
 }
 

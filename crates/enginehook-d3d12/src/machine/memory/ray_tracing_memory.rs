@@ -79,6 +79,19 @@ pub fn name_waiting(waiting: fn() -> Waiting) {
     let _ = WAITING.set(waiting);
 }
 
+static SIZES: OnceLock<fn() -> String> = OnceLock::new();
+
+/// Names who tells what the structures are by size and how they come and go,
+/// for a line of its own each minute; the first caller stays.
+pub fn name_sizes(sizes: fn() -> String) {
+    let _ = SIZES.set(sizes);
+}
+
+/// That line, when someone was named: its counts of what was made start again.
+pub(crate) fn sizes_line() -> Option<String> {
+    SIZES.get().map(|sizes| sizes())
+}
+
 /// Reads the figures: four short pool locks, that of the shared build blocks
 /// and the waiting structures'.
 pub(crate) fn read(allocator: &Allocator) {

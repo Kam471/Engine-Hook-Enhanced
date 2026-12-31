@@ -177,6 +177,35 @@ on the CPU until the load is proven done, so no engine queue waits for the disk.
 Content the engine drops stays in video memory for its next ask, up to 1 GiB, and the
 oldest goes first. The engine's own memory check does not count it as used.
 
+What the engine evicts gives back a hole inside a heap, not the heap: Windows gets a heap
+back only when nothing is left in it. So on a full card the process holds as much after an
+eviction as before. The engine's memory check is therefore told of room to load back what it
+evicted even when nothing is left under the budget: at most one 64 MiB block's worth at a
+time, and as far as the streamed content it held when the card filled. Without that room a
+change of scene on a full card ends with the coarsest content everywhere, and a script that
+waits for its content waits for ever: the engine drops the old scene and is never told that
+anything came free. Past its limit the engine is told of room for new heaps only while
+512 MiB are left under the budget: the heaps break up and the driver grows as it plays.
+
+That content is loaded back only as far as it fits now: three quarters of what Windows'
+budget leaves the streamed heaps beside everything else on the card, since heaps hold a
+quarter more than the content in them and more after a change of scene. What the engine held
+while a save loaded need not fit in play, when the render targets are made and the driver has
+grown. Half of what it held comes back whatever the card holds, so it is never without room.
+
+The textures of streamed slots lie in heap blocks of their own, and those are compacted in
+play on a full card: a texture at rest in a block at most half full is made again in a fuller
+block, its levels are copied GPU to GPU, and the slot's next block exchanges the two, as for a
+texture made shorter. A copy is kept only where it lands in a fuller block, so no heap is made
+for a move, and a move that fails leaves its texture where it is. The emptied blocks go back to
+Windows. Textures the title makes itself and geometry have no such exchange. The log's line
+`compaction` says once a minute what was moved.
+
+The log's line `card memory by kind` says once a minute how much of each kind of heap is held
+and how much of it is free inside, and how much streamed content the engine holds of what it
+held when the card filled and how much of that fits; `what the card writes` lists the render targets and other memory
+the card writes by shape, at the first of those lines, every fifth after and at a stop.
+
 A missing source is never replaced by zeros. Completion is never reported early.
 If a wait does not end, the cause is above it; making the wait time out is not a
 fix.

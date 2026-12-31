@@ -54,6 +54,34 @@ fn it_goes_down_at_once_and_up_after_a_calm_while() {
     assert!(rule.step(3500, 8 * GIB, used, 0));
 }
 
+/// The play log of a 10 GiB card the game fills: Windows moved 260 MiB out for
+/// a moment, 64 MiB of it stayed out, and the game never left the last 400 MiB
+/// under the ceiling again.
+#[test]
+fn under_pressure_that_lasts_it_comes_back_once_the_readings_agree() {
+    let mut rule = Rule::default();
+    let (used, budget) = (8500 * MIB, 8899 * MIB);
+    assert!(rule.step(0, budget, used, 0) && rule.tight, "the game fills the card");
+    assert!(rule.step(200, budget - 262 * MIB, used, 262 * MIB) && rule.now == 8637 * MIB);
+    // 64 MiB stay out: every reading asks for 198 MiB more.
+    let wanted = budget - 64 * MIB;
+    for ms in (400..5400).step_by(200) {
+        assert!(!rule.step(ms, wanted, used, 64 * MIB) && rule.tight, "{ms}");
+    }
+    assert!(rule.step(5400, wanted, used, 64 * MIB) && rule.now == wanted, "five seconds of the same answer");
+    assert!(!rule.step(5600, wanted, used, 64 * MIB));
+    // A reading in between that does not ask for more starts the wait again.
+    assert!(rule.step(5800, wanted - 200 * MIB, used, 264 * MIB));
+    assert!(!rule.step(6000, wanted, used, 64 * MIB));
+    assert!(!rule.step(8000, wanted - 190 * MIB, used, 254 * MIB), "ten MiB more is no more");
+    for ms in (8200..13200).step_by(200) {
+        assert!(!rule.step(ms, wanted, used, 64 * MIB), "{ms}");
+    }
+    assert!(rule.step(13200, wanted, used, 64 * MIB));
+    // More is taken at once, as before.
+    assert!(rule.step(13400, wanted - 64 * MIB, used, 128 * MIB) && rule.now == wanted - 64 * MIB);
+}
+
 #[test]
 fn a_ceiling_that_trembles_is_not_told_every_time() {
     let mut rule = Rule::default();

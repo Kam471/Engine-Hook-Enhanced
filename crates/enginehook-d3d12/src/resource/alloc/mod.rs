@@ -82,6 +82,7 @@ pub mod range;
 pub mod reserve;
 pub mod reserve_thread;
 mod rooms;
+pub(crate) mod streamed;
 mod structure_block;
 pub mod trace;
 
@@ -109,6 +110,7 @@ use enginehook_telemetry::counters;
 
 pub use build_blocks::BUILD_BLOCK_BYTES;
 pub use heaps::{Allocation, Allocator, AllocatorConfig, CategoryStats, HeapCategory, PlacedResource};
+pub use streamed::BlockUse;
 pub use structure_block::StructureRange;
 
 pub use crate::heap::HeapKind;

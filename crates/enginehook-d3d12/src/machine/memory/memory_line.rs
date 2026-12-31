@@ -84,6 +84,7 @@ pub(crate) fn category_name(category: HeapCategory) -> &'static str {
     match category {
         HeapCategory::Buffers => "buf",
         HeapCategory::Textures => "tex",
+        HeapCategory::Movable => "movable",
         HeapCategory::Written => "written",
         HeapCategory::RtDs => "rtds",
         HeapCategory::Msaa => "msaa",

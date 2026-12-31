@@ -10,9 +10,12 @@
 //! title's streaming limit follows it ([`budget`]), so textures nobody uses go
 //! first and nothing has to be moved.
 //!
-//! The ceiling goes down at once and comes back only after
-//! [`CALM_MS`] without pressure, so the limit does not swing. It changes no
-//! quality setting and no texture the title asks for.
+//! The ceiling goes down at once and comes back after [`CALM_MS`] without
+//! pressure, so the limit does not swing. Under pressure that lasts it comes
+//! back after [`STEADY_MS`] of readings that all ask for more: a card the game
+//! fills is under pressure for the whole session, and one low reading would
+//! otherwise be its limit until the end. It changes no quality setting and no
+//! texture the title asks for.
 //!
 //! Adapted from LarpSandwich Native's governor and residency reader
 //! (MochaMishu, GPL-3.0-or-later) as Tequila v1.0.0 has them. Theirs feeds that
@@ -50,6 +53,10 @@ const EVERY_MS: u64 = 200;
 const RETRY_MS: u64 = 30_000;
 /// How long there must be no pressure before the ceiling rises.
 const CALM_MS: u64 = 750;
+/// How long every reading must ask for more before the ceiling rises under
+/// pressure. The reading already leaves out what Windows moved out
+/// ([`ceiling`]), so it is the ceiling the pressure itself asks for.
+const STEADY_MS: u64 = 5_000;
 /// Memory Windows moved out: from here on the title gives back as much again,
 /// so that it finds a place on the card.
 const MOVED: u64 = 8 * MIB;
@@ -134,6 +141,8 @@ fn ceiling(card: u64, budget: u64, local: Local, back_most: u64) -> Option<u64> 
 struct Rule {
     now: u64,
     calm_since: Option<u64>,
+    /// Since when every reading asks for more than the ceiling, pressure or not.
+    more_since: Option<u64>,
     /// Memory was moved out, or little is left.
     tight: bool,
 }
@@ -145,17 +154,22 @@ impl Rule {
         if self.now == 0 || wanted + STEP <= self.now || (wanted < self.now && self.tight) {
             // Down at once.
             let changed = self.now != wanted;
-            (self.now, self.calm_since) = (wanted, None);
+            (self.now, self.calm_since, self.more_since) = (wanted, None, None);
             return changed;
         }
-        if self.tight || wanted < self.now + STEP {
+        if wanted < self.now + STEP {
+            (self.calm_since, self.more_since) = (None, None);
+            return false;
+        }
+        let steady = now_ms.saturating_sub(*self.more_since.get_or_insert(now_ms)) >= STEADY_MS;
+        if self.tight {
             self.calm_since = None;
+        }
+        let calm = !self.tight && now_ms.saturating_sub(*self.calm_since.get_or_insert(now_ms)) >= CALM_MS;
+        if !calm && !steady {
             return false;
         }
-        if now_ms.saturating_sub(*self.calm_since.get_or_insert(now_ms)) < CALM_MS {
-            return false;
-        }
-        (self.now, self.calm_since) = (wanted, None);
+        (self.now, self.calm_since, self.more_since) = (wanted, None, None);
         true
     }
 }

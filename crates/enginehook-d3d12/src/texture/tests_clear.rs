@@ -34,6 +34,7 @@ const NONE: TextureFlags = TextureFlags {
     copy_source: false,
     latest_readback: false,
     stand_in: false,
+    streamed: false,
 };
 
 fn colour() -> ClearValue {

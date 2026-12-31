@@ -43,4 +43,5 @@ pub(crate) fn bound_retained(owner: &DeviceOwner) {
     }
     publish_kept(owner);
     super::textures::given_up::post(owner);
+    super::textures::compact::tend(owner);
 }

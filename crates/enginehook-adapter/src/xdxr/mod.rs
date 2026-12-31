@@ -568,9 +568,14 @@ unsafe fn try_build(list: This, count: u32, descs: *const u8) -> Result<(), Refu
                 children
                     .refit(entry.source, entry.dest, &mut geometries[range])
                     .map_err(|refusal| plain(refusal).at(i, planned))?;
+                crate::bvh_memory::sizes::refitted();
                 continue;
             }
             let allow_update = planned.flags & enginehook_contract::accel::ACCEL_FLAG_ALLOW_UPDATE != 0;
+            crate::bvh_memory::sizes::built();
+            if allow_update {
+                crate::bvh_memory::built_for_refits(entry.dest);
+            }
             children
                 .built(owner.book(), entry.dest, planned.result, allow_update, &geometries[range.clone()], range.start, kept)
                 .map_err(|refusal| plain(refusal).at(i, planned))?;
@@ -723,6 +728,7 @@ fn try_copy(list: This, dest: u64, source: u64, mode: u32) -> Result<(), (Refusa
     capacity::copy(dest, source)?;
     // A top-level destination takes its source's content (`bvh_memory::held`).
     crate::bvh_memory::recorded_copy(dest, source).map_err(|refusal| (refusal, "-"))?;
+    crate::bvh_memory::sizes::copied();
     #[cfg(feature = "diagnostics")]
     crate::bvh_memory::note_built(list, dest);
     // So do the indices a refit of the copy reads (`static_indices`).

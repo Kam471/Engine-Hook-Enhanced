@@ -34,6 +34,7 @@ use enginehook_telemetry::{count, timed};
 use foldhash::fast::FixedState;
 
 use super::instances::List;
+use super::sizes::{Tally, Was};
 use super::{Answer, Covered, Needs, Node, PUBLISHED_TWICE, UNKNOWN_NODE, covering};
 
 /// A top-level build whose destination is no published top-level node.
@@ -61,6 +62,8 @@ struct Storage {
     size: u64,
     /// A streamed structure's prebuild answer, given when it was booked.
     answer: Option<Answer>,
+    /// Built so that the title can build it again in place.
+    refits: bool,
 }
 
 /// What a top-level node's memory holds once the lists recorded so far ran.
@@ -186,6 +189,8 @@ struct Inner {
     scan: Scan,
     /// The order of frees and written instance lists.
     order: u64,
+    /// The published nodes by size, for the memory line.
+    sizes: Tally,
 }
 
 /// `published GPU VA -> Key` of the node buffers this seam handed out, and
@@ -204,6 +209,7 @@ impl Nodes {
             written: Vec::new(),
             scan: Scan::new(),
             order: 0,
+            sizes: Tally::new(),
         }))
     }
 
@@ -229,8 +235,11 @@ impl Nodes {
                 };
                 inner.tops.insert(va, top).map(|_| ())
             }
-            Node::ArenaBase | Node::BottomLevel => inner.storage.insert(va, Storage { key, size, answer: None }).map(|_| ()),
+            Node::ArenaBase | Node::BottomLevel => {
+                inner.storage.insert(va, Storage { key, size, answer: None, refits: false }).map(|_| ())
+            }
         };
+        inner.sizes.made(node == Node::TopLevel, size);
         Ok(())
     }
 
@@ -247,9 +256,30 @@ impl Nodes {
 
     /// The streamed structure booked at `va` was sized by `answer`.
     pub(super) fn sized(&self, va: u64, answer: Answer) {
-        if let Some(storage) = self.lock().storage.get_mut(&va) {
-            storage.answer = Some(answer);
+        let mut inner = self.lock();
+        let Inner { storage, sizes, .. } = &mut *inner;
+        if let Some(storage) = storage.get_mut(&va)
+            && storage.answer.replace(answer).is_none()
+        {
+            sizes.streamed(storage.size);
         }
+    }
+
+    /// The structure at `va` was built so that the title can build it again
+    /// in place.
+    pub(super) fn refits(&self, va: u64) {
+        let mut inner = self.lock();
+        let Inner { storage, sizes, .. } = &mut *inner;
+        if let Some(storage) = storage.get_mut(&va)
+            && !std::mem::replace(&mut storage.refits, true)
+        {
+            sizes.refits(storage.size);
+        }
+    }
+
+    /// The memory line of the published nodes by size ([`super::sizes`]).
+    pub(super) fn sizes_line(&self) -> String {
+        self.lock().sizes.line(super::sizes::ops())
     }
 
     /// The answer the streamed structure at `va` was sized by.
@@ -263,11 +293,13 @@ impl Nodes {
         let mut inner = self.lock();
         let mut due = Vec::new();
         if let Some(top) = inner.tops.remove(&va) {
+            inner.sizes.gone(Was { top: true, size: top.size, ..Was::default() });
             due.push(top.key);
             inner.settle(&mut due);
             return Ok(due);
         }
         let storage = inner.storage.remove(&va).ok_or(UNKNOWN_NODE)?;
+        inner.sizes.gone(Was { top: false, size: storage.size, streamed: storage.answer.is_some(), refits: storage.refits });
         if inner.oldest_content().is_none() {
             due.push(storage.key);
             return Ok(due);

@@ -8,6 +8,11 @@
 //! and the slot's own thread exchanges the two ([`ResourceBook::made_shrinks`],
 //! [`ResourceBook::take_made`]). Whoever changes the slot takes the entry out
 //! first ([`ResourceBook::take_back`]) and by that ends the shrink wherever it is.
+//!
+//! A texture that gave up nothing is filed too, with no bytes: its slot is
+//! known then, so it can be made again elsewhere in the card's memory and
+//! exchanged the same way ([`ResourceBook::listed`], [`ResourceBook::choose_listed`]).
+//! Such an entry is not in the age list and no bound chooses it.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::Ordering::Relaxed;
@@ -48,6 +53,19 @@ pub struct GivenUp {
     /// Bytes given back when it is made shorter, and bytes the shorter one takes.
     pub bytes: u64,
     pub leaves: u64,
+}
+
+/// An entry nobody has chosen, as [`ResourceBook::listed`] copies it: enough
+/// to look at its texture and to choose it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Listed {
+    pub key: Key,
+    at: u64,
+    /// The first mip the slot names and the mips of its whole chain.
+    pub want: u32,
+    pub mips: u16,
+    /// Bytes it gives back when made shorter (0: it gave up nothing).
+    pub bytes: u64,
 }
 
 /// The shorter texture: its key and raw pointer (the engine's reference).
@@ -106,6 +124,8 @@ pub(super) struct Given {
     /// Oldest first.
     chosen: BTreeMap<u64, Key>,
     made: BTreeMap<u64, Key>,
+    /// Entries that gave up nothing.
+    placed: usize,
 }
 
 impl Given {
@@ -142,7 +162,9 @@ impl Given {
 
 impl Index {
     fn file(&mut self, key: Key, up: GivenUp) {
-        let at = self.age(Aged::GivenUp(key));
+        // What gave up nothing is held for nobody: no bound has it to choose.
+        let at = if up.bytes == 0 { self.stamp() } else { self.age(Aged::GivenUp(key)) };
+        self.given.placed += usize::from(up.bytes == 0);
         self.given.bytes += up.bytes;
         self.given.listed += up.bytes;
         self.given.textures.insert(key, Entry { up, at, phase: Phase::Listed });
@@ -150,6 +172,7 @@ impl Index {
 
     fn take(&mut self, key: Key) -> Option<Taken> {
         let e = self.given.textures.remove(&key)?;
+        self.given.placed -= usize::from(e.up.bytes == 0);
         self.given.bytes -= e.up.bytes;
         Some(match e.phase {
             Phase::Listed => {
@@ -201,6 +224,29 @@ impl<B: Backend> ResourceBook<B> {
         taken
     }
 
+    /// The entries nobody has chosen, those that gave up nothing too. A copy
+    /// under the index's lock: the caller looks at the textures without it.
+    pub fn listed(&self) -> Vec<Listed> {
+        let index = self.retained.lock();
+        let of = |(&key, e): (&Key, &Entry)| {
+            (e.phase == Phase::Listed).then_some(Listed { key, at: e.at, want: e.up.want, mips: e.up.plan.shape.mips, bytes: e.up.bytes })
+        };
+        index.given.textures.iter().filter_map(of).collect()
+    }
+
+    /// Chooses `listed` for a worker, as the bound does with the oldest. False:
+    /// its entry is gone or another one, or the replacements on their way
+    /// leave no room for its own.
+    pub fn choose_listed(&self, listed: &Listed) -> bool {
+        let mut index = self.retained.lock();
+        let stands = index.given.textures.get(&listed.key).is_some_and(|e| e.at == listed.at && e.phase == Phase::Listed);
+        if !stands || !index.given.choose(listed.key, false).1 {
+            return false;
+        }
+        index.order.remove(&listed.at);
+        true
+    }
+
     /// Whether a chosen texture waits for a worker.
     pub fn shrinks_waiting(&self) -> bool {
         !self.retained.lock().given.chosen.is_empty()
@@ -233,6 +279,22 @@ impl<B: Backend> ResourceBook<B> {
         }
         self.retained.publish(&index);
         stands && new.is_some()
+    }
+
+    /// The other end of [`Self::next_shrink`] for a worker that made nothing
+    /// and may try again: the entry is listed as it was, for the next choice.
+    /// False: the slot changed meanwhile, and the entry is gone.
+    pub fn put_back(&self, shrink: &Shrink) -> bool {
+        let mut index = self.retained.lock();
+        index.given.in_flight -= shrink.up.leaves;
+        let Some(e) = index.given.entry(shrink).filter(|e| e.phase == Phase::Making) else { return false };
+        e.phase = Phase::Listed;
+        if shrink.up.bytes != 0 {
+            index.given.listed += shrink.up.bytes;
+            index.order.insert(shrink.at, Aged::GivenUp(shrink.key));
+        }
+        self.retained.publish(&index);
+        true
     }
 
     /// Shorter textures waiting for their exchange (no lock).
@@ -272,6 +334,6 @@ impl<B: Backend> ResourceBook<B> {
     /// replacements on their way.
     pub fn given_up_len(&self) -> (usize, u64) {
         let index = self.retained.lock();
-        (index.given.textures.len(), index.given.in_flight)
+        (index.given.textures.len() - index.given.placed, index.given.in_flight)
     }
 }

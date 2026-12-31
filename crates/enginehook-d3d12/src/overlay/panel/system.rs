@@ -164,7 +164,7 @@ impl System {
         let system = memory_watch::system();
         let video = self.budget.as_ref().and_then(|budget| budget.read().ok()).unwrap_or_default();
         let held = Held {
-            textures: held::bytes(HeapCategory::Textures),
+            textures: held::bytes(HeapCategory::Textures) + held::bytes(HeapCategory::Movable),
             buffers: held::bytes(HeapCategory::Buffers),
             ray_tracing: held::bytes(HeapCategory::Accel) + held::bytes(HeapCategory::Build),
             targets: held::bytes(HeapCategory::Written) + held::bytes(HeapCategory::RtDs) + held::bytes(HeapCategory::Msaa),

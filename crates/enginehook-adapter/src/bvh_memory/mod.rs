@@ -33,6 +33,7 @@ mod install;
 mod instance_rows;
 pub mod instances;
 pub mod scene;
+pub(crate) mod sizes;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -240,6 +241,18 @@ pub(crate) fn top_level_line() -> String {
 /// The freed structures that still wait, for the memory report.
 pub(crate) fn waiting() -> enginehook_d3d12::machine::memory::memory_detail::Waiting {
     NODES.waiting()
+}
+
+/// The published structures by size and what was recorded since the last
+/// line, for the memory report ([`sizes`]).
+pub(crate) fn sizes_line() -> String {
+    NODES.sizes_line()
+}
+
+/// The structure at `va` was built so that the title can build it again in
+/// place ([`sizes`]).
+pub(crate) fn built_for_refits(va: u64) {
+    NODES.refits(va);
 }
 
 /// The bytes the title allocated for the structure at `va`. Refused by name

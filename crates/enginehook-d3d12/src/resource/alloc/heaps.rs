@@ -97,7 +97,7 @@ const BUILD_BLOCK_DIV: u64 = 2;
 const SMALL_TEXELS_MAX: u64 = 64 * 1024 * 8;
 
 const CLASSES: usize = 4;
-pub(crate) const CATEGORIES: usize = 7;
+pub(crate) const CATEGORIES: usize = 8;
 const SIZES: usize = 2;
 
 /// Which kinds of resource a heap holds, and with them how long they live
@@ -140,6 +140,9 @@ pub enum HeapCategory {
     /// about a second. Never chosen from a desc: the caller states it
     /// ([`Allocator::create_build_buffer`]).
     Build,
+    /// Sampled textures of streamed slots, which can be exchanged for a copy
+    /// ([`super::streamed`]): in blocks of their own, so nothing else keeps one.
+    Movable,
 }
 
 impl HeapCategory {
@@ -174,7 +177,7 @@ impl Default for AllocatorConfig {
     }
 }
 
-enum Kind {
+pub(super) enum Kind {
     Pooled(PoolAlloc, SizeClass),
     Dedicated,
     /// A dedicated GPU-written texture made with `CreateCommittedResource`
@@ -190,7 +193,7 @@ enum Kind {
 pub struct Allocation {
     class: HeapKind,
     category: HeapCategory,
-    kind: Kind,
+    pub(super) kind: Kind,
     /// The heap of a pooled or dedicated allocation; `None` for a committed
     /// one (its resource owns the memory and is released before `free`).
     heap: Option<ID3D12Heap>,
@@ -299,6 +302,7 @@ const CATEGORY_ORDER: [HeapCategory; CATEGORIES] = [
     HeapCategory::Msaa,
     HeapCategory::Accel,
     HeapCategory::Build,
+    HeapCategory::Movable,
 ];
 
 pub(crate) fn pool_index(class: HeapKind, category: HeapCategory, size: SizeClass) -> usize {
@@ -332,7 +336,7 @@ fn heap_alignment(category: HeapCategory) -> u64 {
 /// in the structure pools, 64 KiB elsewhere.
 pub(crate) fn min_align(class: HeapKind, category: HeapCategory, tight: bool) -> u64 {
     match category {
-        HeapCategory::Textures if class == HeapKind::Default => SMALL_PLACEMENT_ALIGN,
+        HeapCategory::Textures | HeapCategory::Movable if class == HeapKind::Default => SMALL_PLACEMENT_ALIGN,
         HeapCategory::Buffers if tight => TIGHT_BUFFER_ALIGN,
         HeapCategory::Accel => STRUCTURE_ALIGN,
         _ => PLACEMENT_ALIGN,
@@ -380,7 +384,7 @@ pub(crate) fn pool_block_bytes(block_bytes: u64, (class, category, size): (HeapK
 pub(crate) fn medium_max(block_bytes: u64, category: HeapCategory) -> u64 {
     match category {
         HeapCategory::Accel | HeapCategory::Build => block_bytes / ACCEL_REQUEST_DIV,
-        HeapCategory::Textures => block_bytes / TEXTURE_REQUEST_DIV,
+        HeapCategory::Textures | HeapCategory::Movable => block_bytes / TEXTURE_REQUEST_DIV,
         _ => block_bytes / MEDIUM_REQUEST_DIV,
     }
 }
@@ -442,7 +446,7 @@ pub(crate) fn not_zeroed(class: HeapKind, category: HeapCategory, backing: Backi
         Backing::Pooled => true,
         Backing::Dedicated => {
             class == HeapKind::Default
-                && matches!(category, HeapCategory::Textures | HeapCategory::RtDs | HeapCategory::Msaa)
+                && matches!(category, HeapCategory::Textures | HeapCategory::Movable | HeapCategory::RtDs | HeapCategory::Msaa)
         }
     };
     if skip { D3D12_HEAP_FLAG_CREATE_NOT_ZEROED } else { D3D12_HEAP_FLAG_NONE }
@@ -580,10 +584,7 @@ impl Allocator {
     /// Bytes free inside the default-memory sampled-texture blocks. Two pool
     /// locks for two reads: the memory reader, once a second.
     pub fn free_texture_bytes(&self) -> u64 {
-        [SizeClass::Small, SizeClass::Medium]
-            .map(|size| self.pool(pool_index(HeapKind::Default, HeapCategory::Textures, size)).free_bytes())
-            .iter()
-            .sum()
+        self.free_and_empty_bytes(HeapCategory::Textures).0 + self.free_and_empty_bytes(HeapCategory::Movable).0
     }
 
     /// Bytes free inside the default-memory blocks of `category`, and those of
@@ -649,7 +650,7 @@ impl Allocator {
         }
         match category {
             HeapCategory::Buffers | HeapCategory::Accel | HeapCategory::Build => HeapContents::Buffers,
-            HeapCategory::Textures => HeapContents::Textures,
+            HeapCategory::Textures | HeapCategory::Movable => HeapContents::Textures,
             HeapCategory::Written => HeapContents::Any,
             HeapCategory::RtDs => HeapContents::RenderTargets,
             HeapCategory::Msaa if self.tier2 => HeapContents::Any,
@@ -1063,6 +1064,7 @@ impl Allocator {
         layout: D3D12_BARRIER_LAYOUT,
         cast: Option<DXGI_FORMAT>,
         clear: Option<&D3D12_CLEAR_VALUE>,
+        movable: bool,
     ) -> Result<PlacedResource, Refusal> {
         let device = self.device10.as_ref().ok_or(ALLOC_PLACED_CREATE)?;
         if cast.is_some() && self.device12.is_none() {
@@ -1072,7 +1074,7 @@ impl Allocator {
             Some(format) => std::slice::from_ref(format),
             None => &[],
         };
-        let category = self.category_for(HeapKind::Default, desc)?;
+        let category = self.texture_category(desc, movable)?;
         self.place(HeapKind::Default, category, desc, Placement::Layout(layout, cast), |heap, offset, desc, out| {
             // The placed desc: its alignment is the one the range was sized for.
             let desc1 = desc1(desc);

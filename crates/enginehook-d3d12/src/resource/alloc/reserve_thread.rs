@@ -105,7 +105,7 @@ impl Drop for ReserveThread {
 fn hot(class: HeapKind, category: HeapCategory, size: SizeClass, tier2: bool, gpu_upload: bool) -> bool {
     match class {
         HeapKind::Default => match category {
-            HeapCategory::Textures | HeapCategory::Buffers | HeapCategory::Accel => true,
+            HeapCategory::Textures | HeapCategory::Movable | HeapCategory::Buffers | HeapCategory::Accel => true,
             HeapCategory::Build => size == SizeClass::Medium,
             HeapCategory::Written => tier2,
             HeapCategory::RtDs => !tier2,
@@ -371,24 +371,24 @@ mod tests {
 
     #[test]
     fn a_setup_pool_is_given_back_at_a_reset_and_never_pre_reserved() {
-        use HeapCategory::{Accel, Buffers, Build, Msaa, RtDs, Textures, Written};
+        use HeapCategory::{Accel, Buffers, Build, Movable, Msaa, RtDs, Textures, Written};
         assert!(setup_only(Msaa) && written(HeapKind::Default, Msaa));
         for size in [SizeClass::Small, SizeClass::Medium] {
             assert!(!hot(HeapKind::Default, Msaa, size, true, true) && !hot(HeapKind::Default, Msaa, size, false, true));
         }
-        for category in [Accel, Buffers, Build, RtDs, Textures, Written] {
+        for category in [Accel, Buffers, Build, Movable, RtDs, Textures, Written] {
             assert!(!setup_only(category), "it keeps its spare");
         }
     }
 
     #[test]
     fn a_frame_reset_gives_back_only_what_the_gpu_writes() {
-        use HeapCategory::{Accel, Buffers, Build, Msaa, RtDs, Textures, Written};
+        use HeapCategory::{Accel, Buffers, Build, Movable, Msaa, RtDs, Textures, Written};
         for category in [Written, RtDs, Msaa] {
             assert!(written(HeapKind::Default, category));
             assert!(!written(HeapKind::Upload, category));
         }
-        for category in [Accel, Buffers, Build, Textures] {
+        for category in [Accel, Buffers, Build, Movable, Textures] {
             assert!(!written(HeapKind::Default, category), "streaming keeps its reserve");
         }
     }

@@ -68,7 +68,7 @@ mod tests_views_release;
 pub use book::{COUNTERS as BOOK_COUNTERS, RETIRING, ResourceBook, STALE_KEY, ZERO_FENCE};
 pub use freed::{Freed, RECENT_FREES, RecentFrees};
 pub use readback::{ReadbackChild, ReadbackChildren};
-pub use given_up::{COUNTERS as GIVEN_UP_COUNTERS, GivenUp, Replacement, Shrink, Taken};
+pub use given_up::{COUNTERS as GIVEN_UP_COUNTERS, GivenUp, Listed, Replacement, Shrink, Taken};
 pub use retained::{COUNTERS as RETAINED_COUNTERS, Content};
 pub use views::{HELD_BOUND, VIEW_OF_VIEW, VIEW_SOURCE_EMPTY};
 pub use inspect::{Busy, Creator, EntryView, Hit, Measure, PURPOSES, Summary, Tally};

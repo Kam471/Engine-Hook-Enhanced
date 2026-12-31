@@ -91,6 +91,14 @@ impl Index {
         at
     }
 
+    /// A place in the order of ages for an entry that is not in the age list:
+    /// what tells it from a later entry of the same name.
+    pub(super) fn stamp(&mut self) -> u64 {
+        let at = self.next;
+        self.next += 1;
+        at
+    }
+
     fn insert(&mut self, content: Content, key: Key, bytes: u64) {
         let at = self.age(Aged::Dropped(content));
         self.kept.insert(content, Kept { key, bytes, at });

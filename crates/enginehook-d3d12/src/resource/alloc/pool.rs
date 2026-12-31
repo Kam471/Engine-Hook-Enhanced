@@ -155,6 +155,32 @@ impl<B> Pool<B> {
         (self.blocks() as u64 * self.block_bytes).saturating_sub(self.used)
     }
 
+    /// The bytes of each live block's largest free range, together: the room
+    /// a load finds without a new block, where [`Pool::free_bytes`] also counts
+    /// what is too broken up for one. Each is the bound the block is filed
+    /// under (bucket-exact), at most the block's free bytes. A walk over the
+    /// blocks: the memory reader, once a second, never an allocation.
+    pub fn largest_holes(&self) -> u64 {
+        self.slots
+            .iter()
+            .filter_map(|s| s.live.as_ref())
+            .map(|live| live.filed.min(self.block_bytes.saturating_sub(live.range.used())))
+            .sum()
+    }
+
+    /// Whether a block has a free range that may take `size` bytes (by its
+    /// filed bound: one may still be a little short).
+    pub fn has_room(&self, size: u64) -> bool {
+        self.by_room.first_at_least(size, &mut [0]) == 1
+    }
+
+    /// The bytes in use in the block `a` lies in; `None` for a block that is
+    /// gone or another one by now.
+    pub fn block_used(&self, a: &PoolAlloc) -> Option<u64> {
+        let slot = self.slots.get(a.block as usize).filter(|slot| slot.epoch == a.block_epoch)?;
+        slot.live.as_ref().map(|live| live.range.used())
+    }
+
     /// Empty blocks the pool holds now.
     pub fn empty_blocks(&self) -> u32 {
         self.empty

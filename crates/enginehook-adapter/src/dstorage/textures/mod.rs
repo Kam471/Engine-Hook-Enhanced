@@ -4,6 +4,7 @@
 pub mod ahead;
 pub mod block;
 pub(super) mod capture;
+pub mod compact;
 pub mod engine;
 pub mod finalise;
 pub mod given_up;

@@ -221,3 +221,94 @@ fn a_texture_gone_before_its_worker_came_leaves_no_entry() {
     assert!(!book.shrunk(&shrink, None));
     assert_eq!((book.given_up_bytes(), book.given_up_len()), (0, (0, 0)));
 }
+
+/// A texture that gave up nothing: its slot is filed for a move, no bytes are
+/// held for anybody, and no bound chooses it.
+#[test]
+fn what_gave_up_nothing_is_filed_but_no_bound_chooses_it() {
+    let book = book(100);
+    let (one, two) = (made(&book), made(&book));
+    assert_eq!(book.give_up(one, up(0, 40)), None);
+    book.give_up(two, up(30, 5));
+    assert_eq!((book.given_up_bytes(), book.given_up_len()), (30, (1, 0)), "it holds nothing for nobody");
+    assert_eq!(book.bound_retained(0).unwrap(), 0);
+    assert_eq!(chosen(&book).iter().map(|s| s.key).collect::<Vec<_>>(), [two], "the bound takes what gives bytes back");
+    assert_eq!(book.take_back(one), Some(Taken::Listed));
+    assert_eq!(book.take_back(one), None);
+    assert_eq!(book.given_up_len().0, 1, "the one with bytes is on its way");
+}
+
+#[test]
+fn a_listed_entry_is_chosen_by_name_and_goes_the_shrink_s_way() {
+    let book = book(100);
+    let (one, two, three) = (made(&book), made(&book), made(&book));
+    book.give_up(one, up(0, 40));
+    book.give_up(two, up(30, 5));
+    let mut listed = book.listed();
+    listed.sort_by_key(|l| l.bytes);
+    assert_eq!(listed.iter().map(|l| (l.key, l.bytes, l.want, l.mips)).collect::<Vec<_>>(), [(one, 0, 1, 7), (two, 30, 1, 7)]);
+    assert!(book.choose_listed(&listed[0]));
+    assert!(!book.choose_listed(&listed[0]), "once");
+    assert_eq!(book.listed().iter().map(|l| l.key).collect::<Vec<_>>(), [two], "a chosen one is not listed");
+    assert_eq!(book.given_up_len(), (1, 40));
+    // From here on it is a shrink like any other.
+    let shrink = book.next_shrink().unwrap();
+    assert_eq!((shrink.key, shrink.up.bytes), (one, 0));
+    let replacement = new(&book);
+    assert!(book.shrunk(&shrink, Some(replacement)));
+    assert_eq!(book.made_shrinks(8), [(shrink, replacement)]);
+    assert!(book.take_made(&shrink));
+    assert_eq!(book.given_up_len(), (1, 0));
+    // One with bytes leaves the age list with its choice: the bound does not choose it again.
+    assert!(book.choose_listed(&listed[1]));
+    assert_eq!(book.bound_retained(0).unwrap(), 0);
+    assert_eq!(chosen(&book).iter().map(|s| s.key).collect::<Vec<_>>(), [two]);
+    // An entry filed again is another one.
+    book.give_up(three, up(0, 10));
+    let old = book.listed()[0];
+    book.give_up(three, up(0, 10));
+    assert!(!book.choose_listed(&old));
+    assert!(book.choose_listed(&book.listed()[0]));
+}
+
+#[test]
+fn a_move_waits_for_the_room_of_the_replacements_on_their_way() {
+    let book = book(100);
+    let (one, two) = (made(&book), made(&book));
+    book.give_up(one, up(0, SHRINK_IN_FLIGHT));
+    book.give_up(two, up(0, 1));
+    let listed = book.listed();
+    let (large, small) = if listed[0].key == one { (listed[0], listed[1]) } else { (listed[1], listed[0]) };
+    assert!(book.choose_listed(&large));
+    assert!(!book.choose_listed(&small), "the room is taken");
+    assert_eq!(book.take_back(one), Some(Taken::Started));
+    assert!(book.choose_listed(&small));
+}
+
+#[test]
+fn a_worker_that_made_nothing_puts_the_entry_back_for_the_next_choice() {
+    let book = book(100);
+    let (one, two) = (made(&book), made(&book));
+    book.give_up(one, up(0, 40));
+    assert!(book.choose_listed(&book.listed()[0]));
+    let shrink = book.next_shrink().unwrap();
+    assert!(book.listed().is_empty());
+    assert!(book.put_back(&shrink));
+    assert_eq!(book.given_up_len(), (0, 0), "nothing is on its way");
+    let again = book.listed();
+    assert_eq!(again.iter().map(|l| l.key).collect::<Vec<_>>(), [one]);
+    assert!(book.choose_listed(&again[0]), "and it can be chosen again");
+    // The slot changed while the worker had it: nothing comes back.
+    let shrink = book.next_shrink().unwrap();
+    assert_eq!(book.take_back(one), Some(Taken::Started));
+    assert!(!book.put_back(&shrink));
+    assert_eq!((book.listed().len(), book.given_up_len()), (0, (0, 0)));
+    // One with bytes is back in the age list: the bound finds it.
+    book.give_up(two, up(30, 5));
+    assert_eq!(book.bound_retained(0).unwrap(), 0);
+    let shrink = book.next_shrink().unwrap();
+    assert!(book.put_back(&shrink));
+    assert_eq!((book.given_up_bytes(), book.given_up_len()), (30, (1, 0)));
+    assert_eq!(book.bound_retained(0).unwrap(), 0);
+    assert_eq!(chosen(&book).iter().map(|s| s.key).collect::<Vec<_>>(), [two]);
+}

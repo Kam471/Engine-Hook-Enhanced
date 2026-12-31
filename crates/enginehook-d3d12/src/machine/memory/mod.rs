@@ -2,6 +2,7 @@
 //! measuring build, and what is kept for a stop or a removal report.
 
 pub mod cold_targets;
+pub(crate) mod by_kind;
 pub(crate) mod governor;
 pub mod held;
 pub(crate) mod last_seconds;

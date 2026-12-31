@@ -193,7 +193,9 @@ pub(super) fn slot_layouts(record: &Record, desc: &[u8; 14]) -> Result<(engineho
 /// The construct's shell (see [`slot_plan`]). DirectStorage writes only
 /// subresources in `COMMON`; the slot
 /// texture is only sampled, and `COMMON` allows shader-resource access on
-/// the direct and compute queues.
+/// the direct and compute queues. Only the slot's record and view name its
+/// texture, so it can be exchanged for a copy (`streamed`): it is placed in
+/// the blocks of its own kind, which `compact` can empty.
 pub(super) fn shell_plan(record: &Record, swizzle: enginehook_contract::texture::Swizzle) -> Result<enginehook_contract::plan::TexturePlan, Refusal> {
     use crate::texture::decode::{bind, shape};
     if record.tag() != crate::texture::record::TAG_TEXTURE {
@@ -206,7 +208,7 @@ pub(super) fn shell_plan(record: &Record, swizzle: enginehook_contract::texture:
     Ok(enginehook_contract::plan::TexturePlan {
         shape: shape(record)?,
         format,
-        flags: enginehook_contract::plan::TextureFlags::default(),
+        flags: enginehook_contract::plan::TextureFlags { streamed: true, ..Default::default() },
         purpose: enginehook_contract::plan::Purpose::GpuOnly,
         decode: Decode::Detile { swizzle },
         cast: 0,

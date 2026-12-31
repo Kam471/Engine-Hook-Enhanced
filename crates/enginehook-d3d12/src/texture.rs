@@ -548,7 +548,7 @@ pub fn create_texture(allocator: &Arc<Allocator>, plan: &TexturePlan) -> Result<
     // The engine's optimized clear value for a render/depth target
     // ([`clear`]): the title's clears of it take the fast-clear path.
     let clear_value = clear::clear_value(plan, &desc);
-    let placed = allocator.create_placed_texture(&desc, rest, cast, clear_value.as_ref());
+    let placed = allocator.create_placed_texture(&desc, rest, cast, clear_value.as_ref(), plan.flags.streamed);
     let placed = placed
         .inspect_err(|r| error!(seam = "enginehook-d3d12/texture", why = r.name(), "placed texture refused"))?;
     if let Some(row) = clear::census(plan, clear_value.is_some()) {
@@ -605,7 +605,7 @@ fn create_companion(allocator: &Arc<Allocator>, plan: &TexturePlan, host: &mut H
     let place = |format: u32| {
         let desc = D3D12_RESOURCE_DESC { Format: DXGI_FORMAT(format as i32), Flags: UAV, ..base };
         allocator
-            .create_placed_texture(&desc, layout::companion_layout(plan), None, None)
+            .create_placed_texture(&desc, layout::companion_layout(plan), None, None, false)
             .inspect_err(|r| error!(seam = "enginehook-d3d12/texture", why = r.name(), format, "uav companion refused"))
     };
     let result = (|| {

@@ -105,7 +105,7 @@ fn held_at_start() -> bool {
 }
 
 /// Whether the title plays now: in the game, and no loading screen shows.
-pub(crate) fn in_play() -> bool {
+pub fn in_play() -> bool {
     held_at_start()
 }
 

@@ -454,7 +454,7 @@ fn a_dedicated_gpu_written_texture_can_be_committed_in_an_enhanced_layout() {
     let a = allocator();
     a.commit_targets(true);
     let desc = big_written_texture();
-    let t = a.create_placed_texture(&desc, D3D12_BARRIER_LAYOUT_RENDER_TARGET, None, None).unwrap();
+    let t = a.create_placed_texture(&desc, D3D12_BARRIER_LAYOUT_RENDER_TARGET, None, None, false).unwrap();
     assert!(t.allocation.is_committed());
     assert!(t.allocation.heap().is_none());
     assert_eq!(a.local_bytes(), t.allocation.size());

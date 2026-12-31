@@ -581,6 +581,8 @@ fn decode_inner(record: &Record, request: Option<&Request>, cpu_written: bool) -
         // Set only under the exposure pairs' statement (`super::latest`).
         latest_readback: false,
         stand_in: target != own,
+        // Only a streamed slot's texture is (`dstorage::textures::slot`).
+        streamed: false,
     };
     let (purpose, content, decode) = match request {
         Some(request) if matches!(request.window_role, WindowRole::Backing | WindowRole::CopiedBacking | WindowRole::GpuCopied) => {

@@ -25,16 +25,18 @@ use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 
-use enginehook_core::budget::GAUGE;
+use enginehook_core::budget::{GAUGE, LiveMark, content_fit};
 use windows::Win32::Foundation::LUID;
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
 
 use crate::resource::alloc::Allocator;
+use crate::resource::alloc::streamed::STREAMED;
 use crate::machine::card::{card_clocks, card_tuning};
 use crate::machine::card::card_windows::{self, Card, Window};
 use super::cold_targets;
+use super::held;
 use super::memory_line::gib;
 use super::os_memory::{self, Reading};
 use super::ray_tracing_memory;
@@ -46,6 +48,8 @@ use crate::residency::{Budget, VideoMemory};
 const READ_MS: u64 = 1_000;
 /// How often the line is written.
 pub const LINE_MS: u64 = 60_000;
+/// How often the streamed pools are read for the room in their holes.
+const HOLES_MS: u64 = 200;
 /// A cause is not named again sooner than this, however often it returns.
 const AGAIN_MS: u64 = 120_000;
 /// So many readings in a row (one a second) over the Windows video-memory
@@ -131,7 +135,7 @@ fn keep(video: &VideoMemory, now_ms: u64) {
 
 /// Whether the game held more of the card than Windows gives it, as last read.
 #[inline]
-pub(crate) fn over_budget() -> bool {
+pub fn over_budget() -> bool {
     LAST[1].load(Ordering::Relaxed) > LAST[0].load(Ordering::Relaxed)
 }
 
@@ -425,6 +429,17 @@ fn holders_text(mut held: Vec<(&'static str, usize)>, pipelines: u64) -> String 
     out
 }
 
+/// What the card writes, by shape: a walk of the book, which the crates above have.
+type Written = fn() -> Option<String>;
+static WRITTEN: OnceLock<Written> = OnceLock::new();
+/// The first of the minute's lines has it, and every one this many after.
+const WRITTEN_EVERY: u64 = 5;
+
+/// Names who tells what the card writes for the minute's lines; the first caller stays.
+pub fn name_written(written: Written) {
+    let _ = WRITTEN.set(written);
+}
+
 /// The reader's state, on the heap reserve thread.
 pub(crate) struct Watch {
     budget: Budget,
@@ -445,26 +460,21 @@ pub(crate) struct Watch {
     /// The same for a small card.
     next_small: u64,
     governor: Option<super::governor::Governor>,
+    /// The most streamed content the title held while the budget had room, for
+    /// the room it has to load back what it evicted, and when that is read next.
+    holes: LiveMark,
+    next_holes: u64,
+    /// The streamed content in use at the last reading, for the minute's line,
+    /// and what fits of it beside the rest of the card.
+    live: u64,
+    fit: u64,
+    /// The minute's lines written so far.
+    lines: u64,
 }
 
 /// Whether the game has `percent` of what Windows gives it, or more.
 fn filled(video: &VideoMemory, percent: u64) -> bool {
     video.local.budget != 0 && video.local.usage.saturating_mul(100) >= video.local.budget.saturating_mul(percent)
-}
-
-/// What the pools of a small card hold: the minute's line, one lock a pool.
-fn pools_text(allocator: &Allocator) -> String {
-    use super::memory_line::{category_name, class_name};
-    let (rows, own) = allocator.stats();
-    let mut text = String::from("card memory by pool, MiB held/used:");
-    for row in rows.iter().filter(|row| row.heap_bytes != 0) {
-        let (Some(class), Some(category)) = (row.class, row.category) else { continue };
-        let _ = write!(text, " {}.{} {}/{};", class_name(class), category_name(category), row.heap_bytes >> 20, row.used_bytes >> 20);
-    }
-    for (class, bytes) in own.iter().filter(|(_, bytes)| *bytes != 0) {
-        let _ = write!(text, " large.{} {};", class_name(*class), bytes >> 20);
-    }
-    text
 }
 
 impl Watch {
@@ -485,6 +495,11 @@ impl Watch {
             over: 0,
             next_groom: 0,
             next_small: 0,
+            holes: LiveMark::new(),
+            next_holes: 0,
+            live: 0,
+            fit: u64::MAX,
+            lines: 0,
         }
     }
 
@@ -499,6 +514,23 @@ impl Watch {
             if governor.tick(now, local) && let Some(allocator) = self.allocator.upgrade() {
                 allocator.give_back_written();
             }
+        }
+        if now >= self.next_holes && let Some(allocator) = self.allocator.upgrade() {
+            // What the title evicted is a hole in a heap, not a heap less: with
+            // nothing left under the budget it still loads it back into the holes.
+            // Read more often than the rest: a load into a hole shows nowhere else.
+            self.next_holes = now + HOLES_MS;
+            let holes = allocator.streamed_holes();
+            let heaps: u64 = STREAMED.iter().map(|&category| held::bytes(category)).sum();
+            self.live = heaps.saturating_sub(holes.free);
+            // Against what Windows gives, not the governor's ceiling: that one
+            // falls with every byte Windows moves out, and the title's content
+            // with it. Before the first reading nothing is known of the budget.
+            self.fit = match LAST[0].load(Ordering::Relaxed) {
+                0 => u64::MAX,
+                budget => content_fit(budget, GAUGE.used(), heaps),
+            };
+            GAUGE.publish_holes(self.holes.read(GAUGE.left(), holes.usable, self.live, self.fit));
         }
         if now < self.next_read {
             return;
@@ -590,7 +622,17 @@ impl Watch {
             });
             enginehook_contract::elog!(perf, info, "{}", line(&video, title, &system, flow.as_ref(), window_now()));
             enginehook_contract::elog!(perf, info, "{}", card_clocks::minute());
+            if let Some(allocator) = &allocator {
+                enginehook_contract::elog!(perf, info, "{}", super::by_kind::line(allocator, video.local.usage, super::by_kind::Streamed { live: self.live, mark: self.holes.mark(), most: self.holes.most(self.fit), room: GAUGE.holes() }));
+            }
+            if self.lines.is_multiple_of(WRITTEN_EVERY) && let Some(written) = WRITTEN.get().and_then(|written| written()) {
+                enginehook_contract::elog!(perf, info, "{written}");
+            }
+            self.lines += 1;
             enginehook_contract::elog!(perf, info, "{}", ray_tracing_memory::line());
+            if let Some(sizes) = ray_tracing_memory::sizes_line() {
+                enginehook_contract::elog!(perf, info, "{sizes}");
+            }
             if let Some(late) = self.late.line(now, LINE_MS) {
                 enginehook_contract::elog!(perf, info, "{late}");
             }
@@ -599,9 +641,6 @@ impl Watch {
             }
             if cold_targets::on() {
                 enginehook_contract::elog!(perf, info, "{}", super::target_use::cold_line());
-            }
-            if GAUGE.small_card() && let Some(allocator) = &allocator {
-                enginehook_contract::elog!(perf, info, "{}", pools_text(allocator));
             }
             self.before = disk.map(|disk| (disk, now));
             (self.readings, self.without_room) = (0, 0);

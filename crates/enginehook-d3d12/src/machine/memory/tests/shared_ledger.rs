@@ -155,3 +155,16 @@ fn the_drivers_card_memory_rises_under_what_was_made() {
     rows[Item::Pipelines as usize].made = 9;
     assert_eq!(ledger.step_card(1142 * MIB, 630 * MIB, &rows), [70 * MIB as i64, 0, 0, 0]);
 }
+
+#[test]
+fn the_card_s_memory_outside_the_heaps_names_what_it_can_and_how_the_rest_rose() {
+    const MIB: u64 = 1 << 20;
+    let named = [("descriptor arena", 122 * MIB), ("swap chain", 44 * MIB), ("query heaps", 0)];
+    let rises = [("only pipelines were made", 210 * MIB as i64), ("both were made", 1100 * MIB as i64), ("neither was made", -12 * MIB as i64)];
+    assert_eq!(
+        outside_words(1759 * MIB, &named, &rises, 8113),
+        "outside the heaps 1759 = descriptor arena 122, swap chain 44, query heaps 0, the driver and the rest 1593 \
+         (it rose 210 while only pipelines were made, 1100 while both were made, -12 while neither was made); 8113 pipelines"
+    );
+    assert!(outside_words(MIB, &named, &[], 0).contains("the driver and the rest 0 (it rose)"), "never wraps");
+}

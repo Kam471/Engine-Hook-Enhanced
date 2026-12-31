@@ -98,13 +98,13 @@ fn both_planes_copy_to_and_from_their_companions_on_the_debug_layer() {
         Arc::new(Allocator::new(device.clone(), &facts, AllocatorConfig { block_bytes: 16 << 20 }).unwrap())
     };
     let target = allocator
-        .create_placed_texture(&tex(DXGI_FORMAT_R32G8X24_TYPELESS, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL), D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE, None, None)
+        .create_placed_texture(&tex(DXGI_FORMAT_R32G8X24_TYPELESS, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL), D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE, None, None, false)
         .unwrap();
     let depth = allocator
-        .create_placed_texture(&tex(DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS), D3D12_BARRIER_LAYOUT_COMMON, None, None)
+        .create_placed_texture(&tex(DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS), D3D12_BARRIER_LAYOUT_COMMON, None, None, false)
         .unwrap();
     let stencil = allocator
-        .create_placed_texture(&tex(DXGI_FORMAT_R8_UINT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS), D3D12_BARRIER_LAYOUT_COMMON, None, None)
+        .create_placed_texture(&tex(DXGI_FORMAT_R8_UINT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS), D3D12_BARRIER_LAYOUT_COMMON, None, None, false)
         .unwrap();
     let (t, d, s) = (&target.resource, &depth.resource, &stencil.resource);
     let heap: ID3D12DescriptorHeap = unsafe {

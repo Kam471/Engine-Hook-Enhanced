@@ -31,6 +31,7 @@ use std::fmt::Write as _;
 use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 
+use enginehook_core::budget::MemoryUsage;
 use windows::Win32::Graphics::Direct3D::ID3DDestructionNotifier;
 use windows::Win32::Graphics::Direct3D12::{D3D12_DESCRIPTOR_HEAP_TYPE, ID3D12DescriptorHeap, ID3D12Device};
 use windows::core::Interface;
@@ -322,10 +323,40 @@ impl Rise {
 /// The unexplained part's change under each [`Rise`].
 static ROSE: [AtomicI64; RISES.len()] = [const { AtomicI64::new(0) }; RISES.len()];
 /// The same for the card's own memory outside our heaps: what the driver
-/// keeps there, less the items of [`card_items`]. Measuring build only.
+/// keeps there, less the items of [`card_items`].
 static CARD_ROSE: [AtomicI64; RISES.len()] = [const { AtomicI64::new(0) }; RISES.len()];
 /// Items that lie in the card's memory outside our allocator's heaps.
 const CARD: [Item; 3] = [Item::SwapChain, Item::VisibleHeaps, Item::QueryHeaps];
+
+/// The card's memory outside our allocator's heaps, for the minute's line:
+/// what has a name, the driver's part, and under what that part rose. `usage`
+/// is what Windows counts for the process on the card, `heaps` the bytes of
+/// the allocator's card heaps.
+///
+/// The driver's part is the largest and has no figure of its own: the code of
+/// the pipelines first of all, and the upscaler's working memory. What was
+/// made in the second it rose says which.
+pub(crate) fn outside_text(usage: u64, heaps: u64) -> String {
+    let arena = ("descriptor arena", TALLIES[Item::ArenaCard as usize].bytes.load(Ordering::Relaxed));
+    let named: Vec<(&str, u64)> = std::iter::once(arena).chain(card_items()).collect();
+    outside_words(usage.saturating_sub(heaps), &named, &driver_rises(), pipelines())
+}
+
+/// [`outside_text`] from its figures (pure: tested without a device).
+fn outside_words(outside: u64, named: &[(&str, u64)], rises: &[(&str, i64)], pipelines: u64) -> String {
+    let mib = |bytes: u64| bytes >> 20;
+    let mut out = format!("outside the heaps {} =", mib(outside));
+    for (name, bytes) in named {
+        let _ = write!(out, " {name} {},", mib(*bytes));
+    }
+    let known: u64 = named.iter().map(|(_, bytes)| bytes).sum();
+    let _ = write!(out, " the driver and the rest {} (it rose", mib(outside.saturating_sub(known)));
+    for (i, (when, bytes)) in rises.iter().enumerate() {
+        let _ = write!(out, "{} {} while {when}", if i == 0 { "" } else { "," }, bytes / (1 << 20));
+    }
+    let _ = write!(out, "); {pipelines} pipelines");
+    out
+}
 
 /// The named items of the card's memory outside our heaps, in bytes.
 pub(crate) fn card_items() -> [(&'static str, u64); CARD.len()] {
@@ -564,7 +595,11 @@ impl Ledger {
 
     /// One reading of the reserve thread; `windows` words the card's windows.
     pub(crate) fn read(&mut self, now_ms: u64, video: &VideoMemory, allocator: Option<&Allocator>, windows: impl FnOnce() -> String) {
-        let ours = allocator.map(|allocator| read_pools(allocator, video));
+        // Every card heap of ours, in every build: the allocator counts them as it makes them.
+        let ours = allocator.map(|allocator| {
+            read_pools(allocator, video);
+            MemoryUsage::local_bytes(allocator).saturating_sub(super::cold_targets::away_bytes()) + TALLIES[Item::ArenaCard as usize].bytes.load(Ordering::Relaxed)
+        });
         read_commands();
         let total = video.shared.usage;
         TOTAL.store(total, Ordering::Relaxed);
@@ -573,8 +608,7 @@ impl Ledger {
             kept.clone_from(&windows);
         }
         let rows = rows();
-        // The dedicated heaps are counted in a measuring build only.
-        if let Some(ours) = ours.filter(|_| enginehook_telemetry::enabled()) {
+        if let Some(ours) = ours {
             let rose = self.step_card(video.local.usage, ours, &rows);
             CARD_ROSE.iter().zip(rose).for_each(|(total, rose)| _ = total.fetch_add(rose, Ordering::Relaxed));
         }

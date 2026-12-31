@@ -45,6 +45,10 @@ pub struct Gauge {
     /// What Windows itself gives, when a governor holds `os_budget` under it
     /// ([`Gauge::publish_windows_budget`]); 0: not told.
     windows: AtomicU64,
+    /// The room for loads into holes ([`hole_room`]).
+    holes: AtomicU64,
+    /// [`Gauge::used`] when it was read.
+    used_at_holes: AtomicU64,
 }
 
 /// How often the OS is asked again without news of the budget
@@ -70,8 +74,19 @@ pub const CRITICAL: u64 = 90;
 /// What stays free under the OS budget when the title is over its limit and
 /// loads into free heap room ([`reuse_room`]): two 64 MiB texture blocks, one
 /// for a texture that fits no hole and one for a heap of another kind made
-/// in the same moment.
-pub const REUSE_KEEP: u64 = 128 << 20;
+/// in the same moment, and 384 MiB for what grows afterwards without the
+/// title holding a byte more.
+///
+/// Two play logs of a 10 GiB card. With the two blocks alone the title's heaps
+/// grew by 490 MiB in the minute after a change of scene and the process ended
+/// 100 MiB over Windows' budget. With 256 MiB the card filled at 8.5 of
+/// 8.7 GiB and stood at 9.1 half an hour later, with 450 to 650 MiB moved out
+/// by Windows: the heaps of the same streamed content had grown by 480 MiB, as
+/// the holes in them stopped fitting what was loaded, and the driver's memory
+/// by 210 MiB with the pipelines made in play. Content that is never loaded
+/// takes no heap that can break up. Past this the title still loads back what
+/// it held into the holes it leaves ([`hole_room`]).
+pub const REUSE_KEEP: u64 = 512 << 20;
 
 /// The room the title keeps past its limit, from the free bytes in the
 /// texture heaps and what the process holds: half of the smaller of the free
@@ -87,6 +102,115 @@ pub const REUSE_KEEP: u64 = 128 << 20;
 pub const fn reuse_room(os_budget: u64, used: u64, spare: u64) -> u64 {
     let left = os_budget.saturating_sub(used).saturating_sub(REUSE_KEEP);
     (if spare < left { spare } else { left }) / 2
+}
+
+/// The most the title is told of room for loads into holes ([`hole_room`]):
+/// a texture block's worth, which holds the largest streamed texture with its
+/// chain (4096 x 4096 at 8 bits a texel, 22 MiB) and a streamed resource of
+/// several textures beside it. The title asks every frame, so this bounds no
+/// rate of loading; it bounds what one admission may be.
+pub const HOLE_ROOM: u64 = 64 << 20;
+
+/// The room the title keeps for loading back what it evicted, whatever is
+/// left under the OS budget: half of `usable`, the bytes of the largest hole
+/// of each block of the streamed pools, at most [`HOLE_ROOM`], and never past
+/// `mark`, the most streamed content (`live` bytes) it held while the budget
+/// had room ([`LiveMark`]).
+///
+/// An eviction gives back a hole in a heap, not the heap. [`reuse_room`]
+/// counts holes only as far as there is room under the OS budget, for the
+/// load that fits none. When the process holds all of that budget, or the
+/// budget was lowered under what it holds, that room is nothing: the title
+/// evicts down to its coarsest content, the process holds as much as before,
+/// and nothing it dropped can come back. A script that waits for content then
+/// waits for ever. A load into a hole takes no byte of the card, so it needs
+/// no room under the budget. Half, and only the largest hole of a block,
+/// because a load needs one hole of its size.
+///
+/// The bound is the title's own content, not the heaps: what it holds less
+/// than its mark it has evicted, and that much it may load again. A load that
+/// fits no hole makes a heap, but it counts as content like any other, so the
+/// heaps grow by what holes cannot take of the evicted bytes and no more. (A
+/// bound on the heaps' growth ended this room for good after one block, with
+/// 1.3 GiB free inside them: an eviction does not make a heap smaller.)
+pub const fn hole_room(usable: u64, live: u64, mark: u64) -> u64 {
+    let back = mark.saturating_sub(live);
+    let half = usable / 2;
+    let room = if half < HOLE_ROOM { half } else { HOLE_ROOM };
+    if room < back { room } else { back }
+}
+
+/// The streamed content that fits on the card beside everything else: three
+/// quarters of what the OS budget leaves the streamed heaps. `used` is all the
+/// process holds, `heaps` the bytes of the streamed pools' heaps.
+///
+/// Three quarters, because the heaps are never full of content: in the play
+/// logs of a 10 GiB card they held a quarter more than the content in them at
+/// its most, and half more after a change of scene.
+///
+/// The rest of the card is not the title's to bound, and it moves: render
+/// targets made when the world starts, ray tracing structures, and the
+/// driver's memory, which rose by 160 MiB in seven minutes of play. A play log:
+/// the title held 2631 MiB of streamed content while the save loaded, with
+/// 5.7 GiB beside it; in play 6.3 GiB were beside it, the title loaded back to
+/// 2540 MiB, and the process stood 390 MiB over the budget for as long as the
+/// scene asked for that much, however many blocks were emptied meanwhile.
+pub const fn content_fit(os_budget: u64, used: u64, heaps: u64) -> u64 {
+    os_budget.saturating_sub(used.saturating_sub(heaps)) / 4 * 3
+}
+
+/// The most streamed content the title held while something was left under
+/// the OS budget: what [`hole_room`] lets it hold again, as far as it fits
+/// ([`content_fit`]). Kept by the one thread that reads the pools.
+///
+/// While the budget has room the title's content is its to hold, and the mark
+/// rises with it. With nothing left the mark stays: the card was full with
+/// that much, and the title may exchange it for other content of the same
+/// size, not for more. It never falls: what the title evicted it may load
+/// again when the card has the room.
+#[derive(Debug, Default)]
+pub struct LiveMark {
+    mark: u64,
+}
+
+impl LiveMark {
+    pub const fn new() -> Self {
+        Self { mark: 0 }
+    }
+
+    /// One reading of the streamed pools. `left` is what is left under the OS
+    /// budget ([`Gauge::left`]), `usable` the bytes of each block's largest
+    /// hole together, `live` the bytes in use in the pools' heaps, `fit` what
+    /// fits of them now ([`content_fit`]). Answers the room for
+    /// [`Gauge::publish_holes`].
+    pub fn read(&mut self, left: u64, usable: u64, live: u64, fit: u64) -> u64 {
+        // The first reading too: before it nothing is known of the card.
+        if (left > 0 || self.mark == 0) && live > self.mark {
+            self.mark = live;
+        }
+        hole_room(usable, live, self.most(fit))
+    }
+
+    /// The mark, for the log.
+    pub fn mark(&self) -> u64 {
+        self.mark
+    }
+
+    /// What the title may load back to when `fit` is what fits: the mark, less
+    /// where less fits, and never under half of it. Half stays whatever the
+    /// card holds: a title told of no room at all evicts down to its coarsest
+    /// content and a script that waits for content waits for ever, which is
+    /// worse than memory Windows moves out.
+    pub fn most(&self, fit: u64) -> u64 {
+        let least = self.mark / 2;
+        if fit > self.mark {
+            self.mark
+        } else if fit < least {
+            least
+        } else {
+            fit
+        }
+    }
 }
 
 /// The most dropped content that stays on any card ([`keep_bound`]). Replay
@@ -213,6 +337,8 @@ impl Gauge {
             kept: AtomicU64::new(0),
             small: AtomicBool::new(false),
             windows: AtomicU64::new(0),
+            holes: AtomicU64::new(0),
+            used_at_holes: AtomicU64::new(0),
         }
     }
 
@@ -312,6 +438,24 @@ impl Gauge {
         self.spare.load(Ordering::Relaxed)
     }
 
+    /// Publish the room for loads into holes ([`LiveMark::read`]), several
+    /// times a second: the title's loads into holes do not show in `used`.
+    pub fn publish_holes(&self, bytes: u64) {
+        self.used_at_holes.store(self.used(), Ordering::Relaxed);
+        self.holes.store(bytes, Ordering::Relaxed);
+    }
+
+    /// The room for loads into holes, as last published.
+    pub fn holes(&self) -> u64 {
+        self.holes.load(Ordering::Relaxed)
+    }
+
+    /// What is left under the OS budget past [`REUSE_KEEP`]: the room
+    /// [`reuse_room`] has for a load that fits no hole.
+    pub fn left(&self) -> u64 {
+        self.os_budget.load(Ordering::Relaxed).saturating_sub(self.used()).saturating_sub(REUSE_KEEP)
+    }
+
     /// Publish the bytes held of what the title let go of: dropped content and
     /// the levels a lowering left in its texture.
     pub fn publish_kept(&self, bytes: u64) {
@@ -358,6 +502,10 @@ impl Gauge {
     /// [`reuse_room`], so an eviction always gives something back. Up to the
     /// limit that room is the smaller of the two and changes nothing.
     ///
+    /// With nothing left under the OS budget that room is nothing, and the
+    /// title keeps [`hole_room`] instead: what it evicts it can load again
+    /// into the holes, without a byte more of the card.
+    ///
     /// What the title let go of and is still held does not count: it is given
     /// back when the title needs the room. That takes some frames for the levels
     /// of a lowered texture, so never more than [`keep_bound`] is left out, also
@@ -369,16 +517,11 @@ impl Gauge {
         let held = all.saturating_sub(kept).saturating_sub(spare);
         // Heaps made since the room was read took what no hole could.
         let grown = all.saturating_sub(self.used_at_spare.load(Ordering::Relaxed));
-        let spare = spare.saturating_sub(grown);
-        let mut room = reuse_room(self.os_budget.load(Ordering::Relaxed), all, spare);
-        // A governor's ceiling under what Windows gives can leave the title of
-        // a small card without any room for good. What loads into a hole takes
-        // no more memory: a little of that is still told, under the Windows
-        // budget (after EH-Refined).
-        if room == 0 && self.small_card() {
-            room = reuse_room(self.windows_budget(), all, spare).min(REUSE_KEEP);
-        }
-        held.min(self.budget().saturating_sub(room))
+        let room = reuse_room(self.os_budget.load(Ordering::Relaxed), all, spare.saturating_sub(grown));
+        // The same for the holes: a heap made since they were read took that room.
+        let grown = all.saturating_sub(self.used_at_holes.load(Ordering::Relaxed));
+        let holes = self.holes.load(Ordering::Relaxed).saturating_sub(grown);
+        held.min(self.budget().saturating_sub(if room > holes { room } else { holes }))
     }
 }
 
@@ -553,7 +696,9 @@ mod tests {
         assert_eq!(room(&g), room_before(&g));
         // Another program takes 1.9 GiB: over the limit, under the budget.
         g.publish_query(12 * GIB + 700 * MIB, 12 * GIB + 300 * MIB, 0);
-        assert_eq!((room_before(&g), room(&g)), (0, 136 * MIB));
+        assert_eq!((room_before(&g), room(&g)), (0, 0), "400 MiB under the budget is what is kept");
+        g.publish_query(13 * GIB, 12 * GIB + 300 * MIB, 0);
+        assert_eq!((room_before(&g), room(&g)), (0, 106 * MIB), "half of the 212 MiB left past it");
         // Then more than the process holds.
         g.publish_query(12 * GIB, 12 * GIB + 300 * MIB, 0);
         assert_eq!(room(&g), 0);
@@ -619,6 +764,129 @@ mod tests {
             assert!(after <= budget, "used {used}");
             used += 100 * MIB;
         }
+    }
+
+    /// The play log of a 10 GiB card: Windows moved memory out, the budget the
+    /// title is told went to 8637 MiB with 8500 held, and 0.86 GiB of what the
+    /// title had dropped was free inside the texture heaps.
+    #[test]
+    fn with_nothing_left_under_the_budget_the_holes_are_still_room() {
+        let g = Gauge::new();
+        g.publish_query(8637 * MIB, 8500 * MIB, 6000 * MIB);
+        g.publish_spare(880 * MIB);
+        assert_eq!((g.left(), room(&g)), (0, 0), "what the title was told: nothing it dropped comes back");
+        g.publish_holes(HOLE_ROOM);
+        assert_eq!(room(&g), HOLE_ROOM);
+        assert_eq!(g.used(), 8500 * MIB, "the reserve still sees what is held");
+        // A load that fit no hole made a heap: that was the room.
+        g.publish_heap(6000 * MIB + 16 * MIB);
+        assert_eq!(room(&g), HOLE_ROOM - 16 * MIB);
+        g.publish_heap(6064 * MIB);
+        assert_eq!(room(&g), 0);
+        // Where the budget has more room than that, it is the room as before.
+        g.publish_query(9400 * MIB, 8500 * MIB, 6064 * MIB);
+        g.publish_spare(880 * MIB);
+        g.publish_holes(HOLE_ROOM);
+        assert_eq!(room(&g), room_before_holes(&g));
+        assert!(room(&g) > HOLE_ROOM);
+    }
+
+    /// The room without the holes: [`reuse_room`] alone.
+    fn room_before_holes(g: &Gauge) -> u64 {
+        let other = Gauge::new();
+        other.publish_query(g.os_budget.load(Ordering::Relaxed), g.used(), 0);
+        other.publish_spare(g.spare());
+        room(&other)
+    }
+
+    #[test]
+    fn the_room_in_the_holes_is_half_of_them_up_to_a_block() {
+        let (live, mark) = (2 * GIB, 2 * GIB + GIB / 2);
+        assert_eq!(hole_room(0, live, mark), 0);
+        assert_eq!(hole_room(10 * MIB, live, mark), 5 * MIB);
+        assert_eq!(hole_room(GIB, live, mark), HOLE_ROOM);
+        // Up to what the title held, and no further.
+        assert_eq!(hole_room(GIB, mark - 24 * MIB, mark), 24 * MIB);
+        assert_eq!(hole_room(GIB, mark, mark), 0);
+        assert_eq!(hole_room(GIB, mark + GIB, mark), 0, "never wraps");
+        assert_eq!(hole_room(GIB, live, u64::MAX), HOLE_ROOM);
+    }
+
+    /// The play log of a freeze: with nothing left under the budget the title
+    /// evicted 1.1 GiB for a new scene, its heaps stayed as large, and it was
+    /// told of no room for a minute while a script waited for its content.
+    #[test]
+    fn what_the_title_evicted_it_may_load_again_however_full_the_card() {
+        let mut mark = LiveMark::new();
+        let usable = GIB;
+        // The world loads while the budget has room: the mark follows.
+        for live in [GIB, 2 * GIB, 2 * GIB + 500 * MIB] {
+            mark.read(MIB, usable, live, u64::MAX);
+        }
+        assert_eq!(mark.mark(), 2 * GIB + 500 * MIB);
+        // The card is full: nothing more than that.
+        assert_eq!(mark.read(0, usable, 2 * GIB + 500 * MIB, u64::MAX), 0);
+        assert_eq!(mark.read(0, usable, 2 * GIB + 540 * MIB, u64::MAX), 0);
+        assert_eq!(mark.mark(), 2 * GIB + 500 * MIB, "with nothing left the mark stays");
+        // The scene changes: 1.1 GiB go, and come back a block at a time.
+        let mut live = GIB + 400 * MIB;
+        let mut asks = 0;
+        while mark.read(0, usable, live, u64::MAX) > 0 {
+            live += mark.read(0, usable, live, u64::MAX);
+            asks += 1;
+        }
+        assert_eq!(live, 2 * GIB + 500 * MIB, "all of it");
+        assert!(asks < 30, "{asks}");
+        // Nor does the mark fall while the budget has room again.
+        assert_eq!(mark.read(GIB, usable, GIB, u64::MAX), HOLE_ROOM);
+        assert_eq!(mark.mark(), 2 * GIB + 500 * MIB);
+    }
+
+    /// The play log of a 10 GiB card: 9042 MiB from Windows; while the save
+    /// loaded the title held 2631 MiB of streamed content, and in play 6273 MiB
+    /// were on the card beside the streamed heaps.
+    #[test]
+    fn the_title_loads_back_what_fits_beside_the_rest_of_the_card() {
+        let (os, beside, heaps) = (9042 * MIB, 6273 * MIB, 3155 * MIB);
+        let fit = content_fit(os, beside + heaps, heaps);
+        assert_eq!(fit, (9042 - 6273) * MIB / 4 * 3, "three quarters of what the budget leaves the streamed heaps");
+        assert_eq!(content_fit(os, beside + 2 * heaps, 2 * heaps), fit, "however large the heaps are");
+        assert_eq!(content_fit(os, os + heaps + GIB, heaps), 0, "never wraps");
+        let mut mark = LiveMark::new();
+        mark.read(MIB, GIB, 2631 * MIB, u64::MAX);
+        // The scene asks for all of it again: it comes back as far as it fits.
+        let mut live = 1651 * MIB;
+        while mark.read(0, GIB, live, fit) > 0 {
+            live += mark.read(0, GIB, live, fit);
+        }
+        assert_eq!(live, fit);
+        assert_eq!(mark.mark(), 2631 * MIB, "the mark stays for a card with more room");
+        // The render targets are made smaller: more fits, up to the mark.
+        assert_eq!(mark.read(0, GIB, live, fit + 24 * MIB), 24 * MIB);
+        assert_eq!(mark.read(0, GIB, 2631 * MIB, 3 * GIB), 0);
+    }
+
+    #[test]
+    fn half_of_what_the_title_held_comes_back_whatever_the_card_holds() {
+        let mut mark = LiveMark::new();
+        mark.read(MIB, GIB, 2 * GIB, u64::MAX);
+        // Another program took the card: nothing fits.
+        assert_eq!(mark.most(0), GIB);
+        assert_eq!(mark.read(0, GIB, GIB - 10 * MIB, 0), 10 * MIB);
+        assert_eq!(mark.read(0, GIB, GIB, 0), 0);
+        assert_eq!((mark.most(GIB + MIB), mark.most(3 * GIB)), (GIB + MIB, 2 * GIB));
+    }
+
+    #[test]
+    fn the_first_reading_is_the_mark_whatever_is_left() {
+        let mut mark = LiveMark::new();
+        assert_eq!(mark.read(0, GIB, 300 * MIB, u64::MAX), 0);
+        assert_eq!(mark.mark(), 300 * MIB);
+        assert_eq!(mark.read(0, GIB, 250 * MIB, u64::MAX), 50 * MIB);
+        mark.read(0, GIB, 400 * MIB, u64::MAX);
+        assert_eq!(mark.mark(), 300 * MIB, "nothing left: it stays");
+        mark.read(1, GIB, 400 * MIB, u64::MAX);
+        assert_eq!(mark.mark(), 400 * MIB);
     }
 
     #[test]
@@ -691,28 +959,19 @@ mod tests {
         assert!(!Gauge::new().filled(0), "nothing read yet");
     }
 
-    /// Under a governor's ceiling the title keeps a little of its holes, and
-    /// never more than Windows gives.
+    /// The holes are room for a small card too, and one no governor takes away.
     #[test]
-    fn a_ceiling_leaves_a_small_card_its_holes() {
+    fn a_small_card_loads_back_into_its_holes_under_a_governor_s_ceiling() {
         let os = 7 * GIB;
-        for under in [220 * MIB, 512 * MIB, GIB] {
-            for spare in [0, 5 * MIB, 100 * MIB, 384 * MIB, 3 * GIB] {
-                let mut used = os - under;
-                while used <= os + GIB {
-                    let g = Gauge::new();
-                    g.set_small_card(true);
-                    g.publish_query(os - under, used, used);
-                    g.publish_spare(spare);
-                    let ceiling = room(&g);
-                    g.publish_windows_budget(os);
-                    let now = room(&g);
-                    assert!(now >= ceiling && now <= REUSE_KEEP.max(ceiling) && now <= spare, "under {under} used {used} spare {spare}");
-                    assert!(now == 0 || used + now + REUSE_KEEP <= os, "under {under} used {used} spare {spare}");
-                    used += 20 * MIB;
-                }
-            }
-        }
+        let g = Gauge::new();
+        g.set_small_card(true);
+        g.publish_windows_budget(os);
+        g.publish_query(os - 256 * MIB, os - 300 * MIB, 0);
+        g.publish_spare(384 * MIB);
+        assert_eq!((g.left(), room(&g)), (0, 0));
+        g.publish_holes(HOLE_ROOM);
+        assert_eq!(room(&g), HOLE_ROOM);
+        assert!(g.critical(), "and it is full all the same");
     }
 
     #[test]

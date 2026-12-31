@@ -30,7 +30,7 @@ fn plan() -> TexturePlan {
     TexturePlan {
         shape: TextureShape { dimension: Dimension::Texture2D, width: 256, height: 256, depth_or_array: 1, mips: MIPS as u16, samples: 1 },
         format: 28,
-        flags: TextureFlags::default(),
+        flags: TextureFlags { streamed: STREAMED.get(), ..TextureFlags::default() },
         purpose: Purpose::GpuOnly,
         decode: Decode::Detile { swizzle: Swizzle::SW_4KB_S },
         cast: 0,
@@ -40,6 +40,8 @@ fn plan() -> TexturePlan {
 }
 
 thread_local! {
+    /// Whether the test's textures are a streamed slot's, as in play (`slot::shell_plan`).
+    static STREAMED: Cell<bool> = const { Cell::new(false) };
     /// The page locks held now, and every one ever taken.
     static HELD: Cell<usize> = const { Cell::new(0) };
     static TAKEN: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
@@ -590,3 +592,5 @@ fn a_block_exchanges_no_more_than_its_share() {
 
 #[path = "tests_overtaken.rs"]
 mod overtaken;
+#[path = "tests_move.rs"]
+mod moves;

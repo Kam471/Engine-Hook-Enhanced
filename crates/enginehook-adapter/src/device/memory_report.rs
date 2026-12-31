@@ -366,6 +366,12 @@ fn report(addresses: &[(&str, u64)], out: &mut String) {
     if fault.is_some() {
         let _ = writeln!(out, "top-level structures at frame {}: {}", book.freed().frame(), crate::bvh_memory::top_level_line());
     }
+    match super::written_shapes::at_stop() {
+        Some(line) => {
+            let _ = writeln!(out, "{line}");
+        }
+        None => busy(out, "what the card writes"),
+    }
     match book.try_creators(measure, CREATORS_MOST) {
         Ok(creators) => {
             let _ = writeln!(out, "live entries by creator (largest {CREATORS_MOST}):");

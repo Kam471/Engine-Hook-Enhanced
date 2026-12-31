@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 
 use enginehook_contract::refusal::Refusal;
-use enginehook_core::budget::{Gauge, Room, SPARE_MOST, engine_budget};
+use enginehook_core::budget::{Gauge, HOLE_ROOM, LiveMark, Room, SPARE_MOST, content_fit, engine_budget};
 
 use super::pool::{self, BlockSource, Pool, PoolAlloc};
 
@@ -50,6 +50,9 @@ struct Card {
     /// Memory the title's check does not see.
     outside: u64,
     gauge: Gauge,
+    /// The most the title held while the budget had room, for the room to load
+    /// back what it evicted; `None`: the title is told as before that room existed.
+    holes: Option<LiveMark>,
     blocks: Blocks,
     pool: crate::locks::NativeMutex<Pool<()>>,
     textures: Vec<PoolAlloc>,
@@ -68,6 +71,7 @@ impl Card {
             os_budget,
             outside: 0,
             gauge: Gauge::new(),
+            holes: None,
             blocks: Blocks::default(),
             pool: crate::locks::NativeMutex::new(&crate::locks::HEAP_POOL, Pool::new(BLOCK, UNIT, BLOCK / 4)),
             textures: Vec::new(),
@@ -95,6 +99,16 @@ impl Card {
         self.pool.lock().unwrap().free_bytes()
     }
 
+    /// The content in the blocks.
+    fn live(&self) -> u64 {
+        self.blocks.live.get() * BLOCK - self.free_room()
+    }
+
+    /// What fits of it beside the memory outside.
+    fn fit(&self) -> u64 {
+        content_fit(self.os_budget, self.used(), self.blocks.live.get() * BLOCK)
+    }
+
     fn place(&mut self, size: u64) {
         let (a, ()) = pool::alloc(&self.pool, &self.blocks, size, UNIT).expect("a texture's place");
         self.textures.push(a);
@@ -114,6 +128,14 @@ impl Card {
         self.gauge.publish_query(self.os_budget, self.used(), 0);
         if self.frame % SECOND == 0 {
             self.gauge.publish_spare(self.free_room());
+        }
+        // The room in the holes is read five times a second.
+        if self.frame.is_multiple_of(SECOND / 5) {
+            let usable = self.pool.lock().unwrap().largest_holes();
+            let (live, fit) = (self.live(), self.fit());
+            if let Some(mark) = &mut self.holes {
+                self.gauge.publish_holes(mark.read(self.gauge.left(), usable, live, fit));
+            }
         }
         let mut units = self.gauge.budget().saturating_sub((self.told)(&self.gauge)) / UNIT;
         while let Some(size) = self.wanted.front().copied() {
@@ -149,6 +171,10 @@ fn full_card(told: fn(&Gauge) -> u64, [held, blocks, free]: [u64; 3]) -> Card {
         card.evict();
     }
     card.outside = held - card.blocks.live.get() * BLOCK;
+    card.holes = Some(LiveMark::new());
+    // The world is loaded: one reading says what the title holds, as the game's
+    // readings do while it loads.
+    card.step();
     assert!(held - card.free_room().min(SPARE_MOST) > engine_budget(Room::USUAL, card.os_budget), "past the limit by more than the free room counts");
     card
 }
@@ -204,12 +230,188 @@ fn a_minute_at_a_full_card_loads_what_it_drops_and_stays_under_the_os_budget() {
     }
 }
 
-#[test]
-fn a_budget_lowered_under_what_is_held_adds_no_block() {
-    for state in HELD {
-        let mut card = full_card(Gauge::title_used, state);
-        card.os_budget = state[0] - 300 * MIB;
-        move_on(&mut card);
-        assert!(card.most_used <= state[0], "nothing new is made past the OS budget");
+/// The play log this room was made for: Windows moved some of the game's memory
+/// out, the budget the title is told went under what the process holds, and
+/// from then on the title was told of no room at all.
+fn lowered(told_holes: bool, state: [u64; 3]) -> Card {
+    let mut card = full_card(Gauge::title_used, state);
+    card.os_budget = state[0] - 300 * MIB;
+    if !told_holes {
+        card.holes = None;
     }
+    card
+}
+
+/// A full card where the content in the blocks is what fits beside the rest
+/// ([`content_fit`]) and a block more: nothing is left under the budget, and
+/// what the title evicts it may load again.
+fn fitting(state: [u64; 3]) -> Card {
+    let mut card = full_card(Gauge::title_used, state);
+    card.os_budget = card.outside + card.live() / 3 * 4 + BLOCK;
+    assert!(card.os_budget < card.used() + enginehook_core::budget::REUSE_KEEP, "no room but the holes");
+    card
+}
+
+/// The play log of a card that stood 390 MiB over the budget: the title loaded
+/// back all it had held while the save loaded, and that no longer fit beside
+/// the render targets and the driver's memory made since.
+#[test]
+fn over_the_budget_the_title_s_content_comes_down_to_what_fits_and_stays() {
+    for state in HELD {
+        let mut card = lowered(true, state);
+        let (held, fit) = (card.live(), card.fit());
+        assert!(fit + 2 * BLOCK < held, "the card holds {} MiB of content and {} fit", held / MIB, fit / MIB);
+        move_on(&mut card);
+        for _ in 0..SECOND {
+            card.step();
+        }
+        // What it admits before its loads show is over it: in the play logs
+        // the content stood up to 130 MiB over its mark.
+        let live = card.live();
+        assert!(live <= fit + 2 * BLOCK, "{} MiB of content where {} fit", live / MIB, fit / MIB);
+        assert!(live * 10 >= fit * 9, "{} MiB of content where {} fit", live / MIB, fit / MIB);
+        assert!(card.loaded > 0, "and the scene still moves on");
+    }
+}
+
+#[test]
+fn under_a_lowered_budget_the_title_still_loads_into_the_holes_it_leaves() {
+    for state in HELD {
+        // Without the room in the holes: a minute of drops, and nothing comes back.
+        let mut old = lowered(false, state);
+        let dropped = move_on(&mut old);
+        assert!(dropped > 0 && old.loaded == 0, "loaded {} of {} MiB", old.loaded / MIB, dropped / MIB);
+        assert!(old.free_room() > state[2] + dropped / 2, "what it dropped is free room in blocks the process still holds");
+
+        let mut card = lowered(true, state);
+        let dropped = move_on(&mut card);
+        assert!(card.loaded * 10 >= dropped * 9, "loaded {} of {} MiB", card.loaded / MIB, dropped / MIB);
+        let grown = card.most_used.saturating_sub(state[0]);
+        assert!(grown <= BLOCK, "{} MiB of new blocks", grown / MIB);
+    }
+}
+
+#[test]
+fn a_change_of_scene_under_a_lowered_budget_comes_back() {
+    for state in HELD {
+        let mut card = lowered(true, state);
+        // The scene changes: a third of the textures go at once, as much is wanted.
+        let mut dropped = 0;
+        for _ in 0..card.textures.len() / 3 {
+            dropped += card.evict();
+        }
+        let mut wanted = 0;
+        while wanted < dropped {
+            let size = SIZES[card.random(SIZES.len())];
+            card.wanted.push_back(size);
+            wanted += size;
+        }
+        for _ in 0..30 * SECOND {
+            card.step();
+        }
+        assert!(card.loaded * 10 >= dropped * 9, "loaded {} of {} MiB", card.loaded / MIB, dropped / MIB);
+        let grown = card.most_used.saturating_sub(state[0]);
+        assert!(grown <= BLOCK, "{} MiB of new blocks", grown / MIB);
+    }
+}
+
+/// Only the smallest textures go, and only the largest are wanted: the worst
+/// the holes can be for what is asked. Answers the bytes that went.
+fn small_holes_large_asks(card: &mut Card) -> u64 {
+    let small: Vec<usize> = (0..card.textures.len()).filter(|&i| card.textures[i].size <= SIZES[1]).collect();
+    let mut gone = 0;
+    for at in small.into_iter().rev() {
+        let a = card.textures.swap_remove(at);
+        pool::free(&card.pool, &card.blocks, &a).expect("its range");
+        gone += a.size;
+    }
+    for _ in 0..2000 {
+        card.wanted.push_back(SIZES[7]);
+    }
+    gone
+}
+
+/// What the title may hold over what it evicted: what it admitted in the
+/// frames before its loads showed.
+const OVER: u64 = (LATE + SECOND / 5) * HOLE_ROOM;
+
+#[test]
+fn loads_that_fit_no_hole_come_back_as_far_as_what_went_and_no_further() {
+    for state in HELD {
+        let mut card = fitting(state);
+        let held = card.used();
+        let gone = small_holes_large_asks(&mut card);
+        let mut after_a_minute = 0;
+        for minute in 1..=5 {
+            for _ in 0..60 * SECOND {
+                card.step();
+            }
+            if minute == 1 {
+                after_a_minute = card.loaded;
+            }
+        }
+        assert!(card.loaded * 10 >= gone * 9, "loaded {} of the {} MiB that went", card.loaded / MIB, gone / MIB);
+        assert!(card.loaded <= gone + OVER, "loaded {} MiB for {} that went", card.loaded / MIB, gone / MIB);
+        assert_eq!(card.loaded, after_a_minute, "and nothing after the first minute");
+        assert!(!card.wanted.is_empty(), "the test asks for more than fits");
+        // The heaps grew by what the holes could not take of it, in whole blocks.
+        let grown = card.most_used.saturating_sub(held);
+        assert!(grown <= card.loaded + BLOCK, "{} MiB of new blocks for {} MiB loaded", grown / MIB, card.loaded / MIB);
+    }
+}
+
+/// The play log of a freeze. The heaps had grown by more than a block since
+/// the card filled; then the scene changed. A bound on the heaps' growth told
+/// the title of no room for the rest of the run, with 1.3 GiB free inside them.
+#[test]
+fn a_scene_that_goes_after_the_heaps_grew_comes_back_too() {
+    for state in HELD {
+        let mut card = fitting(state);
+        small_holes_large_asks(&mut card);
+        for _ in 0..60 * SECOND {
+            card.step();
+        }
+        card.wanted.clear();
+        let (before, held) = (card.loaded, card.used());
+        // The scene changes: a third of the textures go at once, as much is wanted.
+        let mut dropped = 0;
+        for _ in 0..card.textures.len() / 3 {
+            dropped += card.evict();
+        }
+        let mut wanted = 0;
+        while wanted < dropped {
+            let size = SIZES[card.random(SIZES.len())];
+            card.wanted.push_back(size);
+            wanted += size;
+        }
+        for _ in 0..30 * SECOND {
+            card.step();
+        }
+        let loaded = card.loaded - before;
+        assert!(loaded * 10 >= dropped * 9, "loaded {} of {} MiB", loaded / MIB, dropped / MIB);
+        let grown = card.most_used.saturating_sub(held);
+        assert!(grown <= 2 * BLOCK, "{} MiB of new blocks", grown / MIB);
+    }
+}
+
+#[test]
+fn the_largest_holes_are_one_hole_of_each_block_and_never_more_than_is_free() {
+    let blocks = Blocks::default();
+    let pool = crate::locks::NativeMutex::new(&crate::locks::HEAP_POOL, Pool::new(BLOCK, UNIT, BLOCK / 4));
+    let holes = || pool.lock().unwrap().largest_holes();
+    assert_eq!(holes(), 0, "no block, no hole");
+    // One block full of 4 MiB textures.
+    let full: Vec<PoolAlloc> = (0..16).map(|_| pool::alloc(&pool, &blocks, 4 * MIB, UNIT).expect("a place").0).collect();
+    assert_eq!((blocks.live.get(), holes()), (1, 0));
+    // A second block with one texture: the rest of it is one hole.
+    let (_one, ()) = pool::alloc(&pool, &blocks, 4 * MIB, UNIT).expect("a place");
+    assert_eq!((blocks.live.get(), holes()), (2, 60 * MIB));
+    // Every second texture of the first block goes: 32 MiB free there, in
+    // holes of 4 MiB, and one of them counts.
+    for a in full.iter().step_by(2) {
+        pool::free(&pool, &blocks, a).expect("its range");
+    }
+    assert_eq!(pool.lock().unwrap().free_bytes(), 92 * MIB);
+    let one = holes() - 60 * MIB;
+    assert!((4 * MIB..4 * MIB + MIB / 2).contains(&one), "{} KiB", one >> 10);
 }

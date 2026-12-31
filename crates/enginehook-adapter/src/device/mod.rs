@@ -44,6 +44,7 @@ pub mod labels;
 pub mod marker;
 mod given_back;
 mod memory_report;
+mod written_shapes;
 pub mod settle;
 pub mod timestamps;
 pub mod update;
@@ -478,6 +479,7 @@ pub unsafe fn create(
     let present = Arc::clone(&owner.present);
     OWNER.set(owner).map_err(|_| SECOND_CREATE)?;
     memory_report::register();
+    written_shapes::register();
     // The streamed-texture status completes on the copy clock.
     crate::dstorage::textures::engine::register_probe();
     // Stored mips load with DirectStorage on this device; on the title's path the boot recorded the

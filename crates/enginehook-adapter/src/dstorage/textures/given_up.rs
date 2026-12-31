@@ -19,6 +19,11 @@
 //!
 //! The one change that is no block entry is the slot's last release, on any
 //! thread, under the lock of its page record: the exchange holds that lock too.
+//!
+//! A texture that gives up nothing, or too little for a copy, is filed too,
+//! with no bytes: its slot is known then, and [`super::compact`] can have it
+//! made again in a fuller block of the card's memory, by the same steps. The
+//! copy an exchange leaves in the slot is such a texture, and is filed by it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -126,17 +131,22 @@ pub(super) fn list(owner: &DeviceOwner, place: Place, now: Current, plan: &Textu
     let held = card_bytes(owner, now.key);
     let top = host_top(plan, block, want);
     let bytes = given_bytes(plan, block, now.top, top, held);
-    if bytes < LEAST {
-        take_back(owner, now.key, Change::Lowered);
+    // Too little for a shorter texture: it keeps its levels, and only its slot
+    // is filed, for a move.
+    let (top, bytes) = if bytes < LEAST {
         if bytes != 0 {
             count!(GIVEN_UP_SMALL, bytes);
         }
-        return;
-    }
+        (now.top, 0)
+    } else {
+        (top, bytes)
+    };
     let Place { slot, record, page, streams } = place;
     let up = GivenUp { slot, record, page, raw: now.raw, plan: *plan, from: now.top, top, want, streams, bytes, leaves: held - bytes };
     ended(owner, owner.book().give_up(now.key, up), Change::Lowered);
-    count!(GIVEN_UP, bytes);
+    if bytes != 0 {
+        count!(GIVEN_UP, bytes);
+    }
 }
 
 /// What takes a filing out.
@@ -208,6 +218,8 @@ fn make_some(owner: &DeviceOwner) -> bool {
         && let Some(shrink) = owner.book().next_shrink()
     {
         match make(owner, &shrink) {
+            // A move that found no place stays filed: a later round may find one.
+            Ok(None) if shrink.up.bytes == 0 => _ = owner.book().put_back(&shrink),
             Ok(new) => made.push((shrink, new)),
             Err(refusal) => refuse("make", refusal, Some(&shrink)),
         }
@@ -237,19 +249,12 @@ fn make_some(owner: &DeviceOwner) -> bool {
 /// same content; `None` when the longer one was released meanwhile.
 fn make(owner: &DeviceOwner, shrink: &Shrink) -> Result<Option<Replacement>, Refusal> {
     let up = &shrink.up;
+    if up.bytes == 0 {
+        // A move: made only where it lands in a fuller block, and never a stop.
+        return Ok(super::compact::make(owner, shrink));
+    }
     let (key, raw) = residency::book_chain(owner, &up.plan, up.top)?;
-    let from = Current { raw: up.raw, key: shrink.key, top: up.from };
-    let copied = residency::retain(owner, from, key, up.top, up.want, u32::from(up.plan.shape.mips)).and_then(|_| {
-        let content = owner.book().with(shrink.key, |host, _| match host {
-            HostResource::Texture(t) => t.resident().content(),
-            _ => None,
-        })?;
-        owner.book().with(key, |host, _| {
-            if let (HostResource::Texture(t), Some(content)) = (host, content) {
-                t.resident().name(content);
-            }
-        })
-    });
+    let copied = copy_levels(owner, shrink, key);
     match copied {
         Ok(()) => Ok(Some(Replacement { key, raw })),
         Err(why) => {
@@ -258,6 +263,24 @@ fn make(owner: &DeviceOwner, shrink: &Shrink) -> Result<Option<Replacement>, Ref
             if why == STALE_KEY || why == RETIRING { Ok(None) } else { Err(why) }
         }
     }
+}
+
+/// Copies the levels the slot of `shrink` names into the texture `key`, which
+/// holds the chain from the shrink's top, and gives it the name of the same
+/// content.
+pub(super) fn copy_levels(owner: &DeviceOwner, shrink: &Shrink, key: Key) -> Result<(), Refusal> {
+    let up = &shrink.up;
+    let from = Current { raw: up.raw, key: shrink.key, top: up.from };
+    residency::retain(owner, from, key, up.top, up.want, u32::from(up.plan.shape.mips))?;
+    let content = owner.book().with(shrink.key, |host, _| match host {
+        HostResource::Texture(t) => t.resident().content(),
+        _ => None,
+    })?;
+    owner.book().with(key, |host, _| {
+        if let (HostResource::Texture(t), Some(content)) = (host, content) {
+            t.resident().name(content);
+        }
+    })
 }
 
 /// What the exchange found.
@@ -368,17 +391,28 @@ unsafe fn exchange_one(f: &Facts, owner: &DeviceOwner, shrink: &Shrink, new: Rep
             return Err(SHRINK_LEVELS);
         }
         // SAFETY: the slot's live record, writable under both locks.
-        unsafe {
+        let word = unsafe {
             let word = residency::swap(owner, rec, Some(old), new.raw)?;
             super::slot_view::write(owner, rec, mip)?;
             word
-        }
+        };
+        // The slot's texture is the copy from here on, and it gives up nothing:
+        // filed as every texture at rest is, under the lock that the slot's last
+        // release takes too. Left unfiled it could never be moved again, and
+        // stayed in its block when that one emptied around it: a play log had
+        // 14,800 textures moved in twenty minutes and no heap less for it.
+        let filed = GivenUp { raw: new.raw, from: up.top, bytes: 0, leaves: card_bytes(owner, new.key), ..*up };
+        ended(owner, owner.book().give_up(new.key, filed), Change::Lowered);
+        word
     };
     let before = card_bytes(owner, shrink.key);
     let after = card_bytes(owner, new.key);
     // SAFETY: the engine function; the view names the shorter texture now.
     unsafe { residency::release_replaced(owner, f.replace(), word) }?;
     count!(SHRINK_EXCHANGED, before.saturating_sub(after));
+    if up.bytes == 0 {
+        super::compact::moved(after);
+    }
     if reload::on() {
         reload::record(Event {
             to: up.streams.saturating_sub(up.want) as u8,
