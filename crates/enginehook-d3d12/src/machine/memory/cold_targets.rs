@@ -1,54 +1,50 @@
-//! Large targets nobody uses leave a small card while it is nearly full, and
-//! come back when they are used again.
+//! Large targets nobody uses are the first that Windows moves out of a small
+//! card, and are the frame's own again when they are used.
 //!
 //! The console lays its targets over one another in one pool; here each has
 //! memory of its own from its create. So what a map, a scope or one effect took
 //! stays, and targets the title makes and never draws to with the settings in
 //! use take room too. An 8 GB card has none for them.
 //!
-//! From [`NEARLY_FULL`] percent of what Windows gives the game, every ten
-//! seconds: a target that was not used since its create ([`NEVER_MS`]), or not
-//! for [`REST_MS`], goes to the PC's memory (`ID3D12Device::Evict`). Its content
-//! stays whole. Any use brings it back (`MakeResident`) on the thread that
-//! records it, so before the list can run.
+//! Every ten seconds: a target that was not used since its create ([`NEVER_MS`]),
+//! or not for [`REST_MS`], gets the lowest residency priority
+//! (`ID3D12Device1::SetResidencyPriority`). When the card is full Windows moves
+//! what has the lowest priority to the PC's memory first, where the card still
+//! reads it, slower. Any use gives it the frame's priority back on the thread that
+//! records it. So the safety margin need not hold the frame's own targets on the
+//! card, and part of it goes to the title's textures
+//! ([`enginehook_core::budget::Gauge::publish_first_out`]).
 //!
-//! After EH-Refined (larpiummaxima, GPL-3.0-or-later), which has it from Tequila
-//! (recompdev, GPL-3.0-or-later). Theirs was measured on an RTX 2070: 6,064 MiB
-//! of the card in use before the first round, 4,227 after it. What differs here:
+//! **Never `ID3D12Device::Evict`.** Until 31 December they were evicted, after
+//! EH-Refined (larpiummaxima, GPL-3.0-or-later), which has it from Tequila
+//! (recompdev, GPL-3.0-or-later). A shader may reach a view by its index, which
+//! nothing here sees ([`super::target_use`]), and what is evicted must not be
+//! read at all: two play logs of an RTX 2070 end with the card standing still in
+//! the middle of a compute pass while 0.9 and 1.5 GiB of targets were evicted.
+//! With a priority a use that is not seen costs time and nothing else.
 //!
-//! - **A use and an eviction at the same moment.** The one who evicts says so
-//!   first ([`Cold::away`]) and looks at the last use again after that; the one
-//!   who uses writes the time first and looks at `away` after that. One of the
-//!   two always sees the other, and [`MOVES`] makes the user wait until the
-//!   resource can be made resident again.
-//! - **Uses that are not seen.** A shader may reach a view by its index, which
-//!   nothing here sees ([`super::target_use`]). A target that was written, and
-//!   never seen read through a table, may be read that way: it stays. So does
-//!   one with a view that found no place in the table.
-//! - Barriers, uploads, readbacks and the planes on the screen count as uses in
-//!   every build.
-//! - After a lost device of a run in which something was evicted the next start
-//!   leaves this off ([`set_mark`]).
+//! A target that was written, and never seen read through a table, may be read
+//! by index in every frame: it keeps its priority. So does one with a view that
+//! found no place in the table. Barriers, uploads, readbacks and the planes on
+//! the screen count as uses in every build.
 //!
 //! Only textures that own their memory can go (`resource::alloc::heaps`,
-//! `Kind::Committed`). `ENGINEHOOK_COLD_TARGETS=0` turns it off.
+//! `Kind::Committed`): the priority of a placed one is its heap's.
+//! `ENGINEHOOK_COLD_TARGETS=0` turns it off.
 
-use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::{Relaxed, SeqCst};
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
-use windows::Win32::Graphics::Direct3D12::{ID3D12Device, ID3D12Pageable, ID3D12Resource};
+use windows::Win32::Graphics::Direct3D12::{
+    D3D12_RESIDENCY_PRIORITY, D3D12_RESIDENCY_PRIORITY_HIGH, D3D12_RESIDENCY_PRIORITY_MINIMUM, ID3D12Device, ID3D12Pageable, ID3D12Resource,
+};
 use windows::core::Interface;
 
-/// Percent of what Windows gives the game from which targets go.
-pub const NEARLY_FULL: u64 = 88;
 /// A target without any use goes so long after its create.
 const NEVER_MS: u64 = 20_000;
 /// A used one goes after so long without a use.
 const REST_MS: u64 = 30_000;
-/// How often a return to the card is tried.
-const TRIES: u32 = 8;
 
 /// What is kept of one followed resource. Times are [`now`]'s; 0: never.
 #[derive(Default)]
@@ -62,7 +58,7 @@ pub(super) struct Cold {
     tabled: AtomicBool,
     /// A view of it has no place in the table: its uses may not be seen.
     hidden: AtomicBool,
-    /// It owns its memory: evicting it gives the memory back.
+    /// It owns its memory, so it has a priority of its own.
     own: AtomicBool,
     away: AtomicBool,
 }
@@ -101,8 +97,8 @@ impl Cold {
         self.hidden.store(true, SeqCst);
     }
 
-    /// A use of `resource`, `tabled` through a descriptor table: it is on the
-    /// card when this returns.
+    /// A use of `resource`, `tabled` through a descriptor table: it has the
+    /// frame's priority when this returns.
     #[inline]
     pub(super) fn used(&self, resource: u64, bytes: u64, tabled: bool) {
         self.note(tabled);
@@ -140,14 +136,14 @@ impl Cold {
         self.own.load(SeqCst) && used != 0 && now.saturating_sub(used) >= REST_MS && (self.hidden.load(SeqCst) || !self.tabled.load(SeqCst))
     }
 
-    /// Takes it off the card with `evict` when it is [`due`](Cold::due), also
-    /// after everybody can see that it goes. Under [`MOVES`].
-    fn send(&self, now: u64, evict: impl FnOnce() -> bool) -> bool {
+    /// Lowers it with `lower` when it is [`due`](Cold::due), also after everybody
+    /// can see that it goes. Under [`MOVES`].
+    fn send(&self, now: u64, lower: impl FnOnce() -> bool) -> bool {
         if self.away.load(SeqCst) || !self.due(now) {
             return false;
         }
         self.away.store(true, SeqCst);
-        if self.due(now) && evict() {
+        if self.due(now) && lower() {
             return true;
         }
         self.away.store(false, SeqCst);
@@ -160,22 +156,11 @@ impl Cold {
         if !self.away.load(SeqCst) {
             return;
         }
-        let Some(device) = DEVICE.get() else { return };
-        for attempt in 1..=TRIES {
-            match pageable(resource, |it| unsafe { device.MakeResident(&[Some(it)]) }) {
-                Ok(()) => {
-                    self.away.store(false, SeqCst);
-                    AWAY.took(bytes);
-                    BACK.gave(bytes);
-                    return;
-                }
-                Err(error) if attempt == TRIES => tracing::error!(
-                    hresult = format_args!("{:#010x}", error.code().0),
-                    bytes,
-                    "cold targets: Windows does not bring a target back to the card"
-                ),
-                Err(_) => std::thread::sleep(std::time::Duration::from_millis(2)),
-            }
+        // (Refused, it only stays among the first that Windows moves.)
+        if prioritise(resource, D3D12_RESIDENCY_PRIORITY_HIGH) {
+            self.away.store(false, SeqCst);
+            AWAY.took(bytes);
+            BACK.gave(bytes);
         }
     }
 
@@ -209,10 +194,10 @@ impl Sum {
 }
 
 static ON: AtomicBool = AtomicBool::new(false);
-/// Held while a resource goes, comes back or is let go for good.
+/// Held while a resource's priority changes or it is let go for good.
 static MOVES: Mutex<()> = Mutex::new(());
 static DEVICE: OnceLock<ID3D12Device> = OnceLock::new();
-/// On the PC's side now, and brought back since the start.
+/// Marked to go first now, and used again since the start.
 static AWAY: Sum = Sum(AtomicU64::new(0), AtomicU64::new(0));
 static BACK: Sum = Sum(AtomicU64::new(0), AtomicU64::new(0));
 /// Milliseconds, written by the reserve thread a few times a second: a use
@@ -234,7 +219,7 @@ pub(crate) fn on() -> bool {
     ON.load(Relaxed)
 }
 
-/// Bytes that are on the PC's side now.
+/// Bytes Windows moves out first. Where they are now only Windows knows.
 pub(crate) fn away_bytes() -> u64 {
     AWAY.1.load(Relaxed)
 }
@@ -245,51 +230,24 @@ fn asked_off(text: Option<&str>) -> bool {
 
 /// Starts it for `device` on a small card; answers whether it runs.
 pub(crate) fn start(device: &ID3D12Device, small: bool) -> bool {
-    let marked = MARK.get().is_some_and(|mark| mark.is_file());
-    let on = small && !marked && !asked_off(std::env::var("ENGINEHOOK_COLD_TARGETS").ok().as_deref());
+    let on = small && !asked_off(std::env::var("ENGINEHOOK_COLD_TARGETS").ok().as_deref());
     if small {
-        tracing::info!(
-            on,
-            off_after_a_lost_device = marked,
-            "cold targets: large targets nobody uses leave a nearly full card (ENGINEHOOK_COLD_TARGETS=0 turns it off)"
-        );
+        tracing::info!(on, "cold targets: when the card is full, Windows moves large targets nobody uses first (ENGINEHOOK_COLD_TARGETS=0 turns it off)");
     }
     let on = on && DEVICE.set(device.clone()).is_ok();
     ON.store(on, SeqCst);
     on
 }
 
-/// The file whose presence keeps this off. It is written when the device is
-/// lost in a run that evicted something: whether that was the reason is not
-/// known, and the next run must not end the same way.
-static MARK: OnceLock<PathBuf> = OnceLock::new();
-const MARK_TEXT: &str = "The graphics card was lost in a run in which EngineHook had moved unused images off it to save video memory.\r\n\
-    Whether that was the reason is not known, so it stays off from now on.\r\n\
-    Delete this file to try it again.\r\n";
-
-/// Names it, in the data folder; before the device is made.
-pub fn set_mark(data: &Path) {
-    let _ = MARK.set(data.join("cold-targets-off.txt"));
-}
-
-/// The device is lost.
-pub(crate) fn device_lost() {
-    if on()
-        && AWAY.0.load(Relaxed) + BACK.0.load(Relaxed) != 0
-        && let Some(mark) = MARK.get()
-    {
-        let written = std::fs::write(mark, MARK_TEXT).is_ok();
-        tracing::warn!(written, away = AWAY.text(), brought_back = BACK.text(), "cold targets: off from the next start on");
-    }
-}
-
-/// `act` on a followed resource, which is alive: [`Cold::gone`] waits.
-fn pageable<R>(resource: u64, act: impl FnOnce(ID3D12Pageable) -> windows::core::Result<R>) -> windows::core::Result<R> {
+/// Gives a followed resource, which is alive ([`Cold::gone`] waits), its
+/// priority; answers whether Windows took it.
+fn prioritise(resource: u64, priority: D3D12_RESIDENCY_PRIORITY) -> bool {
+    let Some(device) = DEVICE.get() else { return false };
     let raw = resource as *mut core::ffi::c_void;
     // SAFETY: the address of a live resource, borrowed for the call; the cast
     // takes a reference of its own.
-    let resource = unsafe { ID3D12Resource::from_raw_borrowed(&raw) }.ok_or_else(windows::core::Error::empty)?;
-    act(resource.cast()?)
+    let Some(resource) = (unsafe { ID3D12Resource::from_raw_borrowed(&raw) }) else { return false };
+    resource.cast::<ID3D12Pageable>().is_ok_and(|it| crate::residency::set_priority(device, &it, priority).is_ok())
 }
 
 /// What one round did, and what it left.
@@ -302,12 +260,14 @@ pub(crate) struct Round {
 /// One round over `all` (the entry, its resource, its bytes). The reserve thread.
 pub(super) fn round<'a>(all: impl Iterator<Item = (&'a Cold, u64, u64)>) -> Round {
     let mut done = Round::default();
-    let Some(device) = DEVICE.get().filter(|_| on()) else { return done };
+    if !on() {
+        return done;
+    }
     let now = now();
     for (cold, resource, bytes) in all {
         // One at a time: a thread that wants another one back waits for no more.
         let _moves = MOVES.lock().unwrap_or_else(PoisonError::into_inner);
-        if cold.send(now, || pageable(resource, |it| unsafe { device.Evict(&[Some(it)]) }).is_ok()) {
+        if cold.send(now, || prioritise(resource, D3D12_RESIDENCY_PRIORITY_MINIMUM)) {
             AWAY.gave(bytes);
             done.gone += 1;
             done.bytes += bytes;
@@ -335,7 +295,7 @@ pub(super) fn line<'a>(all: impl Iterator<Item = (&'a Cold, u64, u64)>) -> Strin
     }
     let mib = |bytes: u64| bytes >> 20;
     format!(
-        "large targets: {n} followed, {} MiB: never used {}, not for {} s {} (of these {} stay: their readers were not seen); off the card now {}, brought back {}",
+        "large targets: {n} followed, {} MiB: never used {}, not for {} s {} (of these {} stay: their readers were not seen); the first to go {}, used again {}",
         mib(whole),
         mib(never),
         REST_MS / 1_000,

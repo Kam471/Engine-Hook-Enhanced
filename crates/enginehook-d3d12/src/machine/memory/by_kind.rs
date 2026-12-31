@@ -43,9 +43,7 @@ pub(crate) fn line(allocator: &Allocator, usage: u64, streamed: Streamed) -> Str
     use enginehook_core::budget::MemoryUsage as _;
     let (rows, _) = allocator.stats();
     let kinds = KINDS.map(|(name, categories)| (name, categories.iter().map(|&c| held::bytes(c)).sum(), free(&rows, categories)));
-    // A target that left a small card is still a heap of ours, and not in `usage`.
-    let here = allocator.local_bytes().saturating_sub(super::cold_targets::away_bytes());
-    text(&super::shared_ledger::outside_text(usage, here), &kinds, streamed)
+    text(&super::shared_ledger::outside_text(usage, allocator.local_bytes()), &kinds, streamed)
 }
 
 /// The bytes free inside the card-local pool blocks of `categories`.

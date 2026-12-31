@@ -124,15 +124,22 @@ fn read(adapter: LUID) -> Result<Option<Local>, i32> {
     Ok(Local::of(ours.Requested, ours.Demoted, all))
 }
 
+/// What Windows moved out that somebody may miss: `first` bytes were marked to
+/// go first ([`super::cold_targets`]), and nobody waits for those.
+const fn unwanted(moved: u64, first: u64) -> u64 {
+    moved.saturating_sub(first)
+}
+
 /// What the game may hold of a card of `card` bytes, with Windows' own budget:
 /// never more than that, and never less than half of it, whatever others hold.
-fn ceiling(card: u64, budget: u64, local: Local, back_most: u64) -> Option<u64> {
+/// `pushed`: the part of what Windows moved out that is wanted back ([`unwanted`]).
+fn ceiling(card: u64, budget: u64, local: Local, pushed: u64, back_most: u64) -> Option<u64> {
     if budget == 0 || local.all > card {
         return None;
     }
     let others = local.all.checked_sub(local.here())?;
     let fits = (card / 20 * 19).saturating_sub(others);
-    let back = if local.moved >= MOVED { local.moved.min(back_most) } else { 0 };
+    let back = if pushed >= MOVED { pushed.min(back_most) } else { 0 };
     Some(budget.min(fits).saturating_sub(back).max(budget / 2))
 }
 
@@ -275,12 +282,13 @@ impl Governor {
         let Some((budget, used)) = budget() else { return false };
         MOVED_OUT.store(local.moved, Relaxed);
         let back_most = if enginehook_core::budget::GAUGE.small_card() { BACK_MOST_SMALL } else { BACK_MOST };
-        let Some(wanted) = ceiling(self.card, budget, local, back_most) else {
+        let pushed = unwanted(local.moved, super::cold_targets::away_bytes());
+        let Some(wanted) = ceiling(self.card, budget, local, pushed, back_most) else {
             self.release();
             return false;
         };
         let used = used.max(local.requested);
-        if self.rule.step(now_ms, wanted, used, local.moved) {
+        if self.rule.step(now_ms, wanted, used, pushed) {
             CEILING.store(self.rule.now, Relaxed);
             NEWS.store(true, Relaxed);
         }

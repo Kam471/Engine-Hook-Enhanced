@@ -11,7 +11,7 @@
 //! index, a buffer bound by GPU address, and ray tracing builds. A resource
 //! without uses here is a question, not proof that nobody uses it.
 //!
-//! On a nearly full small card the same knowledge says which targets nobody uses
+//! On a small card the same knowledge says which targets nobody uses
 //! ([`super::cold_targets`]): there every build follows them, without the counts.
 //!
 //! # Cost
@@ -241,7 +241,7 @@ fn followed() -> impl Iterator<Item = (&'static Cold, u64, u64)> {
 }
 
 /// One round of [`cold_targets`]. The reserve thread.
-pub(crate) fn evict_cold() -> cold_targets::Round {
+pub(crate) fn lower_cold() -> cold_targets::Round {
     cold_targets::round(followed())
 }
 

@@ -49,6 +49,8 @@ pub struct Gauge {
     holes: AtomicU64,
     /// [`Gauge::used`] when it was read.
     used_at_holes: AtomicU64,
+    /// Bytes marked to leave the card first ([`Gauge::publish_first_out`]).
+    first_out: AtomicU64,
 }
 
 /// How often the OS is asked again without news of the budget
@@ -313,6 +315,18 @@ pub const fn engine_budget(room: Room, os_budget: u64) -> u64 {
     os_budget.saturating_sub(margin(room, os_budget))
 }
 
+/// The most of the margin that memory marked to go first stands in for.
+pub const LENT_MOST: u64 = 384 << 20;
+
+/// What the title may use of the margin while `first_out` bytes are marked to
+/// leave the card before anything else: never more than half of the margin, so
+/// that the peaks the margin is for still fit under the budget by themselves.
+const fn lent(room: Room, first_out: u64) -> u64 {
+    let half = room.margin / 2;
+    let most = if half < LENT_MOST { half } else { LENT_MOST };
+    if first_out < most { first_out } else { most }
+}
+
 /// The process's local usage now: the OS usage at the last query moved by
 /// the allocator's heap bytes since then (up or down). Never below 0.
 pub const fn estimate_used(usage_at_query: u64, heap_now: u64, heap_at_query: u64) -> u64 {
@@ -339,6 +353,7 @@ impl Gauge {
             windows: AtomicU64::new(0),
             holes: AtomicU64::new(0),
             used_at_holes: AtomicU64::new(0),
+            first_out: AtomicU64::new(0),
         }
     }
 
@@ -358,8 +373,20 @@ impl Gauge {
     }
 
     /// [`engine_budget`] on this card.
+    ///
+    /// Memory that Windows moves out first stands in for a part of the margin:
+    /// what is over the budget then costs the frame nothing.
     pub fn engine_budget(&self, os_budget: u64) -> u64 {
-        engine_budget(self.room(), os_budget)
+        match engine_budget(self.room(), os_budget) {
+            0 => 0,
+            bytes => bytes + lent(self.room(), self.first_out.load(Ordering::Relaxed)),
+        }
+    }
+
+    /// Publish the bytes marked to leave the card first when it is full, which
+    /// nobody uses (a small card alone marks any).
+    pub fn publish_first_out(&self, bytes: u64) {
+        self.first_out.store(bytes, Ordering::Relaxed);
     }
 
     /// Whether the OS budget is due at the monotonic time `now_ms`: true on the
@@ -972,6 +999,22 @@ mod tests {
         g.publish_holes(HOLE_ROOM);
         assert_eq!(room(&g), HOLE_ROOM);
         assert!(g.critical(), "and it is full all the same");
+    }
+
+    #[test]
+    fn what_goes_first_stands_in_for_a_part_of_the_margin() {
+        let os = 7 * GIB;
+        let g = Gauge::new();
+        g.set_small_card(true);
+        assert_eq!(g.engine_budget(os), os - 768 * MIB);
+        g.publish_first_out(100 * MIB);
+        assert_eq!(g.engine_budget(os), os - 668 * MIB);
+        g.publish_first_out(2 * GIB);
+        assert_eq!(g.engine_budget(os), os - 384 * MIB, "half of the margin stays");
+        assert_eq!(g.engine_budget(700 * MIB), 0, "nothing to lend");
+        g.publish_first_out(0);
+        g.publish_query(os, 0, 0);
+        assert_eq!(g.budget(), os - 768 * MIB);
     }
 
     #[test]

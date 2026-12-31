@@ -20,7 +20,7 @@ fn what_was_never_used_goes_after_twenty_seconds() {
         cold.viewed();
         assert!(!cold.due(1_000 + NEVER_MS) && cold.due(5_000 + NEVER_MS), "somebody still makes views of it");
         cold.start(false);
-        assert!(!cold.due(u64::MAX), "its memory would stay counted");
+        assert!(!cold.due(u64::MAX), "its heap's priority is not its own");
     });
 }
 
@@ -54,8 +54,8 @@ fn a_use_while_it_goes_keeps_it_here() {
     });
 }
 
-/// Users and the one who evicts, side by side: nobody goes on with a target
-/// that is off the card.
+/// Users and the one who lowers, side by side: nobody goes on with a target
+/// that is among the first to go.
 #[test]
 fn a_user_never_goes_on_while_it_is_away() {
     at(1, || {

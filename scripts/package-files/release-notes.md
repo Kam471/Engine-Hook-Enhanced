@@ -1,11 +1,16 @@
-> **New build, 31 December: video memory.** Please download again; the SHA-256 values below are new.
+> **New build, 31 December (second one): a freeze on 8 GB cards.** Please download again; the SHA-256 values below are new. The shaders are **not** prepared again if you already had tonight's first build.
 >
-> **This is a test build.** The memory work below has not been played in this form yet. One part of it was tried by its author on one RTX 3080 10 GB, in short sessions. If it runs worse for you, please say so under [Issues](https://github.com/codyrainy1/Engine-Hook-Enhanced/issues/new/choose) with your newest file from `data\logs`, your card and your DLSS mode.
+> - **For cards with 8 GB and less: the game could freeze and stop** with "the title's own hang watchdog fired", in the Series S and the Series X profile. Tonight's first build moved large images that nobody seemed to use off the card, and the card can stand still when something reads one after all. They now stay readable: Windows only moves them first when the card is full. This is the most likely reason in two players' logs, and **not confirmed in the game yet**. If it still happens, please send the log.
+> - **Cards with 8 GB and less: less memory lies empty.** Up to 1 GB of the card was free inside half-filled blocks; the blocks are half as large now.
 >
-> **The shaders are prepared once more** at the first start after this update. That takes a while and happens once.
+> **First build of 31 December: video memory.**
+>
+> **This is a test build.** If it runs worse for you, please say so under [Issues](https://github.com/codyrainy1/Engine-Hook-Enhanced/issues/new/choose) with your newest file from `data\logs`, your card and your DLSS mode.
+>
+> **Coming from an older build, the shaders are prepared once more** at the first start. That takes a while and happens once.
 >
 > - **All cards, when their memory is full: textures come back after a change of scene.** Before, everything could stay at its lowest detail once the card was full. The game may now load back what it dropped, as far as that fits beside everything else. Textures are also packed closer together while you play, so that empty memory goes back to Windows. In very busy places some texture detail can be missing.
-> - **Cards with 8 GB and less:** 0.75 GB more for the game's textures; large images nobody uses at the moment move to the PC's memory while the card is nearly full; and texture detail goes down by itself for a while when almost nothing is left, and up again when there is room.
+> - **Cards with 8 GB and less:** 0.75 GB more for the game's textures, and texture detail goes down by itself for a while when almost nothing is left, and up again when there is room.
 > - **All cards:** when Windows refuses a piece of video memory, empty memory is given back and it is tried once more before the game stops.
 > - **Fixed: a stop at very tall compute work** (pull request by Kam471), as reported at the airport.
 > - **The log says more:** once a minute, what the card's memory is used for.
@@ -115,7 +120,7 @@ The shaders are prepared again once after the update; the converted game data st
 
 - **Automatic VRAM pressure reclaim:** when local video-memory use reaches 97% of the Windows budget (or exceeds it), the memory watcher on the reserve thread now asks the allocator to give back empty GPU-written pool blocks immediately — the same blocks the reset path releases — instead of waiting for an upscaler/frame reset. It retries at most every 5 s while pressure lasts. The overlay warning also ignores a sliver of less than 1% over budget, which previously showed as "7.0 of 7.0 GB". The streamed-texture detail setting remains available.
 - **VRAM governor:** on by itself on cards of 8 GB and less since 31 December, off on larger ones. `ENGINEHOOK_MEMORY_GOVERNOR=1` turns it on, `0` off: it lowers the game's texture limit before Windows moves its memory to slow system RAM, and gives the room back when things are steady.
-- **Unused images leave a full card of 8 GB or less** (31 December, after EH-Refined and Tequila): `ENGINEHOOK_COLD_TARGETS=0` turns it off. `ENGINEHOOK_SMALL_CARD=0` or `1` says whether the card counts as a small one.
+- **Unused images are the first to leave a full card of 8 GB or less** (31 December, after EH-Refined and Tequila): `ENGINEHOOK_COLD_TARGETS=0` turns it off. `ENGINEHOOK_SMALL_CARD=0` or `1` says whether the card counts as a small one.
 - **Tequila shadow tuning:** **off by default** so the game's own shadows are left alone. `ENGINEHOOK_SHADOW_FIX=1` turns on the full preset: no half-resolution fallback, High CSM 3072x12288, lambda 0.78 with density guard, full cascade 0, 1024 local shadow atlas, 2.5x local bubble, no Tier 3->2 demotion, 2.5x local tier boost. `LARP_*` names are accepted as fallbacks. The title's own 3.2 night-lamp shadow repairs (`repair-lamp-shadows`, `repair-lamp-filter`) always run.
 - **Keyboard and mouse button pictures:** drawn key pictures for every label (Ctrl, Alt, Tab, Caps, etc.) and mouse pictures without a key under them. Tests pass; not seen in the game.
 - **Start from another folder:** optional `start-from.txt` beside the program names another EngineHook folder on the same drive. Does nothing without that file. Logic tests pass.

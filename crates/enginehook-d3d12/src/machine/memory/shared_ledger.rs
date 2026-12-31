@@ -598,7 +598,7 @@ impl Ledger {
         // Every card heap of ours, in every build: the allocator counts them as it makes them.
         let ours = allocator.map(|allocator| {
             read_pools(allocator, video);
-            MemoryUsage::local_bytes(allocator).saturating_sub(super::cold_targets::away_bytes()) + TALLIES[Item::ArenaCard as usize].bytes.load(Ordering::Relaxed)
+            MemoryUsage::local_bytes(allocator) + TALLIES[Item::ArenaCard as usize].bytes.load(Ordering::Relaxed)
         });
         read_commands();
         let total = video.shared.usage;

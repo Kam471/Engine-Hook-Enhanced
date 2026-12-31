@@ -54,6 +54,14 @@ pub const STRUCTURE_ALIGN: u64 = 256;
 pub const MSAA_ALIGN: u64 = 4 * 1024 * 1024;
 /// Default heap block size of the medium pools; small pools use an eighth.
 pub const DEFAULT_BLOCK_BYTES: u64 = 64 * 1024 * 1024;
+/// The same on a card of 8 GB and less. What is left free in a block is lost to
+/// everything else there: a play log of an 8 GB card has 500 MiB free in the
+/// blocks of the buffers, 400 in those of the textures and 200 in those of ray
+/// tracing at once. A block of half the size empties sooner and goes back.
+pub const SMALL_CARD_BLOCK_BYTES: u64 = 32 * 1024 * 1024;
+/// Largest buffer in the blocks of a small card: as on every card, so that no
+/// more heaps are made on the recording thread.
+const SMALL_CARD_BUFFER_MAX: u64 = 4 * 1024 * 1024;
 /// Largest small-pool request, as a fraction of the small block (1/32: 256
 /// KiB in 8 MiB blocks).
 const SMALL_REQUEST_DIV: u64 = 32;
@@ -171,6 +179,13 @@ pub struct AllocatorConfig {
     pub block_bytes: u64,
 }
 
+impl AllocatorConfig {
+    /// For this card.
+    pub fn of(small_card: bool) -> Self {
+        Self { block_bytes: if small_card { SMALL_CARD_BLOCK_BYTES } else { DEFAULT_BLOCK_BYTES } }
+    }
+}
+
 impl Default for AllocatorConfig {
     fn default() -> Self {
         Self { block_bytes: DEFAULT_BLOCK_BYTES }
@@ -182,8 +197,8 @@ pub(super) enum Kind {
     Dedicated,
     /// A dedicated GPU-written texture made with `CreateCommittedResource`
     /// (or `CreateCommittedResource3`): the resource owns its memory, there is
-    /// no heap. `Evict` on it returns its pages to the OS, unlike a range of
-    /// an `ID3D12Heap`, whose heap stays counted.
+    /// no heap. So it has a residency priority of its own, unlike a range of
+    /// an `ID3D12Heap`, which has its heap's.
     Committed,
 }
 
@@ -385,6 +400,7 @@ pub(crate) fn medium_max(block_bytes: u64, category: HeapCategory) -> u64 {
     match category {
         HeapCategory::Accel | HeapCategory::Build => block_bytes / ACCEL_REQUEST_DIV,
         HeapCategory::Textures | HeapCategory::Movable => block_bytes / TEXTURE_REQUEST_DIV,
+        HeapCategory::Buffers if block_bytes == SMALL_CARD_BLOCK_BYTES => SMALL_CARD_BUFFER_MAX,
         _ => block_bytes / MEDIUM_REQUEST_DIV,
     }
 }
@@ -813,8 +829,8 @@ impl Allocator {
         }
         let rounded = rounded.checked_next_multiple_of(PLACEMENT_ALIGN).ok_or(RANGE_BAD_ALIGNMENT)?;
         if committed {
-            // The resource's own memory (CreateCommittedResource), so Evict
-            // gives its pages back; accounted like a dedicated heap.
+            // The resource's own memory (CreateCommittedResource), accounted
+            // like a dedicated heap.
             self.local_bytes.fetch_add(rounded, Ordering::Relaxed);
             crate::machine::memory::held::made(category, rounded);
             count!(super::HEAP_CREATE, rounded);
@@ -1135,12 +1151,11 @@ impl Allocator {
             return Err(why);
         }
         let align = info.Alignment.max(min_align(class, category, self.tight_buffers));
-        // A dedicated GPU-written texture is a committed resource: Evict on it
-        // returns its pages to the OS, where a heap of its own stays counted
-        // (`Kind::Committed`). Buffers keep their heaps (a buffer view is placed
+        // A dedicated GPU-written texture is a committed resource, with a
+        // residency priority of its own (`Kind::Committed`). Buffers keep their heaps (a buffer view is placed
         // over the source's heap range) and pooled ranges stay in their blocks.
-        // On a small card alone, where unused ones leave the card
-        // (`target_use::evict_cold`).
+        // On a small card alone, where unused ones are the first to leave it
+        // (`target_use::lower_cold`).
         let committed = self.commits.load(Ordering::Relaxed)
             && class == HeapKind::Default
             && category == HeapCategory::Written

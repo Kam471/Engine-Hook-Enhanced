@@ -241,20 +241,20 @@ impl D3d12Backend {
                 shape: GPU_UPLOAD_REQUIRED.name(),
             });
         }
+        let budget = Budget::for_device(&device)?;
+        crate::machine::card::small_card::look(&device, budget.card_bytes());
         let allocator = Arc::new(
-            Allocator::new(device.clone(), &info, AllocatorConfig::default())
+            Allocator::new(device.clone(), &info, AllocatorConfig::of(GAUGE.small_card()))
                 .map_err(|r| crate::error::Error::Unsupported {
                     step: crate::error::Step::Heap,
                     shape: r.name(),
                 })?,
         );
-        let budget = Budget::for_device(&device)?;
         let uploader = Uploader::new(&device, direct)?;
         queue.bind_uploads(Arc::clone(uploader.timeline()))?;
         let releaser = Releaser::spawn("enginehook-release", release_host).map_err(|_| {
             crate::error::Error::Unsupported { step: crate::error::Step::Heap, shape: RELEASE_THREAD.name() }
         })?;
-        crate::machine::card::small_card::look(&device, budget.card_bytes());
         allocator.commit_targets(crate::machine::memory::cold_targets::start(&device, GAUGE.small_card()));
         // The gauge is published before the reserve starts: the boot
         // pre-reserve is sized from its budget. The engine may also ask its

@@ -38,7 +38,7 @@ pub(crate) fn follow(budget: &Budget, local: &MemorySegment) {
     if REFUSED.load(Ordering::Relaxed) {
         return;
     }
-    // Those that left the card need no place on it.
+    // Those that go first need no place on it.
     let fixed = FIXED.map(held::bytes).iter().sum::<u64>().saturating_sub(crate::machine::memory::cold_targets::away_bytes());
     let Some(bytes) = wanted(fixed, local) else { return };
     // SAFETY: a live adapter; one node.

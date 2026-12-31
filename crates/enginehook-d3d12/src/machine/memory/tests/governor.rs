@@ -20,7 +20,7 @@ fn figures_that_do_not_fit_together_say_nothing() {
 fn the_ceiling_leaves_what_others_hold_and_a_twentieth() {
     // A 10 GiB card, 1 GiB of it other programs': 9.5 - 1 GiB, under the budget.
     let card = 10 * GIB;
-    let at = |budget: u64, l: Local| ceiling(card, budget, l, BACK_MOST);
+    let at = |budget: u64, l: Local| ceiling(card, budget, l, l.moved, BACK_MOST);
     let near = |a: Option<u64>, mib: u64| a.is_some_and(|a| a.abs_diff(mib * MIB) < MIB);
     assert!(near(at(9 * GIB, local(7000, 0, 8024)), 8704), "{:?}", at(9 * GIB, local(7000, 0, 8024)));
     // Windows' own budget is lower: that one.
@@ -95,4 +95,14 @@ fn a_ceiling_that_trembles_is_not_told_every_time() {
 fn it_runs_only_when_asked_for() {
     assert!(["1", " ON ", "true", "yes"].into_iter().all(|v| on(Some(v))));
     assert!(![None, Some(""), Some("0"), Some("off")].into_iter().any(on));
+}
+
+#[test]
+fn what_was_marked_to_go_first_is_not_wanted_back() {
+    const FIRST: u64 = 600 * MIB;
+    assert_eq!([0, 500 * MIB, FIRST, 700 * MIB].map(|moved| unwanted(moved, FIRST)), [0, 0, 0, 100 * MIB]);
+    let (card, budget) = (8_005 * MIB, 6_900 * MIB);
+    let l = Local { requested: 7_000 * MIB, moved: 500 * MIB, all: 6_700 * MIB };
+    let at = |pushed| ceiling(card, budget, l, pushed, BACK_MOST_SMALL).unwrap();
+    assert_eq!(at(0) - at(500 * MIB), BACK_MOST_SMALL, "the title gives back only for what it misses");
 }

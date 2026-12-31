@@ -59,7 +59,8 @@ const AGAIN_MS: u64 = 120_000;
 const GROOM_AFTER: u32 = 10;
 /// Not again sooner than this.
 const GROOM_RETRY_MS: u64 = 120_000;
-/// On a nearly full small card ([`cold_targets::NEARLY_FULL`]) sooner.
+/// On a small card sooner, with a look at the targets nobody uses
+/// ([`cold_targets`]).
 const SMALL_RETRY_MS: u64 = 10_000;
 /// From this percent of the Windows budget its pools' spare blocks go too.
 const HARDLY_ANY: u64 = 96;
@@ -559,7 +560,7 @@ impl Watch {
                 );
             }
         }
-        if now >= self.next_small && GAUGE.small_card() && filled(&video, cold_targets::NEARLY_FULL) {
+        if now >= self.next_small && GAUGE.small_card() {
             self.next_small = now + SMALL_RETRY_MS;
             // Not before there is hardly anything left: a pool in use makes its
             // spare block again, which takes time too.
@@ -568,20 +569,18 @@ impl Watch {
             {
                 allocator.give_back_empty();
             }
-            let round = super::target_use::evict_cold();
+            let round = super::target_use::lower_cold();
             if round.gone != 0 {
-                let after = self.budget.read_local().map_or(0, |local| local.usage);
                 enginehook_contract::elog!(
                     perf,
                     info,
-                    "cold targets: {} left the card, {} MiB (in use {} -> {} of {} MiB)",
+                    "cold targets: {} more go first when the card is full, {} MiB; {} MiB in all",
                     round.gone,
                     round.bytes >> 20,
-                    video.local.usage >> 20,
-                    after >> 20,
-                    video.local.budget >> 20
+                    cold_targets::away_bytes() >> 20
                 );
             }
+            GAUGE.publish_first_out(cold_targets::away_bytes());
         }
         let title = told();
         self.readings += 1;

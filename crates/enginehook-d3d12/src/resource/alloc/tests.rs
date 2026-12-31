@@ -660,6 +660,23 @@ fn a_large_buffer_goes_where_it_went_with_blocks_of_32_mib() {
 }
 
 #[test]
+fn a_small_card_has_blocks_of_half_the_size_and_no_more_heaps_for_buffers() {
+    use super::heaps::{HeapCategory, SMALL_CARD_BLOCK_BYTES as SMALL, SizeClass, medium_max, pool_block_bytes, pool_index, pool_key, size_class};
+    assert_eq!([false, true].map(|small| AllocatorConfig::of(small).block_bytes), [64 * MIB, 32 * MIB]);
+    let place = 64 * 1024;
+    assert_eq!(size_class(SMALL, HeapCategory::Buffers, 4 * MIB, place), Some(SizeClass::Medium));
+    assert_eq!(size_class(SMALL, HeapCategory::Buffers, 4 * MIB + place, place), None);
+    assert_eq!(size_class(SMALL, HeapCategory::Textures, 8 * MIB, place), Some(SizeClass::Medium));
+    // Every pool's largest request fits its block, and every block is one of whole 4 MiB.
+    for i in 0..=pool_index(HeapKind::Readback, HeapCategory::Movable, SizeClass::Medium) {
+        let key = pool_key(i);
+        let block = pool_block_bytes(SMALL, key);
+        assert!(block.is_multiple_of(super::heaps::MSAA_ALIGN), "{key:?}");
+        assert!(key.2 == SizeClass::Small || medium_max(SMALL, key.1) <= block, "{key:?}");
+    }
+}
+
+#[test]
 fn a_pool_takes_requests_up_to_its_limit_only() {
     let src = fake();
     let pool = crate::locks::NativeMutex::new(&crate::locks::HEAP_POOL, Pool::<u32>::new(MIB, G, MIB / 32));
