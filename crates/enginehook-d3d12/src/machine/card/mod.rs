@@ -5,3 +5,4 @@ pub(crate) mod card_clocks;
 pub use card_clocks::driver_frame_limits;
 pub(crate) mod card_tuning;
 pub mod card_windows;
+pub(crate) mod small_card;

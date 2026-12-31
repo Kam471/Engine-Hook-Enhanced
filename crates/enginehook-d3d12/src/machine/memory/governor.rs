@@ -165,7 +165,7 @@ static MOVED_OUT: AtomicU64 = AtomicU64::new(0);
 /// but never so low that the title would be told of no memory at all.
 pub(crate) fn budget(budget: u64) -> u64 {
     let capped = budget.min(CEILING.load(Relaxed));
-    if enginehook_core::budget::engine_budget(capped) == 0 { budget } else { capped }
+    if enginehook_core::budget::GAUGE.engine_budget(capped) == 0 { budget } else { capped }
 }
 
 /// Whether the ceiling changed since the last ask.

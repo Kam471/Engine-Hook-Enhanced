@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 
 use enginehook_contract::refusal::Refusal;
-use enginehook_core::budget::{Gauge, SPARE_MOST, engine_budget};
+use enginehook_core::budget::{Gauge, Room, SPARE_MOST, engine_budget};
 
 use super::pool::{self, BlockSource, Pool, PoolAlloc};
 
@@ -149,7 +149,7 @@ fn full_card(told: fn(&Gauge) -> u64, [held, blocks, free]: [u64; 3]) -> Card {
         card.evict();
     }
     card.outside = held - card.blocks.live.get() * BLOCK;
-    assert!(held - card.free_room().min(SPARE_MOST) > engine_budget(card.os_budget), "past the limit by more than the free room counts");
+    assert!(held - card.free_room().min(SPARE_MOST) > engine_budget(Room::USUAL, card.os_budget), "past the limit by more than the free room counts");
     card
 }
 

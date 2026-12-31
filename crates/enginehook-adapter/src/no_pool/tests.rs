@@ -116,7 +116,7 @@ fn the_budget_is_published_or_refused_by_name() {
 /// never a wrapped huge number.
 #[test]
 fn the_engine_sees_no_headroom_once_the_process_reaches_its_budget() {
-    use enginehook_core::budget::{Gauge, engine_budget};
+    use enginehook_core::budget::{Gauge, Room, engine_budget};
     const GIB: u64 = 1 << 30;
     let headroom = |g: &Gauge| {
         let size = published_budget(g.budget()).unwrap();
@@ -125,7 +125,7 @@ fn the_engine_sees_no_headroom_once_the_process_reaches_its_budget() {
     let g = Gauge::new();
     let os = 22 * GIB + GIB / 2;
     g.publish_query(os, 12 * GIB, 10 * GIB);
-    assert_eq!(headroom(&g), engine_budget(os) - 12 * GIB);
+    assert_eq!(headroom(&g), engine_budget(Room::USUAL, os) - 12 * GIB);
     // The allocator grows by 9 GiB between two OS readings: the estimate
     // passes the engine budget and the headroom closes.
     g.publish_heap(19 * GIB);

@@ -14,7 +14,7 @@ use std::sync::{Arc, OnceLock};
 use enginehook_contract::plan::{AccelKind, AccelPlan, ArenaPlan, BufferPlan, Dst, Lifetime, Load, LoadLane, Plan, Published, Purpose};
 use enginehook_contract::proof::Proof;
 use enginehook_contract::refusal::Refusal;
-use enginehook_core::budget::{GAUGE, MemoryUsage, engine_budget};
+use enginehook_core::budget::{GAUGE, MemoryUsage};
 use enginehook_core::resources::{Backend, Measure, QueueUse};
 use enginehook_telemetry::{count, counters, timed};
 use windows::Win32::Graphics::Direct3D12::{
@@ -249,6 +249,7 @@ impl D3d12Backend {
         let releaser = Releaser::spawn("enginehook-release", release_host).map_err(|_| {
             crate::error::Error::Unsupported { step: crate::error::Step::Heap, shape: RELEASE_THREAD.name() }
         })?;
+        crate::machine::card::small_card::look(&device, budget.card_bytes());
         // The gauge is published before the reserve starts: the boot
         // pre-reserve is sized from its budget. The engine may also ask its
         // streaming budget before the first frame.
@@ -665,12 +666,14 @@ fn publish_gauge(budget: &Budget, allocator: &Allocator, news: bool) -> Result<(
     if local.budget == 0 {
         return Err(BUDGET_UNAVAILABLE);
     }
-    if engine_budget(local.budget) == 0 {
+    if GAUGE.engine_budget(local.budget) == 0 {
         return Err(BUDGET_BELOW_MARGIN);
     }
     // Under what the governor finds on the card, when it runs.
     GAUGE.publish_query(crate::machine::memory::governor::budget(local.budget), local.usage, heap_now);
-    if enginehook_telemetry::ab_on!("memory-reservation", false) {
+    // On a small card Windows moves something out of it sooner or later: not
+    // what every frame draws into.
+    if enginehook_telemetry::ab_on!("memory-reservation", false) || GAUGE.small_card() {
         crate::residency::reserve::follow(budget, &local);
     }
     if enginehook_telemetry::enabled() {

@@ -20,7 +20,7 @@
 //! value of 0 means "not published yet"; the reader decides whether that is
 //! a refusal.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// One process-wide gauge.
 pub struct Gauge {
@@ -40,6 +40,8 @@ pub struct Gauge {
     used_at_spare: AtomicU64,
     /// Bytes held of what the title let go of ([`keep_bound`]).
     kept: AtomicU64,
+    /// The card is a small one ([`Room::SMALL`]).
+    small: AtomicBool,
 }
 
 /// How often the OS is asked again without news of the budget
@@ -95,20 +97,54 @@ pub const SHRINK_IN_FLIGHT: u64 = 64 << 20;
 
 const _: () = assert!(KEEP_MOST + SHRINK_IN_FLIGHT < MARGIN_MIN);
 
+/// What stays free under the OS budget, and how much of what the title let go
+/// of may stay, by the card's size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Room {
+    /// The smallest share of the OS budget kept free of engine content.
+    pub margin: u64,
+    /// The most dropped content that stays.
+    pub keep: u64,
+}
+
+impl Room {
+    pub const USUAL: Room = Room { margin: MARGIN_MIN, keep: KEEP_MOST };
+    /// A card of 8 GB or less. Windows gives the game about 7.1 GiB of such a
+    /// card, and the usual margin takes more than a fifth of that away from the
+    /// textures: the targets, the geometry and the ray tracing take what they
+    /// need in any case. Visix, which is made on an 8 GB card, keeps 0.5 GiB
+    /// free there; this keeps half as much again, and still more than a tenth.
+    pub const SMALL: Room = Room { margin: 768 << 20, keep: 512 << 20 };
+
+    /// The most free heap room the title is told of: half the margin.
+    const fn spare(self) -> u64 {
+        self.margin / 2
+    }
+}
+
+const _: () = assert!(Room::SMALL.keep + SHRINK_IN_FLIGHT < Room::SMALL.margin);
+const _: () = assert!(Room::USUAL.spare() == SPARE_MOST);
+
+/// Whether a card with `bytes` of its own memory is a small one: 8 GB and
+/// less. A card of 10 GB says a little under 10 GiB.
+pub const fn small_card(bytes: u64) -> bool {
+    bytes != 0 && bytes < 9 << 30
+}
+
 /// The free heap room the title is told of beside `kept` bytes it is told are
 /// free as well. Either may fail it for a moment: the free room is too broken
 /// up, the kept bytes take some frames to come back. If both do, new heaps are
 /// made for all of it, the shorter textures in flight on top: together they stay
-/// inside [`MARGIN_MIN`], so under the OS budget.
-const fn spare_beside(kept: u64, spare: u64) -> u64 {
-    let left = (MARGIN_MIN - SHRINK_IN_FLIGHT).saturating_sub(kept);
-    let most = if left < SPARE_MOST { left } else { SPARE_MOST };
+/// inside the margin, so under the OS budget.
+const fn spare_beside(room: Room, kept: u64, spare: u64) -> u64 {
+    let left = (room.margin - SHRINK_IN_FLIGHT).saturating_sub(kept);
+    let most = if left < room.spare() { left } else { room.spare() };
     if spare < most { spare } else { most }
 }
 
 /// The most bytes of what the title let go of that stay for its next ask, dropped
 /// content and the levels of a lowered texture together:
-/// [`KEEP_MOST`], a sixth of the title's limit when that is less, and never
+/// the card's [`Room::keep`], a sixth of the title's limit when that is less, and never
 /// more than half of what is free under it. `used` is without the retained
 /// bytes.
 ///
@@ -116,8 +152,8 @@ const fn spare_beside(kept: u64, spare: u64) -> u64 {
 /// what it loads may need them: half stays free for the frame in which it
 /// does, and the bound that follows gives back the rest. At the limit nothing
 /// is retained.
-pub const fn keep_bound(budget: u64, used: u64) -> u64 {
-    let share = if budget / 6 < KEEP_MOST { budget / 6 } else { KEEP_MOST };
+pub const fn keep_bound(room: Room, budget: u64, used: u64) -> u64 {
+    let share = if budget / 6 < room.keep { budget / 6 } else { room.keep };
     let free = budget.saturating_sub(used) / 2;
     if share < free { share } else { free }
 }
@@ -132,15 +168,17 @@ pub const fn keep_bound(budget: u64, used: u64) -> u64 {
 /// video memory manager demote whole heaps to system memory (the GPU then
 /// reads them over PCIe): a 10% band is the usual PC-title line, and 1.5 GiB
 /// keeps a small card from running at the edge.
-pub const fn margin(os_budget: u64) -> u64 {
+///
+/// A small card keeps less ([`Room::SMALL`]).
+pub const fn margin(room: Room, os_budget: u64) -> u64 {
     let tenth = os_budget / 10;
-    if tenth > MARGIN_MIN { tenth } else { MARGIN_MIN }
+    if tenth > room.margin { tenth } else { room.margin }
 }
 
 /// The budget the engine sees: the OS budget less [`margin`], 0 when the OS
 /// budget does not even cover the margin (the reader refuses 0 by name).
-pub const fn engine_budget(os_budget: u64) -> u64 {
-    os_budget.saturating_sub(margin(os_budget))
+pub const fn engine_budget(room: Room, os_budget: u64) -> u64 {
+    os_budget.saturating_sub(margin(room, os_budget))
 }
 
 /// The process's local usage now: the OS usage at the last query moved by
@@ -165,7 +203,28 @@ impl Gauge {
             spare: AtomicU64::new(0),
             used_at_spare: AtomicU64::new(0),
             kept: AtomicU64::new(0),
+            small: AtomicBool::new(false),
         }
+    }
+
+    /// Says that the card is a small one, before the first reading.
+    pub fn set_small_card(&self, small: bool) {
+        self.small.store(small, Ordering::Relaxed);
+    }
+
+    /// Whether the card is a small one.
+    pub fn small_card(&self) -> bool {
+        self.small.load(Ordering::Relaxed)
+    }
+
+    /// What stays free on this card.
+    pub fn room(&self) -> Room {
+        if self.small_card() { Room::SMALL } else { Room::USUAL }
+    }
+
+    /// [`engine_budget`] on this card.
+    pub fn engine_budget(&self, os_budget: u64) -> u64 {
+        engine_budget(self.room(), os_budget)
     }
 
     /// Whether the OS budget is due at the monotonic time `now_ms`: true on the
@@ -189,7 +248,7 @@ impl Gauge {
         self.heap_at_query.store(heap_now, Ordering::Relaxed);
         self.used.store(os_usage, Ordering::Relaxed);
         self.os_budget.store(os_budget, Ordering::Relaxed);
-        self.budget.store(engine_budget(os_budget), Ordering::Relaxed);
+        self.budget.store(self.engine_budget(os_budget), Ordering::Relaxed);
     }
 
     /// Publish the frames between two OS readings: `used` moves with the
@@ -222,7 +281,7 @@ impl Gauge {
 
     /// The most of those bytes to hold now ([`keep_bound`]).
     pub fn keep_bound(&self) -> u64 {
-        keep_bound(self.budget(), self.used().saturating_sub(self.kept.load(Ordering::Relaxed)))
+        keep_bound(self.room(), self.budget(), self.used().saturating_sub(self.kept.load(Ordering::Relaxed)))
     }
 
     /// Publish both numbers as they are (tests and the engine-side tests of
@@ -251,7 +310,7 @@ impl Gauge {
     /// shared heap gives the title nothing back, and at the limit it can
     /// admit nothing although there is room.
     ///
-    /// At most half of the smallest margin counts, less beside much kept
+    /// At most half of the margin counts, less beside much kept
     /// content ([`spare_beside`]): when the room turns out too broken up and new
     /// heaps are made instead, the process still stays under the OS budget it was
     /// read against.
@@ -267,7 +326,7 @@ impl Gauge {
     #[inline]
     pub fn title_used(&self) -> u64 {
         let kept = self.kept.load(Ordering::Relaxed).min(self.keep_bound());
-        let (all, spare) = (self.used(), spare_beside(kept, self.spare()));
+        let (all, spare) = (self.used(), spare_beside(self.room(), kept, self.spare()));
         let held = all.saturating_sub(kept).saturating_sub(spare);
         // Heaps made since the room was read took what no hole could.
         let grown = all.saturating_sub(self.used_at_spare.load(Ordering::Relaxed));
@@ -337,14 +396,14 @@ mod tests {
     fn the_margin_is_a_tenth_of_the_budget_or_one_and_a_half_gib() {
         // A 24 GiB card: the OS gives ~22.5 GiB, the engine ~20.2 GiB.
         let os = 22 * GIB + GIB / 2;
-        assert_eq!(margin(os), os / 10);
-        assert_eq!(engine_budget(os), os - os / 10);
+        assert_eq!(margin(Room::USUAL, os), os / 10);
+        assert_eq!(engine_budget(Room::USUAL, os), os - os / 10);
         // An 8 GiB card: a tenth is under the floor.
-        assert_eq!(margin(7 * GIB), MARGIN_MIN);
-        assert_eq!(engine_budget(7 * GIB), 7 * GIB - MARGIN_MIN);
+        assert_eq!(margin(Room::USUAL, 7 * GIB), MARGIN_MIN);
+        assert_eq!(engine_budget(Room::USUAL, 7 * GIB), 7 * GIB - MARGIN_MIN);
         // A budget that does not cover the margin is 0 (refused by the reader).
-        assert_eq!(engine_budget(MARGIN_MIN), 0);
-        assert_eq!(engine_budget(0), 0);
+        assert_eq!(engine_budget(Room::USUAL, MARGIN_MIN), 0);
+        assert_eq!(engine_budget(Room::USUAL, 0), 0);
     }
 
     #[test]
@@ -352,7 +411,7 @@ mod tests {
         let g = Gauge::new();
         g.publish_query(20 * GIB, 9 * GIB, 6 * GIB);
         assert_eq!(g.used(), 9 * GIB, "the OS usage counts every byte of the process");
-        assert_eq!(g.budget(), engine_budget(20 * GIB));
+        assert_eq!(g.budget(), engine_budget(Room::USUAL, 20 * GIB));
         g.publish_heap(6 * GIB + (512 << 20));
         assert_eq!(g.used(), 9 * GIB + (512 << 20), "a new heap adds its bytes at once");
         g.publish_heap(5 * GIB);
@@ -366,7 +425,7 @@ mod tests {
         let g = Gauge::new();
         let os = 15 * GIB;
         // At the title's limit, 200 MiB of it free inside texture heaps.
-        g.publish_query(os, engine_budget(os), 9 * GIB);
+        g.publish_query(os, engine_budget(Room::USUAL, os), 9 * GIB);
         assert_eq!(g.title_used(), g.budget());
         g.publish_spare(200 << 20);
         assert_eq!(g.budget() - g.title_used(), 200 << 20);
@@ -401,7 +460,7 @@ mod tests {
                 let g = Gauge::new();
                 g.publish_spare(spare);
                 let mut used = 0;
-                while used <= engine_budget(os) {
+                while used <= engine_budget(Room::USUAL, os) {
                     g.publish_query(os, used, used);
                     assert_eq!(room(&g), room_before(&g), "os {os} used {used} spare {spare}");
                     used += 100 * MIB;
@@ -414,8 +473,8 @@ mod tests {
     fn past_the_limit_an_eviction_gives_room_and_the_room_stays_under_the_os_budget() {
         for os in [7 * GIB, 11 * GIB, 12 * GIB + 700 * MIB, 15 * GIB, 22 * GIB + 512 * MIB] {
             let mut over = 0;
-            while engine_budget(os) + over <= os + GIB {
-                let used = engine_budget(os) + over;
+            while engine_budget(Room::USUAL, os) + over <= os + GIB {
+                let used = engine_budget(Room::USUAL, os) + over;
                 let g = Gauge::new();
                 g.publish_query(os, used, used);
                 let mut last = 0;
@@ -455,11 +514,11 @@ mod tests {
 
     #[test]
     fn the_room_for_dropped_content_is_a_share_and_half_of_what_is_free() {
-        assert_eq!(keep_bound(20 * GIB, 0), KEEP_MOST);
-        assert_eq!(keep_bound(3 * GIB, 0), GIB / 2, "a sixth of the limit");
-        assert_eq!(keep_bound(12 * GIB, 11 * GIB), GIB / 2, "half of what is free");
-        assert_eq!(keep_bound(12 * GIB, 12 * GIB), 0);
-        assert_eq!(keep_bound(12 * GIB, 13 * GIB), 0, "past the limit");
+        assert_eq!(keep_bound(Room::USUAL, 20 * GIB, 0), KEEP_MOST);
+        assert_eq!(keep_bound(Room::USUAL, 3 * GIB, 0), GIB / 2, "a sixth of the limit");
+        assert_eq!(keep_bound(Room::USUAL, 12 * GIB, 11 * GIB), GIB / 2, "half of what is free");
+        assert_eq!(keep_bound(Room::USUAL, 12 * GIB, 12 * GIB), 0);
+        assert_eq!(keep_bound(Room::USUAL, 12 * GIB, 13 * GIB), 0, "past the limit");
         // What is held already does not count against itself.
         let g = Gauge::new();
         g.publish(12 * GIB, 11 * GIB + GIB / 2);
@@ -506,12 +565,65 @@ mod tests {
 
     #[test]
     fn a_frame_that_loads_half_the_free_room_stays_inside_the_limit() {
-        let budget = engine_budget(15 * GIB);
+        let budget = engine_budget(Room::USUAL, 15 * GIB);
         let mut used = 0;
         while used <= budget {
-            let after = used + keep_bound(budget, used) + (budget - used) / 2;
+            let after = used + keep_bound(Room::USUAL, budget, used) + (budget - used) / 2;
             assert!(after <= budget, "used {used}");
             used += 100 * MIB;
+        }
+    }
+
+    #[test]
+    fn a_card_of_8_gb_and_less_is_a_small_one() {
+        // (What cards of 6, 8, 10 and 12 GB say of themselves, in MiB.)
+        assert_eq!([5_954, 7_957, 8_188, 9_994, 12_049].map(|mib| small_card(mib * MIB)), [true, true, true, false, false]);
+        assert!(!small_card(0), "not known");
+    }
+
+    #[test]
+    fn a_small_card_gives_the_title_half_of_the_margin_more() {
+        let g = Gauge::new();
+        assert!(!g.small_card() && g.room() == Room::USUAL, "nobody said so");
+        let os = 7 * GIB + 100 * MIB;
+        g.publish_query(os, 5 * GIB, 5 * GIB);
+        let usual = g.budget();
+        g.set_small_card(true);
+        g.publish_query(os, 5 * GIB, 5 * GIB);
+        assert_eq!(g.budget() - usual, 768 * MIB);
+        assert_eq!(os - g.budget(), 768 * MIB);
+        assert_eq!(g.engine_budget(768 * MIB), 0);
+    }
+
+    /// [`all_the_room_told_at_once_stays_under_the_os_budget`] and
+    /// [`past_the_limit_an_eviction_gives_room_and_the_room_stays_under_the_os_budget`]
+    /// with the small card's margin.
+    #[test]
+    fn a_small_card_stays_under_the_os_budget_too() {
+        for os in [3 * GIB, 5 * GIB + 200 * MIB, 6 * GIB + 300 * MIB, 7 * GIB, 7 * GIB + 300 * MIB, 8 * GIB] {
+            for kept in [0, 100 * MIB, 512 * MIB, GIB, 3 * GIB] {
+                for spare in [0, 5 * MIB, 200 * MIB, 384 * MIB, 500 * MIB, 3 * GIB] {
+                    let mut used = kept;
+                    while used <= os + GIB {
+                        let g = Gauge::new();
+                        g.set_small_card(true);
+                        g.publish_query(os, used, used);
+                        g.publish_spare(spare);
+                        g.publish_kept(kept);
+                        let now = room(&g);
+                        if used + SHRINK_IN_FLIGHT <= os {
+                            assert!(used + now + SHRINK_IN_FLIGHT <= os, "os {os} used {used} kept {kept} spare {spare}");
+                        }
+                        if kept == 0 && spare > 0 && used + REUSE_KEEP < os {
+                            assert!(now > 0, "an eviction gives room: os {os} used {used} spare {spare}");
+                        }
+                        if used >= os + kept {
+                            assert_eq!(now, 0, "past the OS budget nothing is added");
+                        }
+                        used += 50 * MIB;
+                    }
+                }
+            }
         }
     }
 
