@@ -201,7 +201,9 @@ fn ensure_dpi_aware() {
 /// Whether the title's window starts over the whole screen: yes, unless the
 /// player said no (`0`). As in EngineHook Revamped (GPL-3.0-or-later).
 fn starts_fullscreen() -> bool {
-    std::env::var_os("ENGINEHOOK_FULLSCREEN").is_none_or(|v| v != "0")
+    // (Of the tests' windows, which are made side by side, none does: one shape is
+    // kept for the one window of a game.)
+    !cfg!(test) && std::env::var_os("ENGINEHOOK_FULLSCREEN").is_none_or(|v| v != "0")
 }
 
 /// "Start in full screen" of the launcher: what F11 does, once, as the title
