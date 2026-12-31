@@ -635,6 +635,9 @@ impl Watch {
             if let Some(late) = self.late.line(now, LINE_MS) {
                 enginehook_contract::elog!(perf, info, "{late}");
             }
+            if let Some(pictures) = crate::streamline::dlss::line() {
+                enginehook_contract::elog!(perf, info, "{pictures}");
+            }
             if let Some(held) = crate::streamline::holds::line() {
                 enginehook_contract::elog!(perf, info, "{held}");
             }

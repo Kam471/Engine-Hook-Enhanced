@@ -18,9 +18,12 @@ pub enum SpeedKnob {
     CarDetail,
     WaterLight,
     FarShadows,
+    /// The grain and the texture the title lays over the whole picture. (No row for
+    /// frames: here because it is as live as they are.)
+    FilmGrain,
 }
 
-pub const SPEED_KNOBS: usize = 7;
+pub const SPEED_KNOBS: usize = 8;
 
 /// [`SpeedKnob::TextureSharpness`]: the title's own, one level less, none.
 pub const BIAS_OWN: f32 = 0.0;
@@ -66,6 +69,7 @@ impl SpeedKnob {
         SpeedKnob::CarDetail,
         SpeedKnob::WaterLight,
         SpeedKnob::FarShadows,
+        SpeedKnob::FilmGrain,
     ];
 
     pub const fn key(self) -> &'static str {
@@ -77,6 +81,7 @@ impl SpeedKnob {
             SpeedKnob::CarDetail => "car_detail_distance",
             SpeedKnob::WaterLight => "water_light",
             SpeedKnob::FarShadows => "distant_rt_shadows",
+            SpeedKnob::FilmGrain => "film_grain",
         }
     }
 
@@ -93,6 +98,7 @@ impl SpeedKnob {
             SpeedKnob::CarDetail => "Car detail distance",
             SpeedKnob::WaterLight => "Water light",
             SpeedKnob::FarShadows => "Distant RT shadows",
+            SpeedKnob::FilmGrain => "Film grain",
         }
     }
 
@@ -106,6 +112,7 @@ impl SpeedKnob {
             SpeedKnob::CarDetail => "How far cars keep full detail. Less helps in traffic.",
             SpeedKnob::WaterLight => "Off: water is darker and bluer, and a little faster.",
             SpeedKnob::FarShadows => "Off: far lamps cast no ray traced shadows. A bit faster.",
+            SpeedKnob::FilmGrain => "Off: the game lays no grain over the picture.",
         }
     }
 
@@ -116,7 +123,7 @@ impl SpeedKnob {
             SpeedKnob::DrivingTextures => DRIVING,
             SpeedKnob::People | SpeedKnob::Cars => DENSITY,
             SpeedKnob::CarDetail => DISTANCE,
-            SpeedKnob::WaterLight | SpeedKnob::FarShadows => ON,
+            SpeedKnob::WaterLight | SpeedKnob::FarShadows | SpeedKnob::FilmGrain => ON,
         }
     }
 
@@ -209,7 +216,7 @@ mod tests {
     #[test]
     fn without_a_choice_the_game_is_as_it_was() {
         let usual = Speed::default();
-        for knob in [SpeedKnob::People, SpeedKnob::Cars, SpeedKnob::CarDetail, SpeedKnob::WaterLight, SpeedKnob::FarShadows] {
+        for knob in [SpeedKnob::People, SpeedKnob::Cars, SpeedKnob::CarDetail, SpeedKnob::WaterLight, SpeedKnob::FarShadows, SpeedKnob::FilmGrain] {
             assert_eq!(usual.value(knob), 1.0, "{knob:?}");
         }
         assert_eq!((usual.value(SpeedKnob::TextureSharpness), usual.choice(SpeedKnob::DrivingTextures).0), (BIAS_OWN, "game"));

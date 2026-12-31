@@ -95,3 +95,32 @@ flags = ["whole-instructions", "writes-code", "reviewed"]
 
 [site.fields]
 form = "detour"
+
+[[site]]
+seam = "policy/streets"
+name = "overlay"
+rva = 0x1fb4190
+bytes = "56574883ec38"
+blake3 = "4fce39fc613bb9398a0ea8a646e1189f0e86ef578b3745fd216f42910f842820"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "detour"
+
+[[site]]
+seam = "policy/streets"
+name = "picture_settings"
+rva = 0x162dda4
+bytes = "e807000000"
+blake3 = "f3dab2f5cc5a39d97c24714dfe230bec0bbbad8c01edc07be188f5fbd817598e"
+kind = "patch"
+point = "patch"
+injection = "bytes"
+flags = ["whole-instructions", "writes-code", "reviewed"]
+
+[site.fields]
+form = "call"
+target_rva = 0x162ddb0

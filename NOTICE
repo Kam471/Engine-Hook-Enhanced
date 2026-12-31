@@ -269,6 +269,10 @@ Darner v2026.12.28.01 (GPL-3.0-or-later):
   crates/enginehook-adapter/sites/streets.toml,
   crates/enginehook-d3d12/src/leave_out.rs, descriptor/sampler.rs,
   crates/enginehook-settings/src/speed.rs), from Darner
+- Film grain and the texture over the picture can be switched off
+  (crates/enginehook-adapter/src/streets/grain.rs): the grain after larp's
+  screenfx.rs (larpcity) by way of Visix (six6336), the texture after Darner's
+  engine/effects.rs, both GPL-3.0-or-later
 - The smaller first start on a card with little memory, here 1080p on 8 GB
   (crates/enginehook-settings/src/first_start.rs), and the start in full screen
 

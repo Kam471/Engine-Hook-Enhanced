@@ -60,6 +60,7 @@ impl Tab {
                 Field::Speed(SpeedKnob::CarDetail),
                 Field::Speed(SpeedKnob::WaterLight),
                 Field::Speed(SpeedKnob::FarShadows),
+                Field::Speed(SpeedKnob::FilmGrain),
             ],
             Tab::Advanced => &[],
             Tab::Display => &[

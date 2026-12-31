@@ -211,6 +211,7 @@ impl Context {
         if !request.sound() {
             return Err(format!("a request that is none: {request:?}"));
         }
+        ANEW.fetch_add(u64::from(request.reset), Relaxed);
         let view = request.view().ok_or_else(|| format!("no view of planes {:?} and angle {}", request.planes, request.fov))?;
         // SAFETY: by this function's contract.
         if unsafe { super::rays::enlarge(list, super::rays_choice(), request, &view) } {
@@ -311,6 +312,17 @@ impl Default for Context {
 
 /// Pictures made since the start, for the log.
 pub(super) static MADE: AtomicU64 = AtomicU64::new(0);
+/// Of those, the ones the title wanted without what the pictures before showed.
+static ANEW: AtomicU64 = AtomicU64::new(0);
+
+/// The minute's line; `None`: DLSS made none. Many that begin anew are a grainy,
+/// restless picture.
+pub(crate) fn line() -> Option<String> {
+    static TOLD: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+    let now = [&MADE, &ANEW].map(|n| n.load(Relaxed));
+    let [made, anew] = [0, 1].map(|n| now[n] - TOLD[n].swap(now[n], Relaxed));
+    (made != 0).then(|| format!("DLSS, last 60 s: {made} pictures, {anew} of them begun anew"))
+}
 
 /// FidelityFX's row of jitters, which DLSS wants too: how many differ for a
 /// scale, and where the picture of `index` is moved to, in render pixels.

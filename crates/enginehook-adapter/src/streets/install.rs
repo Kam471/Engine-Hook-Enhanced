@@ -4,11 +4,11 @@
 use std::sync::atomic::AtomicUsize;
 
 use enginehook_contract::refusal::Refusal;
-use enginehook_seam::detour;
+use enginehook_seam::{call_site, call_target, detour};
 use enginehook_seam::install::{self, Names};
 use enginehook_seam::sitetable::{ImageIdentity, SiteEntry, SiteTable};
 
-use super::SEAM;
+use super::{SEAM, grain};
 
 const ROWS: &str = include_str!("../../sites/streets.toml");
 
@@ -29,12 +29,15 @@ fn hook(name: &str) -> Option<(usize, &'static AtomicUsize)> {
         "cars" => (super::cars as *const () as usize, &super::CARS_THERE),
         "cars_parked" => (super::cars_parked as *const () as usize, &super::CARS_PARKED),
         "car_detail" => (super::car_detail as *const () as usize, &super::CAR_DETAIL),
+        "overlay" => (grain::overlay as *const () as usize, &grain::TITLES_OVERLAY),
         _ => return None,
     })
 }
 
 /// How many functions [`hook`] knows.
-const HOOKS: usize = 6;
+const HOOKS: usize = 7;
+/// The call that comes to [`grain`].
+const CALL: &str = "picture_settings";
 
 #[derive(Debug)]
 pub struct Row<'a> {
@@ -43,18 +46,26 @@ pub struct Row<'a> {
     pub(super) bytes: &'a [u8],
     /// Where in the bytes an address relative to the instruction is.
     pub(super) relative: Option<usize>,
+    /// Of the call: where it goes (RVA).
+    pub(super) to: Option<usize>,
 }
 
 pub(super) fn decode(entry: &SiteEntry) -> Result<Row<'_>, Refusal> {
     entry.verify().map_err(|_| BAD_ROW)?;
     let rva = entry.rva.and_then(|rva| usize::try_from(rva).ok()).ok_or(BAD_ROW)?;
-    let relative = entry.fields.get("relative").and_then(|f| f.as_int()).and_then(|v| usize::try_from(v).ok());
+    let number = |key: &str| entry.fields.get(key).and_then(|f| f.as_int()).and_then(|v| usize::try_from(v).ok());
     let bytes = &entry.bytes[..];
-    let whole = entry.fields.get("form").and_then(|f| f.as_str()) == Some("detour") && hook(&entry.name).is_some();
+    let form = entry.fields.get("form").and_then(|f| f.as_str());
+    if form == Some("call") && entry.name == CALL && bytes.len() == 5 {
+        let to = number("target_rva").filter(|&to| call_target(rva, bytes) == Some(to)).ok_or(BAD_ROW)?;
+        return Ok(Row { name: &entry.name, rva, bytes, relative: None, to: Some(to) });
+    }
+    let relative = number("relative");
+    let whole = form == Some("detour") && hook(&entry.name).is_some();
     if !whole || bytes.len() < 5 || relative.is_some_and(|at| at + 4 > bytes.len()) {
         return Err(BAD_ROW);
     }
-    Ok(Row { name: &entry.name, rva, bytes, relative })
+    Ok(Row { name: &entry.name, rva, bytes, relative, to: None })
 }
 
 /// Every place once.
@@ -62,7 +73,7 @@ pub(super) fn shape(rows: &[Row<'_>]) -> Result<(), Refusal> {
     let mut names: Vec<&str> = rows.iter().map(|row| row.name).collect();
     names.sort_unstable();
     names.dedup();
-    if rows.len() == HOOKS && names.len() == HOOKS { Ok(()) } else { Err(BAD_ROW) }
+    if rows.len() == HOOKS + 1 && names.len() == rows.len() && rows.iter().filter(|row| row.to.is_some()).count() == 1 { Ok(()) } else { Err(BAD_ROW) }
 }
 
 /// Installs the seam on the image loaded at `image_base`, whose measured
@@ -81,6 +92,13 @@ pub fn install_table(table: &SiteTable, image_base: usize, observed: &ImageIdent
     // SAFETY: a caller-supplied loaded image; the window is the row's bytes.
     unsafe { install::live(image_base, rows.iter().map(|row| (row.rva, row.bytes)), REFUSALS) }?;
     rows.iter().try_for_each(|row| {
+        if let Some(to) = row.to {
+            grain::begin(image_base, image_base + to);
+            let call: &[u8; 5] = row.bytes.try_into().map_err(|_| BAD_ROW)?;
+            // SAFETY: a direct call, just compared; ours passes everything on to the
+            // function it went to; the title has not started.
+            return unsafe { call_site(image_base + row.rva, call, grain::picture_settings as *const () as usize) }.map_err(|_| PATCH_FAILED);
+        }
         let (ours, titles) = hook(row.name).ok_or(BAD_ROW)?;
         // SAFETY: the start of a function, whole instructions no branch goes
         // to, just compared; ours passes everything on; the title has not

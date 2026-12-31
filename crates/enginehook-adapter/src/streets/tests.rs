@@ -15,6 +15,7 @@ fn the_places_are_whole() {
     assert!(shape(&rows).is_ok() && shape(&rows[1..]).is_err());
     let row = |name| rows.iter().find(|row| row.name == name).map(|row| (row.rva, row.relative));
     assert_eq!((row("people"), row("car_detail")), (Some((0x4ed_4f00, Some(4))), Some((0x4e6_fb30, None))));
+    assert_eq!(rows.iter().find_map(|row| row.to), Some(0x162_ddb0));
     let mut other = table.image.clone();
     other.blake3 = "0".repeat(64);
     assert_eq!(install_table(&table, 0, &other).unwrap_err().name(), "streets-image-mismatch");

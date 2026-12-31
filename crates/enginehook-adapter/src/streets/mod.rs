@@ -1,19 +1,21 @@
 //! Seam `policy/streets`: how many people and cars there are, and how far cars
 //! keep their detail. Six functions of the title's answer with a number each,
 //! and each number is multiplied by the player's
-//! ([`enginehook_settings::speed`]); at the first value of a row by 1.
+//! ([`enginehook_settings::speed`]); at the first value of a row by 1. And what
+//! the title lays over the whole picture ([`grain`]).
 //!
 //! Its places and what is done there are from Darner v2026.12.28.01
 //! (`engine/crowds.rs`, `engine/car_detail.rs`, GPL-3.0-or-later), by way of
 //! EngineHook Revamped 0.1.3 (`tern_options/streets.rs`).
 
+mod grain;
 mod install;
 #[cfg(test)]
 mod tests;
 
 pub use install::{audit, install, install_table};
 
-/// Seam of the six functions.
+/// Seam of the functions.
 pub const SEAM: &str = "policy/streets";
 
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed};
@@ -77,6 +79,7 @@ times! {
 /// title's own work reads of the player's rows is brought up to date there.
 pub fn frame_period_ns() -> Option<i64> {
     follow();
+    grain::follow(hub::speed(SpeedKnob::FilmGrain) != 0.0);
     let left_out = [(SpeedKnob::WaterLight, leave_out::WATER), (SpeedKnob::FarShadows, leave_out::DISTANT)];
     leave_out::set(left_out.into_iter().filter(|&(knob, _)| hub::speed(knob) == 0.0).fold(0, |all, (_, part)| all | part));
     hub::frame_period_ns()
